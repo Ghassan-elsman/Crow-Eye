@@ -20,6 +20,24 @@ another category, records a SKIPPED row with the reason, and writes the same lin
   `wing_id`. A user Wing with no category is listed under "Needs a category" and does not run
   until the Wing Creator gives it one.
 
+## Host scope: one machine or any
+
+Every Wing declares `host_scope`: `same_host` (every row it pairs comes from one machine) or
+`any_host` (rows may come from different machines). A case is one machine, so on the desktop the
+two run the same; across a fleet (Crow-Eye Sentinel) a `same_host` Wing never pairs rows from two
+machines. It is never defaulted: `WingConfig.from_dict(strict=True)` refuses a Wing without one
+(the built-in Wings load strict, as Sentinel does), and the Wing Creator shows an older Wing as
+"Scope not declared" and will not save it until one is chosen. A copy of a built-in Wing takes the
+built-in's scope. All 40 built-in Wings are `same_host`: each reads the evidence one machine kept,
+the lateral-movement Wings included ("activity on this host originated from or propagated to
+another machine").
+
+Crow-Eye Sentinel runs a Wing over several machines' evidence by its host scope: a `same_host` Wing
+once per machine, each match carrying its `agent_id`, and an `any_host` Wing over the machines'
+rows together, each match listing its `hosts`. The run's own details are on the result as
+`partition_info`, `fleet_rule_hits` and each match's `subject_keys`. On a single case, as on the
+desktop, these are empty.
+
 ## Behaviour Wings (run by the Behavioural engine)
 
 A Behaviour Wing (`wing_category: "behaviour"`) names no Feathers. It is a set of behaviour
