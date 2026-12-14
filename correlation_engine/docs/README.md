@@ -6,8 +6,10 @@ Welcome to the Crow-Eye Correlation Engine documentation! This directory contain
 
 - **A third engine.** `engine/behavioural_engine.py` runs **Behaviour Wings** over the behaviours User Behavior found, one person (SID) at a time, finding chains of them in order or in any order within a set number of minutes. Two people's actions are never chained together.
 - **Every Wing has a category** (Time, Identity or Behaviour); `engine/engine_registry.py` routes it to its engine, and a Wing given to the wrong engine is skipped with the reason.
-- **35 Wings ship** in `integration/default_wings/`: 11 Identity, 6 Time, 18 Behaviour.
+- **44 Wings ship** in `integration/default_wings/`: 11 Identity, 9 Time, 24 Behaviour.
 - **Behaviour Results** (`gui/behaviour_results_view.py`) lists each hit with the person, the Wing and its steps; **Open in User Behavior** goes back to the behaviours.
+- **Signals** (`gui/signals_view.py`), the tab beside it, lists the case's signal alerts (`signal_alerts`): one row per program a signal Wing raised, kept across runs, naming no person; a row opens the behaviour hits it rests on. Its Origin column says where the program came from (a download's host, a web mark, a mail attachment, an archive, an installer, or "unknown").
+- **Files and programs** (`engine/file_links.py`, `gui/file_app_map.py`): search a file and see every program that read or changed it, or a program and its files. Proven links (Prefetch, Jump Lists, Office recent and trusted files, the open/save dialog's folder) are built by the Identity engine into `correlation_results.db`; nearby links ("changed while X ran", never proof) come from MFT/USN changes inside program runs. The search runs in the background and says when a limit was reached. A link opens the map in a window of its own (one for the app), with a time window to narrow it and a Fit all button to see the whole of it; a Time-Window result opens it at its window.
 - **Behaviour is context, never corroboration**: a behaviour hit is shown beside Time and Identity matches and never adds to their score.
 - **The Time-Window and Identity engines are deterministic**: the same results and match ids on every run.
 

@@ -24,6 +24,8 @@ from visualizations.insights import (insight as _insight,
 from visualizations.raw_record import source_records as _source_records
 import time
 import sqlite3
+
+from utils import evidence_db
 import logging
 from typing import List, Dict, Optional
 
@@ -56,6 +58,26 @@ def _real_time(t: str) -> bool:
     return bool(t) and t >= "2000-01-01"
 
 
+# Drive kinds (D152-FIX D7, read as Crow-Eye Sentinel reads them). The LNK
+# parser leaves a stray byte ("\x01") in
+# Network_Share_Name on fixed volumes: a share name is only a share when it is
+# a UNC name, \\host\share. A volume is external when its drive type is
+# removable (Volume_Type "Removable", the old schema's DRIVE_REMOVABLE), not
+# when its label merely is not "OS".
+def _share(value) -> str:
+    text = str(value or "").strip()
+    return text if text.startswith("\\\\") else ""
+
+
+def _is_removable(drive_type) -> bool:
+    return "REMOV" in str(drive_type or "").upper()
+
+
+def _is_network(drive_type, share) -> bool:
+    dt = str(drive_type or "").upper()
+    return "REMOTE" in dt or "NETWORK" in dt or bool(_share(share))
+
+
 try:
     from visualizations.async_bridge import AsyncBridge
 except ImportError:                                  # run from its own folder
@@ -86,7 +108,8 @@ class LnkJlBridge(AsyncBridge):
             return []
         for attempt in range(3):
             try:
-                conn = sqlite3.connect(p)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                conn = evidence_db.connect(p)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute(sql, params)
@@ -129,7 +152,7 @@ class LnkJlBridge(AsyncBridge):
             "driveType": (r.get("Drive_Type") or r.get("Volume_Type") or "").strip(),
             "volumeLabel": (r.get("Volume_Label") or "").strip(),
             "volumeSerial": (r.get("Volume_Serial") or r.get("Drive_SN") or "").strip(),
-            "netShare": (r.get("Network_Share_Name") or "").strip(),
+            "netShare": _share(r.get("Network_Share_Name")),
             "sourceName": r.get("Source_Name") or "",
             "sourcePath": r.get("Source_Path") or "",
             "mftEntry": r.get("MFT_Entry_Number") or "",
@@ -251,12 +274,12 @@ class LnkJlBridge(AsyncBridge):
             key = (x["driveType"] or "unknown", x["volumeLabel"], x["volumeSerial"])
             vols[key] = vols.get(key, 0) + 1
             dt = x["driveType"].upper()
-            if "REMOV" in dt:
+            if _is_removable(dt):
                 removable += 1
                 removable_subj.append(_subject(
                     x["target"] or x["name"], x["target"],
                     x["volumeLabel"] or "unnamed volume"))
-            if "REMOTE" in dt or "NETWORK" in dt or x["netShare"]:
+            if _is_network(dt, x["netShare"]):
                 network += 1
                 network_subj.append(_subject(
                     x["target"] or x["name"], x["target"],
@@ -269,8 +292,9 @@ class LnkJlBridge(AsyncBridge):
         top = lambda d, kn: sorted(({kn: k, "n": v} for k, v in d.items()), key=lambda z: z["n"], reverse=True)
         volumes = sorted(({"driveType": k[0], "label": k[1], "serial": k[2], "n": v} for k, v in vols.items()),
                          key=lambda z: z["n"], reverse=True)[:12]
-        # external volumes = anything that isn't the system 'OS' fixed disk / blank
-        external = sum(1 for v in volumes if v["label"] and v["label"].upper() != "OS")
+        # External volumes are the removable ones (D7): a label that is not
+        # "OS" says nothing, and an unlabelled stick is still external.
+        external = sum(1 for v in volumes if _is_removable(v["driveType"]))
         return json.dumps({
             "totals": {"records": len(recs), "targets": len(targets),
                        "lnk": by_source["lnk"], "auto": by_source["auto"], "custom": by_source["custom"]},

@@ -3290,7 +3290,9 @@ class WingsCreatorWindow(QMainWindow):
                     details
                 )
             
-            # A Behaviour Wing's steps, time range, subject and alert.
+            # A Behaviour Wing's steps, time range, subject and alert (and
+            # its join_on, none when this configuration sets none).
+            self.wing.join_on = None
             for key, value in behaviour_fields_of(config).items():
                 setattr(self.wing, key, value)
             self.behaviour_group.set_behaviour(behaviour_fields_of(config))

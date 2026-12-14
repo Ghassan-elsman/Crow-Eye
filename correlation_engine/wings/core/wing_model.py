@@ -287,7 +287,7 @@ class Wing:
     description: str = ""
     proves: str = ""
     # How a match reads, in the author's words: a sentence template filled
-    # only from the match's records (wings.core.narrative; Sentinel 21.3).
+    # only from the match's records (wings.core.narrative).
     narrative: str = ""
     feathers: List[FeatherSpec] = field(default_factory=list)
     correlation_rules: CorrelationRules = field(default_factory=CorrelationRules)
@@ -319,6 +319,11 @@ class Wing:
     max_gap_minutes: Optional[float] = None
     subject: Dict[str, Any] = field(default_factory=dict)
     alert: Dict[str, Any] = field(default_factory=dict)
+    # Every step's rows name the same program (config.wing_config
+    # BEHAVIOUR_JOIN_FIELDS, round CE48-1). Kept through an open and a save
+    # (round CE48-2: the shipped Signal Wing is joined); written only when
+    # set, so a Wing without one saves exactly as before.
+    join_on: Optional[List[str]] = None
 
     def __post_init__(self):
         from correlation_engine.config.wing_config import (
@@ -362,6 +367,9 @@ class Wing:
             value = getattr(self, key)
             if self.wing_category == WING_CATEGORY_BEHAVIOUR or value != defaults[key]:
                 data[key] = value
+        if self.join_on:
+            data['join_on'] = (list(self.join_on) if isinstance(self.join_on, (list, tuple))
+                               else self.join_on)
         return data
     
     def to_json(self, indent: int = 2) -> str:
@@ -461,8 +469,10 @@ class Wing:
             max_gap_minutes=data.get('max_gap_minutes'),
             subject=dict(data.get('subject') or {}),
             alert=dict(data.get('alert') or {}),
+            # as written: a bad value is refused by the validator in words
+            join_on=data.get('join_on') or None,
         )
-        
+
         logger.info(f"[Wing.from_dict] Created wing '{wing.wing_name}' with {len(wing.feathers)} feathers")
         logger.debug(f"[Wing.from_dict] Loaded {len(semantic_rules)} semantic rules")
         logger.debug(f"[Wing.from_dict] Weighted scoring: {use_weighted_scoring}")

@@ -160,11 +160,104 @@ Settings recorded:
 - computer-use configuration.
 
 **Secrets are masked at parse time.** These all become `[masked: kind]`:
-- API keys (Anthropic, OpenAI, GitHub, AWS, Google, Slack);
+- API keys and tokens: Anthropic, OpenAI, GitHub, GitLab, AWS access key ids and secret
+  access keys, Google, Slack tokens and webhooks, Stripe, Hugging Face, npm, Azure
+  `AccountKey=`;
+- any `NAME=value`, `NAME: value` or `"NAME": "value"` whose name holds PASSWORD, PASS,
+  PASSPHRASE, SECRET, TOKEN, ACCESS_KEY, ACCOUNTKEY or API_KEY (the name stays), a `KEY=`,
+  `..._KEY=` or key field (`signingKey`, `encryptionKey`, `privateKey`, `clientKey`,
+  `masterKey`, `sessionKey`, `licenseKey`) holding a long hex or base64 value, `Authorization: Basic` credentials and
+  `mysql -p<password>`; a count, a length, a boolean and a `${{ secrets.X }}` reference stay;
 - JWTs and bearer tokens;
 - private keys;
 - passwords in URLs;
 - `password=` / `api_key:` values.
+
+### `ai_agent_memory`: what an agent remembers or is told
+
+One row per version of every file an AI agent reads as instructions, keeps as
+memory, or defines itself with. Session transcripts are never taken as memory
+(they are the sessions above), nor plans, locks, JSON stores or credential
+files.
+
+| `kind` | Files |
+|---|---|
+| `instructions` | `CLAUDE.md`, `CLAUDE.local.md` (Claude Code: `~\.claude\`, a project root, `ProgramData\ClaudeCode\` for the enterprise), `AGENTS.md` (Codex), `GEMINI.md` (Gemini CLI), `.github\copilot-instructions.md` and `*.instructions.md` (GitHub Copilot), `.cursorrules` and `.cursor\rules\*.mdc` (Cursor), `.windsurfrules` (Windsurf), `.clinerules` (Cline), `.roo\rules`, `.kilocode\rules`, `.agent\rules` |
+| `memory` | Claude Code's auto-memory `~\.claude\projects\<project>\memory\*.md`; a project's `memory-bank\*.md` (Cline / Roo) |
+| `memory_index` | the auto-memory's `MEMORY.md` |
+| `subagent`, `command`, `skill`, `output_style`, `workflow` | `.claude\agents\*.md`, `.claude\commands\*.md`, `.claude\skills\*\SKILL.md`, `.claude\output-styles\*.md`, `.claude\workflows\*`, `.agent\workflows\*.md` |
+| `prompt_file` | `.github\prompts\*.prompt.md`, `~\.codex\prompts\*.md` |
+
+- `scope`: `user` (in the profile), `project` (a project folder the sessions
+  name, inside the profile) or `enterprise` (`user_name` empty).
+- `name` and `description` come from the file's frontmatter when it has them;
+  otherwise `name` is the file name.
+- `version` counts 1, 2, 3 in time order; `is_current` = 1 is the file on disk.
+  `version_source` `file-history` is a copy Claude Code saved before an edit
+  (`session_id` is the session that edited it, `saved_at` when), so an
+  instruction or memory change over time is visible.
+- `sha256` and `size` are the whole file version's. `headings` is a JSON list of
+  the markdown headings; `line_count`, `heading_count`.
+- `content` is masked like every other text, and the masked text is cut at
+  `ai_agents_memory_chars` (default 20000) with
+  `[... N more characters not kept]` (N of the masked text); `content_cut` = 1
+  when the cut applied, `content_length` is the file's own length.
+- `secret_kinds` names the kinds of secret the whole file holds (`aws key`,
+  `github token`, `password` ...). On the desktop `secrets` is always empty:
+  values are never kept.
+
+### `ai_agent_automations`: what runs on its own
+
+One row per thing that runs without a person starting it.
+
+| `kind` | What | `trigger` |
+|---|---|---|
+| `hook` | a command in a settings file's `hooks` (one row per command; `matcher` as written) | the event: `PreToolUse`, `PostToolUse`, `SessionStart` ... |
+| `scheduled_task` | Claude Code's durable scheduled task, `<project>\.claude\scheduled_tasks.json` (`action` the prompt, `created` and `last_run` from the record) | the cron expression |
+| `windows_task` | a Windows Scheduled Task (`Windows\System32\Tasks\*` XML) whose command starts an AI CLI, or a script that does | in words, with the start time |
+| `run_key` | a Run / RunOnce value (Regclaw's `AutoStartPrograms`) that starts an AI CLI | `logon` |
+| `service` | a service (Regclaw's `SystemServices`) whose image starts an AI CLI | its start type |
+| `mcp_server` | an MCP server the agent starts (also in `ai_agent_settings`); `action` is the command, arguments and `[env: NAMES]`, never an env value | `on demand` |
+| `plugin` | a hook an installed Claude Code plugin brings | the event |
+| `ci_workflow` | a GitHub Actions workflow file an agent wrote | its `on:` events |
+
+- A Windows task, Run key or service is recorded only when its command starts
+  an AI CLI (`claude`, `codex`, `gemini`, `copilot`, `cursor-agent` ...) in the
+  program's place, or runs a script (read under the image's root) that does.
+  `program` is then the CLI, or the shell for a script, and `evidence` names
+  `script <path>`. `cmd /c start "" claude` is a launch; a folder called
+  `claude-code` in a backup path, `npm update -g @anthropic-ai/claude-code` and
+  the Claude desktop app at logon (`claude.exe --startup`) are not.
+- `program_dir` is the folder the program starts from (an MCP server run from
+  `AppData\Local\Temp`, a CLI from `npm`), empty for one found on the PATH; for
+  an interpreter running a script (`node.exe C:\...\Temp\mcp\server.js`) it
+  is the script's folder.
+- A live parse with no `registry_data.db` beside `ai_agents.db` reads the Run
+  and RunOnce keys (HKCU, HKLM, the 32-bit `HKLM32` view and each loaded
+  profile), the `Policies\Explorer\Run` keys, the services
+  (`ImagePath`, `ObjectName`: `run_as` SYSTEM for LocalSystem) and TaskCache
+  from the registry itself.
+- Projects: a live parse reads the instruction files, hooks and scheduled
+  tasks of every project the sessions name, wherever it is. Offline, a project
+  is read inside the evidence, or `C:\rest` as `<image root>\rest`; never on
+  another volume or the analyst's own disk.
+- `evidence` names the Windows records: `Tasks XML <path>`, `TaskCache <name>
+  (last run ...)` (from `registry_data.db` `ScheduledTasks`), `HKCU Run
+  <value>`. A task's TaskCache entry is the same task, never a second row.
+- `run_as`: `SYSTEM` for S-1-5-18, the profile folder for a SID its ProfileList
+  names, else the account as written. A task's `created` is its
+  RegistrationInfo date as written (Task Scheduler stores local time).
+- `created_by_session` / `created_by_step`: the step that wrote the
+  automation's file, the command that registered it (`schtasks /create`,
+  `Register-ScheduledTask`, `reg add` naming it), or the record's own
+  `createdBySessionId`. `caused_sessions` is a JSON list of the sessions a
+  scheduled task started (their prompt's origin names it).
+- The hook rows stay in `ai_agent_settings` too (`setting` `hook <event>`), so
+  every earlier query of the settings answers as before.
+- `action` is masked; `secret_kinds` names what was masked.
+
+Whether a file or an automation is a concern is the analyst's call: the desktop
+records what is on disk and adds no verdict.
 
 ## What Windows recorded of the same acts
 
@@ -212,7 +305,7 @@ Where this evidence appears:
 ## In the Activity Story (UBA)
 
 - `ai_agent_session`: "<person> worked with <agent> in <folder> between ...: made N requests, ran N commands, changed files N times".
-- `ai_agent_turn`: one per request: "<agent> ran N commands (...) and changed N files (...) in <folder> between ..., after <person> asked: "..."". Who drove it: automation, basis "run by <agent> (recorded in its session record)".
+- `ai_agent_turn`: one per request: "<agent> ran N commands (...) and changed N files (...) in <folder> between ..., after <person> asked: "..."". It is on the AI agent's lane: the agent's own session record ran it.
 
 ## Caveats
 

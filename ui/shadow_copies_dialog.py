@@ -655,7 +655,7 @@ class ShadowCopiesDialog(QtWidgets.QDialog):
         frow.addStretch(1)
         # Recover the selected files into the case: a deleted file from the
         # state before it was deleted, an added or changed one from the state
-        # after (Ghassan, 2026-11-01).
+        # after.
         self.recover_btn = self._variant(QtWidgets.QPushButton("Recover selected into the case"),
                                          "primary")
         self.recover_btn.setToolTip("A deleted file is taken from the copy it was still in; an added or "

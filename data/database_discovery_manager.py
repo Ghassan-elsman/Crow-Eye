@@ -7,6 +7,8 @@ GUI tab name mapping, and metadata caching for the unified search system.
 
 import logging
 import sqlite3
+
+from utils.evidence_db import connect as _evidence_connect   # short read-only opens (D152-PERF2)
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Union
 from dataclasses import dataclass, field
@@ -153,6 +155,9 @@ class DatabaseDiscoveryManager:
 
         # AI agents
         'ai_agents.db': 'AI Agents',
+
+        # Running processes (live snapshot)
+        'processes.db': 'Processes',
     }
     
     def __init__(self, case_directory: Union[str, Path]):
@@ -378,8 +383,7 @@ class DatabaseDiscoveryManager:
         # Database Search never writes to the evidence databases.
         row_count = None
         try:
-            conn = sqlite3.connect(
-                'file:%s?mode=ro' % str(db_path).replace('\\', '/'), uri=True)
+            conn = _evidence_connect(str(db_path))
             cursor = conn.cursor()
             try:
                 cursor.execute(f'SELECT MAX(rowid) FROM "{table_name}"')

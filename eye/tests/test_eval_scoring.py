@@ -9,9 +9,9 @@ def test_timestamps_and_paths_compare_in_one_form():
 
 
 def test_all_facts_needed_and_any_of_alternatives():
-    q = {"must_include": ["CROW-PC$", ["four", "4 failed"]]}
-    assert score(q, "4 failed logons by CROW-PC$")["passed"]
-    r = score(q, "Failed logons by CROW-PC$")
+    q = {"must_include": ["WORKSTATION-01$", ["four", "4 failed"]]}
+    assert score(q, "4 failed logons by WORKSTATION-01$")["passed"]
+    r = score(q, "Failed logons by WORKSTATION-01$")
     assert not r["passed"] and r["facts"] == 0.5 and r["missing"] == [["four", "4 failed"]]
 
 

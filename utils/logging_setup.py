@@ -43,12 +43,13 @@ from logging.handlers import RotatingFileHandler
 # no `Artifacts_Collectors.` in front of it. Listed so parsers.log takes them
 # either way; test_case_logging checks the list against the folders.
 PARSER_MODULES = (
-    "A_CJL_LNK_Claw", "AI_Agent_Claw", "ai_agent_claude_extras", "ai_agent_more",
-    "ai_agent_paths", "ai_agent_programs", "Browser_Claw", "Prefetch_claw", "Regclaw", "SRUM_Claw",
+    "A_CJL_LNK_Claw", "AI_Agent_Claw", "Authenticode_Claw", "ai_agent_claude_extras", "ai_agent_more", "ai_agent_memory",
+    "ai_agent_paths", "ai_agent_programs", "Browser_Claw", "Prefetch_claw", "Process_Claw", "Regclaw", "SRUM_Claw",
     "WinLog_Claw", "amcacheparser", "browser_paths", "live_hive_access",
     "partition_analyzer", "recyclebin_claw", "registry_binary_parser",
     "registry_extra_keys", "registry_hive_cache", "registry_hive_walk", "registry_transaction_log",
     "security_hive", "shimcash_claw", "user_artifact_paths", "user_identity",
+    "valid_length_recovery",
     "windows_partition_detector", "offline_parsers",
     # The shadow-copy reader, listing and compare, and the volume layout the
     # File Browser, Shadow Copies and recovery read through (imported bare too).
@@ -56,7 +57,7 @@ PARSER_MODULES = (
     # Artifacts_Collectors/MFT and USN journal - not importable as a package.
     "MFT_Claw", "USN_Claw", "mft_usn_correlator",
     # ...and the NTFS integrity checks the MFT parse runs.
-    "ntfs_digest_map", "ntfs_integrity", "logfile_restart",
+    "ntfs_digest_map", "ntfs_integrity", "logfile_restart", "ntfs_secure",
 )
 
 _COMPONENT_FILES = [
@@ -132,6 +133,17 @@ class _PrefixFilter(logging.Filter):
     def filter(self, record):
         name = record.name or ""
         return any(name == p or name.startswith(p + ".") for p in self._prefixes)
+
+
+class _NotCaseOnlyFilter(logging.Filter):
+    """Drop the records a caller marked case-only (``extra={"case_only":
+    True}``): a line that carries a case's evidence - a registry row in full -
+    belongs in that case's own logs, never in app.log, which sits outside every
+    case and outlives it (round UBA-R2, revision 17, N1). Every other record
+    passes; only the app.log handler carries this filter."""
+
+    def filter(self, record):
+        return not getattr(record, "case_only", False)
 
 
 class _ConsoleFile:
@@ -284,6 +296,8 @@ def configure_app_logging():
                                     delay=True)
             h.setFormatter(logging.Formatter(_FMT))
             h.setLevel(logging.INFO)
+            # a case's evidence lines stay in the case's logs (revision 17, N1)
+            h.addFilter(_NotCaseOnlyFilter())
             h._crow_eye_app = True     # NOT _crow_eye_case: reset must not remove it
             root = logging.getLogger()
             if root.level == logging.NOTSET or root.level > logging.INFO:

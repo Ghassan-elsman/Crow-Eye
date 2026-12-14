@@ -18,7 +18,7 @@ hint, a primary / ghost / danger button, a card - that the sheet styles.
 
 No translucent window and no glow: these are large, resizable windows with
 long tables, and a translucent top-level makes Qt repaint everything under any
-change. Ghassan's choice (2026-10-09): the native frame, the card look inside.
+change. The choice: the native frame, the card look inside.
 
 Capitals and letter spacing go through QFont (``font()`` below): Qt
 stylesheets ignore text-transform and letter-spacing. The Eye's own name is
@@ -957,20 +957,64 @@ def scrollable_tabs(tabs):
     return tabs
 
 
+def screen_for(window):
+    """The screen ``window`` belongs on: the one its main window (parent) is on,
+    else the one it is on itself, else the primary screen."""
+    parent = window.parentWidget()
+    for w in ((parent.window() if parent is not None else None), window):
+        handle = w.windowHandle() if w is not None else None
+        if handle is not None and handle.screen() is not None:
+            return handle.screen()
+    return QtWidgets.QApplication.primaryScreen()
+
+
 def fit_to_screen(window, width, height, share=0.9):
     """Open ``window`` at ``width`` x ``height``, but never past ``share`` of the
     screen it opens on, so a list keeps room for its rows on a large screen and
     the window still fits a small one."""
-    screen = None
-    parent = window.parentWidget()
-    if parent is not None and parent.window().windowHandle() is not None:
-        screen = parent.window().windowHandle().screen()
-    screen = screen or QtWidgets.QApplication.primaryScreen()
+    screen = screen_for(window)
     if screen is None:
         window.resize(width, height)
         return window
     geo = screen.availableGeometry()
     window.resize(min(width, int(geo.width() * share)), min(height, int(geo.height() * share)))
+    return window
+
+
+def centre_on_screen(window, width=None, height=None, share=0.9):
+    """Size ``window`` to fit and centre its frame on the screen its main window
+    is on - that screen's available geometry, so the taskbar is left alone.
+
+    A parented QDialog is otherwise placed by Qt over the *middle of its parent*
+    (QDialog::adjustPosition): with the main window restored, snapped to half the
+    screen or moved, a window opened from it landed low, and its bottom could sit
+    under the taskbar. Call it each time the window is shown (a reopened window
+    also moves with the main window to another screen, and is sized for that one).
+    ``width`` / ``height`` are the size it wants; without them it keeps its own,
+    shrunk to fit."""
+    screen = screen_for(window)
+    if screen is None:
+        return window
+    geo = screen.availableGeometry()
+    want_w = width if width is not None else window.width()
+    want_h = height if height is not None else window.height()
+    # The frame (title bar, borders) as Qt measures the window's frameGeometry: the native frame
+    # margins also count Windows' invisible resize borders, which frameGeometry does not.
+    fg, g = window.frameGeometry(), window.geometry()
+    if fg != g:
+        extra_w, extra_h = fg.width() - g.width(), fg.height() - g.height()
+    else:
+        handle = window.windowHandle()
+        margins = handle.frameMargins() if handle is not None else QtCore.QMargins()
+        extra_w = margins.left() + margins.right()
+        extra_h = margins.top() + margins.bottom()
+    w = max(window.minimumWidth(), min(want_w, int(geo.width() * share) - extra_w))
+    h = max(window.minimumHeight(), min(want_h, int(geo.height() * share) - extra_h))
+    window.resize(w, h)
+    frame = QtCore.QRect(0, 0, w + extra_w, h + extra_h)
+    frame.moveCenter(geo.center())
+    # Never above or left of the screen: a window larger than it keeps its title bar reachable.
+    window.move(max(geo.left(), frame.left()), max(geo.top(), frame.top()))
     return window
 
 

@@ -6,6 +6,7 @@ does not write fails here instead of finding nothing.
 """
 import json
 
+from uba import edition
 from uba.engine.behavior_engine import BehaviorEngine
 from Artifacts_Collectors.tests.ai_agent_transcripts import PLANTED_SECRETS
 
@@ -38,7 +39,10 @@ def test_a_session_says_who_worked_with_which_agent_where(artifacts_dir):
     assert claude["actor_sid"] == "S-1-5-21-111-222-333-1001"
 
 
-def test_a_request_names_what_the_agent_ran_and_who_drove_it(artifacts_dir):
+def test_a_request_names_what_the_agent_ran(artifacts_dir):
+    """Renamed in round D152-SLIM2 (M3; was ..._and_<who drove>_it): the AI agent activity is the
+    desktop's in both editions; the verdict of who ran the turn is Crow-Eye Sentinel's, so it is
+    checked only in the full edition, and the slim edition leaves it empty."""
     rows, _ = _events(artifacts_dir)
     turns = {r["description"]: r for r in rows if r["rule_id"] == "ai_agent_turn"}
     main = next(t for d, t in turns.items() if d.startswith("Claude Code ran"))
@@ -47,8 +51,12 @@ def test_a_request_names_what_the_agent_ran_and_who_drove_it(artifacts_dir):
         "https://api.example.test`) and changed 1 file (cart.py) in C:\\Users\\Alice\\work\\shop "
         "between 14:00 and 14:01 (session 'Fix the checkout'), after Alice asked: "
         "\"Fix the failing checkout test\"")
-    assert (main["operator"], main["operator_kind"]) == ("automation", "script")
-    assert main["operator_basis"] == "run by Claude Code (recorded in its session record)"
+    if edition.is_slim():
+        assert not (main["operator"] or main["operator_kind"] or main["operator_basis"]), \
+            (main["operator"], main["operator_kind"], main["operator_basis"])
+    else:
+        assert (main["operator"], main["operator_kind"]) == ("automation", "script")
+        assert main["operator_basis"] == "run by Claude Code (recorded in its session record)"
     details = json.loads(main["details_json"])
     assert details["agent_transcript"] == "Claude Code" and details["command_count"] == 2
     sub = next(t for d, t in turns.items() if d.startswith("A Claude Code sub-agent"))

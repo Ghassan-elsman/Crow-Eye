@@ -893,9 +893,12 @@ _CHILD_COLUMNS = {
     "mft_standard_info": ["record_number", "file_name", "volume_letter", "created", "modified",
                           "accessed", "mft_modified", "flags", "max_versions", "version_number",
                           "class_id", "owner_id", "security_id", "quota_charged", "usn"],
+    # mft_sequence_number: the sequence of the record that held the name when it was read. A
+    # re-parse keeps the names of a record's earlier occupants (history) beside the current
+    # ones; this is how a reader tells them apart (current = the record's own sequence now).
     "mft_file_names": ["record_number", "file_name", "volume_letter", "parent_record",
                        "parent_sequence", "namespace", "flags", "created", "modified", "accessed",
-                       "mft_modified", "allocated_size", "real_size"],
+                       "mft_modified", "allocated_size", "real_size", "mft_sequence_number"],
     "mft_data_attributes": ["record_number", "file_name", "volume_letter", "attribute_name",
                             "resident", "size", "data_type"],
 }
@@ -969,6 +972,8 @@ class DatabaseManager:
             top = self.connection.execute("SELECT MAX(rowid) FROM %s" % table).fetchone()[0]
             self.child_start_rowid[table] = top or 0
             self.child_empty_at_start[table] = top is None
+        ensure_identity_index(self.connection, "ntfs_secure_owners",
+                              ["volume_letter", "security_id", "owner_sid"])
         # finding_id is the table's PRIMARY KEY - the identity index already.
         self.findings_empty_at_start = self.connection.execute(
             "SELECT 1 FROM ntfs_integrity_findings LIMIT 1").fetchone() is None
@@ -1052,7 +1057,41 @@ class DatabaseManager:
                 self._volume_empty[(table, volume)] = self.connection.execute(
                     "SELECT MAX(rowid) FROM %s" % table).fetchone()[0] or 0
             else:
+                if table == "mft_file_names":
+                    self._claim_unsequenced_names(volume, cols, vrows)
                 insert_new(self.connection, table, cols, vrows, key_cols, self.tally)
+
+    def _claim_unsequenced_names(self, volume, cols, rows):
+        """Name rows stored before mft_file_names carried the record's sequence hold NULL there.
+        A row read again that matches one of them in every other identity column fills that NULL
+        in, rather than being stored a second time beside it: the history stays, once."""
+        known = self.__dict__.setdefault("_unsequenced", {})
+        if volume not in known:
+            known[volume] = self.connection.execute(
+                "SELECT 1 FROM mft_file_names WHERE volume_letter IS ? AND mft_sequence_number IS NULL "
+                "LIMIT 1", (volume,)).fetchone() is not None
+        if not known[volume]:
+            return
+        ident = _CHILD_COLUMNS["mft_file_names"]
+        others = [c for c in ident if c != "mft_sequence_number"]
+        at = [cols.index(c) for c in others]
+        seq_at = cols.index("mft_sequence_number")
+        where = " AND ".join("%s IS ?" % c for c in others)
+        self.connection.executemany(
+            "UPDATE mft_file_names SET mft_sequence_number = ? WHERE rowid = ("
+            "SELECT rowid FROM mft_file_names WHERE %s AND mft_sequence_number IS NULL LIMIT 1)" % where,
+            [(r[seq_at],) + tuple(r[i] for i in at) for r in rows if r[seq_at] is not None])
+
+    def note_extensions(self, main_rows, data_rows):
+        """The extension records read in THIS run: {volume: {ext: (base, ext_sequence)}}. The
+        merge moves names on these links only - an 'ExtensionOf' row stored by an earlier parse
+        may describe a record that has since been reused as an ordinary file, and its names
+        went to the old base (record 319464, a .pyc file, lost its name to record 9853)."""
+        seq = {(r[0], r[2]): r[8] for r in main_rows}
+        run = self.__dict__.setdefault("run_extensions", {})
+        for r in data_rows:
+            if r[6] == "ExtensionOf":
+                run.setdefault(r[2], {})[r[0]] = (r[5], seq.get((r[0], r[2])))
 
     def insert_integrity_findings(self, rows):
         """The NTFS integrity findings of one volume (ntfs_integrity rows, in
@@ -1075,6 +1114,36 @@ class DatabaseManager:
         else:
             written = insert_new(conn, "ntfs_integrity_findings", _FINDING_COLUMNS, rows,
                                  ["finding_id"], self.tally)
+        conn.commit()
+        return written
+
+    def insert_secure_owners(self, volume_letter, owners, lookup=None):
+        """One volume's $Secure owners ({security_id: {owner_sid, sds_offset,
+        source}}, ntfs_secure.owners). A re-parse adds only an id or an owner
+        not stored yet (insert_new on volume, id and owner SID). Returns the
+        rows written."""
+        if not owners:
+            return 0
+        import ntfs_secure
+        stamp = get_current_forensic_timestamp()
+        names = {}
+        rows = []
+        for sec_id in sorted(owners):
+            o = owners[sec_id]
+            sid = o.get("owner_sid")
+            if sid not in names:
+                names[sid] = ntfs_secure.account_name(sid, lookup)
+            rows.append((volume_letter, int(sec_id), sid, names[sid],
+                         o.get("sds_offset"), o.get("source") or "", stamp))
+        self._hold_write_lock()
+        # `conn`, not self.connection: a schema reader counts a
+        # write as insert_new(<name>, "<table>", ...), and a dotted first
+        # argument read this table as one nothing writes (dead).
+        conn = self.connection
+        written = insert_new(conn, "ntfs_secure_owners",
+                             ["volume_letter", "security_id", "owner_sid", "owner_name",
+                              "sds_offset", "source", "parsed_at"], rows,
+                             ["volume_letter", "security_id", "owner_sid"], self.tally)
         conn.commit()
         return written
 
@@ -1236,6 +1305,7 @@ class DatabaseManager:
             modified_filetime INTEGER,
             accessed_filetime INTEGER,
             mft_modified_filetime INTEGER,
+            mft_sequence_number INTEGER,
             FOREIGN KEY(record_number, volume_letter) REFERENCES mft_records(record_number, volume_letter)
         );
         
@@ -1272,6 +1342,21 @@ class DatabaseManager:
             parsed_at TEXT
         );
 
+        -- The owner of each security descriptor in the volume's $Secure
+        -- ($SII -> $SDS, ntfs_secure.py): one row per security_id, which
+        -- mft_standard_info.security_id already names on every file record.
+        -- The owner is joined, never copied onto millions of rows.
+        CREATE TABLE IF NOT EXISTS ntfs_secure_owners (
+            volume_letter TEXT,
+            security_id INTEGER,
+            owner_sid TEXT,
+            owner_name TEXT,
+            sds_offset INTEGER,
+            source TEXT,
+            parsed_at TEXT,
+            UNIQUE(volume_letter, security_id, owner_sid)
+        );
+
         -- Create indexes for performance
         CREATE INDEX IF NOT EXISTS idx_mft_records_filename ON mft_records(file_name);
         CREATE INDEX IF NOT EXISTS idx_mft_records_extension ON mft_records(extension);
@@ -1289,7 +1374,7 @@ class DatabaseManager:
         """Columns added after a case may already hold these tables: one ALTER
         per column, each only when the column is missing. Written out one
         statement at a time on purpose - a ("name", "DDL") tuple loop reads as
-        a table definition to Sentinel's extract-schema.js."""
+        a table definition to a schema reader."""
         conn = self.connection
 
         def has(table, column):
@@ -1315,7 +1400,22 @@ class DatabaseManager:
             conn.execute("ALTER TABLE mft_file_names ADD COLUMN accessed_filetime INTEGER")
         if not has("mft_file_names", "mft_modified_filetime"):
             conn.execute("ALTER TABLE mft_file_names ADD COLUMN mft_modified_filetime INTEGER")
+        if not has("mft_file_names", "mft_sequence_number"):
+            conn.execute("ALTER TABLE mft_file_names ADD COLUMN mft_sequence_number INTEGER")
     
+    @staticmethod
+    def _is_later_extent(data_attr: MFTAttribute) -> bool:
+        """A non-resident $DATA instance that does not start at VCN 0: the
+        second and later extents of a stream NTFS split across attribute
+        instances (a fragmented file, often in an extension record). It is
+        the same stream as its VCN 0 instance, and its header's sizes are 0,
+        so it gives no row of its own (round PR-B): before, each one was a
+        size-0 'Default' (or ADS) row beside the true one, and after
+        merge_extension_records the base record held several."""
+        data = data_attr.data or {}
+        return (not data.get('resident', False)
+                and (data.get('starting_vcn') or 0) > 0)
+
     @staticmethod
     def _classify_data_type(data_attr: MFTAttribute) -> str:
         """Map a $DATA attribute to the data_type column value.
@@ -1516,6 +1616,7 @@ class DatabaseManager:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, main_records_data)
             
+            self.note_extensions(main_records_data, data_attributes_data)
             # Child tables: only the rows not stored yet (identity = the whole
             # row). Plain INSERT when the table was empty at the start.
             self._insert_children("mft_standard_info", standard_info_data)
@@ -1582,8 +1683,8 @@ class DatabaseManager:
                 record_number, file_name, volume_letter, parent_record, parent_sequence,
                 namespace, created, modified, accessed, mft_modified, allocated_size,
                 real_size, flags, created_filetime, modified_filetime, accessed_filetime,
-                mft_modified_filetime
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                mft_modified_filetime, mft_sequence_number
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             record.record_number, fn_data.get('file_name', ''), record.volume_letter,
             parent_record, parent_sequence,
@@ -1592,12 +1693,15 @@ class DatabaseManager:
             fn_data.get('mft_modified'), fn_data.get('allocated_size', 0),
             fn_data.get('real_size', 0), fn_data.get('flags', 0),
             fn_data.get('created_filetime'), fn_data.get('modified_filetime'),
-            fn_data.get('accessed_filetime'), fn_data.get('mft_modified_filetime')
+            fn_data.get('accessed_filetime'), fn_data.get('mft_modified_filetime'),
+            record.sequence_number
         ))
     
     def _insert_data_attribute(self, record: MFTRecord, data_attr: MFTAttribute):
         """Insert data attribute"""
         data_info = data_attr.data
+        if self._is_later_extent(data_attr):
+            return
         data_type = self._classify_data_type(data_attr)
         logger.debug(f"Inserting DATA attribute for record {record.record_number}: {data_attr.attr_name}, type: {data_type}, size: {data_info.get('size', 0)}")
         
@@ -1685,6 +1789,7 @@ def records_to_rows(records):
                 fn_data.get('created'), fn_data.get('modified'),
                 fn_data.get('accessed'), fn_data.get('mft_modified'),
                 fn_data.get('allocated_size', 0), fn_data.get('real_size', 0),
+                record.sequence_number,
                 fn_data.get('created_filetime'), fn_data.get('modified_filetime'),
                 fn_data.get('accessed_filetime'), fn_data.get('mft_modified_filetime')
             ))
@@ -1693,6 +1798,8 @@ def records_to_rows(records):
         # properly-classified data_type so the bulk path matches the
         # single-row insert behaviour.
         for data_attr in record.data_attributes:
+            if DatabaseManager._is_later_extent(data_attr):
+                continue                  # its stream's row is the VCN 0 instance's
             data_info = data_attr.data
             data_attributes_data.append((
                 record.record_number, record.primary_filename, record.volume_letter,
@@ -1734,7 +1841,8 @@ def adapt_datetime_value(dt):
 LAST_MERGE_SKIPPED = []
 
 
-def merge_extension_records(conn, volume_letter: str, run_start_rowid=None, tally=None) -> int:
+def merge_extension_records(conn, volume_letter: str, run_start_rowid=None, tally=None,
+                            run_extensions=None) -> int:
     """Give a base record the attributes that NTFS moved into its extension
     records.
 
@@ -1745,6 +1853,11 @@ def merge_extension_records(conn, volume_letter: str, run_start_rowid=None, tall
     showed up as a nameless "file" - 4,762 of them on one drive. Only in-use
     extension records are merged: a deleted one may belong to an earlier
     occupant of the base record number. Returns the number merged.
+
+    ``run_extensions`` ({ext: (base, ext_sequence)}, DatabaseManager.run_extensions[volume]):
+    the links read in this run. When given, only those are merged, and only the extension's
+    names of that sequence (or written by this run) move: an earlier parse's 'ExtensionOf' row
+    is history, not a link that still holds.
     """
     global LAST_MERGE_SKIPPED
     LAST_MERGE_SKIPPED = []
@@ -1758,23 +1871,36 @@ def merge_extension_records(conn, volume_letter: str, run_start_rowid=None, tall
     fk_was = cur.execute("PRAGMA foreign_keys").fetchone()[0]
     cur.execute("PRAGMA foreign_keys = OFF")
     try:
-        return _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally)
+        return _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally,
+                                        run_extensions)
     finally:
         cur.execute("DROP TABLE IF EXISTS temp._ext")
         cur.execute("DROP TABLE IF EXISTS temp._bases")
+        cur.execute("DROP TABLE IF EXISTS temp._run_ext")
         if fk_was:
             cur.execute("PRAGMA foreign_keys = ON")
 
 
-def _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally):
+def _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally, run_extensions=None):
     global LAST_MERGE_SKIPPED
     cur.execute("DROP TABLE IF EXISTS temp._ext")
+    cur.execute("DROP TABLE IF EXISTS temp._run_ext")
+    fn_cols = {r[1] for r in cur.execute("PRAGMA table_info(mft_file_names)")}
+    rec_seq = "mft_sequence_number" in {r[1] for r in cur.execute("PRAGMA table_info(mft_records)")}
+    seq_col = "mft_sequence_number" in fn_cols and rec_seq
+    run_filter = ""
+    if run_extensions is not None:
+        cur.execute("CREATE TEMP TABLE _run_ext (ext INTEGER PRIMARY KEY, base INTEGER, seq INTEGER)")
+        cur.executemany("INSERT OR REPLACE INTO _run_ext VALUES (?, ?, ?)",
+                        [(e, b, s) for e, (b, s) in run_extensions.items()])
+        run_filter = ("AND EXISTS (SELECT 1 FROM _run_ext x WHERE x.ext = d.record_number "
+                      "AND x.base = d.size) ")
     # Only a base that IS a record of this volume. On one live C: 24 extension
     # records carried "base" references that were file content ("js.org",
     # six spaces) - torn or reused records - and pointed nowhere.
     cur.execute("""
         CREATE TEMP TABLE _ext AS
-        SELECT d.record_number AS ext, d.size AS base
+        SELECT DISTINCT d.record_number AS ext, d.size AS base, %s AS seq
         FROM mft_data_attributes d
         JOIN mft_records r ON r.record_number = d.record_number
                           AND r.volume_letter = d.volume_letter
@@ -1782,7 +1908,7 @@ def _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally):
           AND d.size <> d.record_number
           AND EXISTS (SELECT 1 FROM mft_records b
                       WHERE b.record_number = d.size AND b.volume_letter = d.volume_letter)
-    """, (volume_letter,))
+    """ % ("r.mft_sequence_number" if rec_seq else "NULL") + run_filter, (volume_letter,))
     LAST_MERGE_SKIPPED = cur.execute("""
         SELECT d.record_number, d.size
         FROM mft_data_attributes d
@@ -1803,17 +1929,41 @@ def _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally):
     if not n:
         return 0
     cur.execute("CREATE INDEX temp._ext_i ON _ext(ext)")
-    cur.execute("""
-        UPDATE mft_file_names
-        SET record_number = (SELECT base FROM _ext WHERE ext = mft_file_names.record_number)
-        WHERE volume_letter = ? AND record_number IN (SELECT ext FROM _ext)
-    """, (volume_letter,))
-    cur.execute("""
-        UPDATE mft_data_attributes
-        SET record_number = (SELECT base FROM _ext WHERE ext = mft_data_attributes.record_number)
-        WHERE volume_letter = ? AND data_type <> 'ExtensionOf'
-          AND record_number IN (SELECT ext FROM _ext)
-    """, (volume_letter,))
+    fn_start = (run_start_rowid or {}).get("mft_file_names") or 0
+    da_start = (run_start_rowid or {}).get("mft_data_attributes") or 0
+    if run_extensions is not None and seq_col:
+        # This run's links: the extension's own names of its current sequence, or written by
+        # this run, move - never what the record held as an ordinary file before. They take
+        # the BASE's sequence: from here on they are the base record's names.
+        cur.execute("""
+            UPDATE mft_file_names
+            SET mft_sequence_number = (SELECT b.mft_sequence_number FROM mft_records b
+                                       WHERE b.record_number = (SELECT base FROM _ext
+                                                                WHERE ext = mft_file_names.record_number)
+                                         AND b.volume_letter = mft_file_names.volume_letter),
+                record_number = (SELECT base FROM _ext WHERE ext = mft_file_names.record_number)
+            WHERE volume_letter = ? AND record_number IN (SELECT ext FROM _ext)
+              AND (rowid > ? OR mft_sequence_number IS (SELECT seq FROM _ext
+                                                        WHERE ext = mft_file_names.record_number))
+        """, (volume_letter, fn_start))
+        cur.execute("""
+            UPDATE mft_data_attributes
+            SET record_number = (SELECT base FROM _ext WHERE ext = mft_data_attributes.record_number)
+            WHERE volume_letter = ? AND data_type <> 'ExtensionOf' AND rowid > ?
+              AND record_number IN (SELECT ext FROM _ext)
+        """, (volume_letter, da_start))
+    else:
+        cur.execute("""
+            UPDATE mft_file_names
+            SET record_number = (SELECT base FROM _ext WHERE ext = mft_file_names.record_number)
+            WHERE volume_letter = ? AND record_number IN (SELECT ext FROM _ext)
+        """, (volume_letter,))
+        cur.execute("""
+            UPDATE mft_data_attributes
+            SET record_number = (SELECT base FROM _ext WHERE ext = mft_data_attributes.record_number)
+            WHERE volume_letter = ? AND data_type <> 'ExtensionOf'
+              AND record_number IN (SELECT ext FROM _ext)
+        """, (volume_letter,))
     # Set-based: one pass over each table joined to the (small) set of base
     # records. A lookup per base scanned every $FILE_NAME row each time - on a
     # drive with 47,860 extension records that was hours, not seconds.
@@ -1829,7 +1979,20 @@ def _merge_extension_records(cur, conn, volume_letter, run_start_rowid, tally):
             start = run_start_rowid.get(table) or 0
             if not start or table == "mft_standard_info":
                 continue
-            same = " AND ".join("o.%s IS %s.%s" % (c, table, c) for c in cols)
+            if table == "mft_file_names" and seq_col:
+                # A case parsed before the sequence column holds the moved names with NULL there:
+                # the earlier copy takes this run's sequence, and this run's copy goes below.
+                others = " AND ".join("n.%s IS o.%s" % (c, c) for c in cols if c != "mft_sequence_number")
+                cur.execute("""
+                    UPDATE mft_file_names AS o
+                    SET mft_sequence_number = (SELECT n.mft_sequence_number FROM mft_file_names n
+                                               WHERE n.rowid > ? AND %s LIMIT 1)
+                    WHERE o.rowid <= ? AND o.volume_letter = ? AND o.mft_sequence_number IS NULL
+                      AND o.record_number IN (SELECT base FROM _bases)
+                      AND EXISTS (SELECT 1 FROM mft_file_names n WHERE n.rowid > ? AND %s)
+                """ % (others, others), (start, start, volume_letter, start))
+            same = " AND ".join("o.%s IS %s.%s" % (c, table, c) for c in cols
+                                if c in fn_cols or table != "mft_file_names")
             cur.execute("""
                 DELETE FROM %s
                 WHERE rowid > ? AND volume_letter = ? AND record_number IN (SELECT base FROM _bases)
@@ -1961,14 +2124,15 @@ def _fixed_record(volume_reader, number):
     return fixed
 
 
-def _metadata_stream(volume_reader, number, attr_type):
+def _metadata_stream(volume_reader, number, attr_type, name=''):
     """(read(offset, n), size, how) for one attribute of a metadata record -
-    resident content or its data runs on the raw volume."""
+    resident content or its data runs on the raw volume. ``name`` picks a
+    named attribute ($Secure's $SDS stream, its $SII index)."""
     from utils.ntfs_runs import metadata_attribute
     cluster = volume_reader.sectors_per_cluster * volume_reader.bytes_per_sector
     content, runs, header = metadata_attribute(volume_reader._read_at, volume_reader.runmap,
                                                volume_reader.mft_record_size, cluster,
-                                               number, attr_type)
+                                               number, attr_type, name)
     if content is not None:
         return (lambda o, n: content[o:o + n]), len(content), 'resident'
     if not runs or header is None:
@@ -1997,6 +2161,35 @@ def live_logfile(volume_reader):
         return s
     except Exception as e:
         return {'available': False, 'error': str(e)}
+
+
+def live_secure_owners(volume_reader):
+    """The volume's $Secure (record 9) read raw: {security_id: owner} through
+    the $SII index, each checked against its $SDS entry (ntfs_secure). Returns
+    (owners, note); owners is {} when it cannot be read, and the note says why."""
+    try:
+        import ntfs_secure
+        sds_read, sds_size, how = _metadata_stream(volume_reader, ntfs_secure.SECURE_RECORD,
+                                                   NTFSConstants.ATTR_DATA, ntfs_secure.SDS_NAME)
+        try:
+            root_read, root_size, _h = _metadata_stream(
+                volume_reader, ntfs_secure.SECURE_RECORD, ntfs_secure.ATTR_INDEX_ROOT,
+                ntfs_secure.SII_NAME)
+            root = root_read(0, root_size)
+        except Exception:
+            root = None
+        try:
+            alloc_read, alloc_size, _h = _metadata_stream(
+                volume_reader, ntfs_secure.SECURE_RECORD, ntfs_secure.ATTR_INDEX_ALLOCATION,
+                ntfs_secure.SII_NAME)
+        except Exception:
+            alloc_read, alloc_size = None, 0
+        sii = ntfs_secure.sii_entries(root, alloc_read, alloc_size)
+        owners = ntfs_secure.owners(sds_read, sds_size, sii)
+        return owners, "$SDS %d bytes (%s), %d $SII entries, %d owners" % (
+            sds_size, how, len(sii), len(owners))
+    except Exception as e:
+        return {}, "not read: %s" % e
 
 
 def live_mft_bitmap(volume_reader):
@@ -2117,7 +2310,7 @@ def open_file_integrity_run(volume_label, mft_path, record_size, record_count, c
 
 def integrity_result(run, manifest):
     """What a caller with its own ledger and its own copy of the chain needs
-    from one volume's run (Sentinel's agent, decisions 132 and 133): where
+    from one volume's run (Crow-Eye Sentinel's agent, for one): where
     the map is and whether it waits for ntfs_integrity.commit_map, the
     chain, the manifest, and every custody line the run wrote."""
     m = manifest.get('map') or {}
@@ -2797,8 +2990,10 @@ class MFTParser:
             print()  # Add newline after progress bar
             logger.info(f"{self.stats.get('not_file_records', 0):,} of {total_records_to_parse:,} "
                         f"MFT slots hold no FILE record (never used, or zeroed)")
-            merged = merge_extension_records(self.db_manager.connection, volume_letter,
-                                             self.db_manager.child_start_rowid, self.db_manager.tally)
+            merged = merge_extension_records(
+                self.db_manager.connection, volume_letter, self.db_manager.child_start_rowid,
+                self.db_manager.tally,
+                run_extensions=getattr(self.db_manager, "run_extensions", {}).get(volume_letter, {}))
             if merged:
                 logger.info(f"Merged {merged:,} extension record(s) into their base records")
             if LAST_MERGE_SKIPPED:
@@ -2811,6 +3006,19 @@ class MFTParser:
                                   % (volume_letter, len(LAST_MERGE_SKIPPED)))
                 except Exception:
                     pass
+
+            # Who owns each file: $Secure's descriptors, one row per
+            # security_id. Read on every parse, delta or full - it is small,
+            # and the per-record security_id is already in the digest.
+            secure, note = live_secure_owners(volume_reader)
+            try:
+                import ntfs_secure
+                written = self.db_manager.insert_secure_owners(volume_letter, secure,
+                                                               ntfs_secure.live_lookup)
+                self.stats['secure_owners'] = self.stats.get('secure_owners', 0) + len(secure)
+                logger.info(f"[MFT] {volume_letter}: $Secure - {note}; {written:,} new")
+            except Exception as e:
+                logger.error(f"$Secure owners on {volume_letter} not stored: {e}")
 
             if integrity is not None:
                 try:
@@ -2920,10 +3128,12 @@ class MFTParser:
                 if not data_attr.attr_name:
                     record.file_size = max(record.file_size, data_attr.data.get('size', 0) or 0)
 
-            # Detect Alternate Data Streams: $DATA attrs whose stream name is non-empty.
+            # Detect Alternate Data Streams: $DATA attrs whose stream name is
+            # non-empty, each stream once (a later extent of a fragmented
+            # named stream is the same stream, not another one).
             ads_count = 0
             for data_attr in record.data_attributes:
-                if data_attr.attr_name:  # default stream now has empty attr_name
+                if data_attr.attr_name and not DatabaseManager._is_later_extent(data_attr):
                     ads_count += 1
 
             record.has_ads = ads_count > 0

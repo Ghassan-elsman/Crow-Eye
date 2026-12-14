@@ -660,6 +660,9 @@ class ArtifactValidator:
                     result.add_error(problem)
 
         except Exception as e:
-            result.add_error(f"Validation failed: {str(e)}")
+            # Its class and Windows' words, never the file names str(e)
+            # carries: the examiner's copy path (FIX2 rev 2 L-b).
+            from .source_read import error_words
+            result.add_error(f"Validation failed: {error_words(e)}")
         
         return result

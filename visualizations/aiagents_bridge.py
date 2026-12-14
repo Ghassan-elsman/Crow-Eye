@@ -22,7 +22,9 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
@@ -31,7 +33,8 @@ from PyQt5.QtCore import pyqtSlot
 from visualizations.timeseries import (axis_range as _axis_range, densify as _densify,
                                        densify_series as _densify_series)
 from visualizations.raw_record import raw_record as _raw, source_records as _records
-from visualizations.insights import insight as _insight, plain as _plain, subject as _subject
+from visualizations.insights import (SUBJECT_CAP, insight as _insight, plain as _plain,
+                                     subject as _subject)
 
 try:
     from visualizations.async_bridge import AsyncBridge
@@ -39,6 +42,7 @@ except ImportError:                                  # run from its own folder
     import sys as _sys
     _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from visualizations.async_bridge import AsyncBridge
+from visualizations.async_bridge import cached_slot
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +64,47 @@ CREDENTIAL_RX = re.compile(
 BYPASS_MODES = ("bypasspermissions", "danger-full-access", "never", "yolo", "auto")
 EVENTS_MAX = 2000
 STEPS_MAX = 3000
+# The newest refused calls (status 'rejected'): a few rows of a large table.
+# AI_Agent_Claw._open creates this partial index at parse time. The bridge
+# never creates it: viewing never writes to the evidence (round D152-PERF2;
+# D152-PERF built it here for an older case, which changed a 2.9 GB
+# ai_agents.db's hash and mtime on every first view, and with its size the
+# UBA's stored analysis). A case without it is read by one scan instead
+# (_insight_lists), and the answer kept beside the case (ANSWERS_FILE).
+REJECTED_INDEX = "ix_ai_agent_steps_rejected"
+# Newest first; a tie in time by the newest row: the order the partial index
+# gives walked backwards, now said, so a case without the index answers alike.
+REFUSED_ORDER = "ORDER BY ts DESC, rowid DESC"
+# Where the case-wide insight lists (the refused calls, the prompts nobody
+# typed: no filter narrows them) are kept beside the case, never in
+# Target_Artifacts (utils/case_cache.py, the MFT/USN dashboard's store).
+ANSWERS_FILE = ("Charts", "aiagents_answers.json")
+# The layout of the answers kept there, in every key: an answer kept by a
+# build that shaped it otherwise is asked again, never served (review F5).
+ANSWERS_FORMAT = "v1|"
+# The databases AiLinks.program_presence reads (the top programs' Prefetch,
+# AmCache and ShimCache presence).
+PRESENCE_DBS = ("prefetch_data.db", "amcache.db", "shimcache.db")
+# Insight lists keep this many rows (`sent`, `refused`): their count is capped
+# at it, their subjects at insights.SUBJECT_CAP.
+INSIGHT_ROWS = 2000
+# A target CREDENTIAL_RX can match contains one of these (LIKE, ASCII case
+# folded as the regex's (?i) does; `_` stands for itself or any character, `$`
+# anchors dropped) or a character outside printable ASCII (a Unicode case
+# fold, a trailing newline `$` allows): only those rows leave SQLite, and the
+# regex still decides.
+CREDENTIAL_LIKES = (
+    "%\\.ssh\\%", "%\\.aws\\%", "%\\.azure\\%", "%\\.kube\\%", "%\\.docker\\config.json%",
+    "%\\.git-credentials%", "%\\.netrc%", "%\\Login Data%", "%\\Cookies%", "%\\Web Data%",
+    "%logins.json%", "%key4.db%", "%.kdbx%", "%id_rsa%", "%id_ed25519%",
+    "%\\Microsoft\\Credentials\\%", "%\\Microsoft\\Protect\\%", "%.pfx%", "%.pem%", "%\\.env%")
+CREDENTIAL_CANDIDATE = "(%s OR target GLOB '*[^ -~]*')" % " OR ".join(
+    "target LIKE ?" for _p in CREDENTIAL_LIKES)
+# The order the acts index returns one kind and role's rows in (its columns
+# after kind and role, then the rowid): the order a command's first program
+# and the failed commands' chunks were met in.
+COMMAND_SCAN_ORDER = "ts, agent, user_name, session_id, rowid"
+FAILED_CHUNK = 500
 
 
 def _loads(s):
@@ -99,44 +144,66 @@ def _session_key(agent, session_id):
     return "%s|%s" % (agent, session_id)
 
 
+def _connect(path):
+    """The case's database, read-only: viewing never writes to the evidence
+    (utils/evidence_db, round D152-PERF2)."""
+    from utils import evidence_db
+    return evidence_db.connect(path)
+
+
 class AiAgentsBridge(AsyncBridge):
     def __init__(self, case_directory: str, parent=None):
         super().__init__(parent)
         self.case_dir = case_directory or ""
-        self._ensure_index()
-
-    def _ensure_index(self):
-        """The acts index AI_Agent_Claw creates since 2026-11-04, for a case
-        parsed before it: built once (seconds), never on evidence - this is
-        Crow-Eye's own parser output."""
-        p = self._db_path()
-        if not p:
-            return
-        try:
-            conn = sqlite3.connect(p)
-            try:
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_agent_steps'"
-                                ).fetchone():
-                    conn.execute("CREATE INDEX IF NOT EXISTS ix_ai_agent_steps_acts "
-                                 "ON ai_agent_steps (kind, role, ts, agent, user_name, session_id)")
-                    conn.commit()
-            finally:
-                conn.close()
-        except sqlite3.Error as e:
-            logger.info("AI steps index not built: %s", e)
+        # the connection a slot in progress shares between its queries, per
+        # thread (_one_connection)
+        self._tls = threading.local()
 
     # ------------------------------------------------------------ database
     def _db_path(self) -> Optional[str]:
         p = os.path.join(self.case_dir, AI_DB)
         return p if os.path.exists(p) else None
 
+    def _overview_dbs(self):
+        """The databases the overview's answer depends on: the agents' own,
+        and the ones the top programs' presence reads (AiLinks)."""
+        return [os.path.join(self.case_dir, name) for name in (AI_DB,) + PRESENCE_DBS]
+
+    @contextmanager
+    def _one_connection(self):
+        """Every _query of this thread, until the block ends, on one
+        connection: a slot that asks some sixty questions opened and closed a
+        connection for each (D152-PERF)."""
+        if getattr(self._tls, "conn", None) is not None:
+            yield
+            return
+        p = self._db_path()
+        conn = None
+        if p:
+            try:
+                conn = _connect(p)
+                conn.row_factory = sqlite3.Row
+            except sqlite3.Error as e:
+                logger.error("ai agents query error: %s", e)
+                conn = None
+        self._tls.conn = conn
+        try:
+            yield
+        finally:
+            self._tls.conn = None
+            if conn is not None:
+                conn.close()
+
     def _query(self, sql: str, params=()) -> List[Dict]:
         p = self._db_path()
         if not p:
             return []
+        shared = getattr(self._tls, "conn", None)
         for attempt in range(3):
             try:
-                conn = sqlite3.connect(p)
+                if shared is not None:
+                    return [dict(r) for r in shared.execute(sql, params)]
+                conn = _connect(p)
                 conn.row_factory = sqlite3.Row
                 try:
                     return [dict(r) for r in conn.execute(sql, params)]
@@ -219,7 +286,45 @@ class AiAgentsBridge(AsyncBridge):
                            "combined": _densify(combined, start, end)})
 
     @pyqtSlot(str, result=str)
+    @cached_slot("getAiOverview", lambda b: b._overview_dbs())
     def getAiOverview(self, args_json: str) -> str:
+        """The totals, top programs and insights. Kept per filter until a
+        database it reads changes (cached_slot), and asked on one connection
+        (_one_connection).
+
+        Every count is made by SQLite, and only the rows shown leave it
+        (D152-PERF): the opening read some 100,000 rows into Python - every
+        command and every file step - and SQLite gives Python its lock back
+        for every row, so with another Python thread busy (the UBA, the day
+        map) each row waited its turn: 1.4 s alone, minutes beside it.
+
+        The opening answer (no search, agent or user chosen: the dates
+        alone) is also kept beside the case (ANSWERS_FILE), so the first
+        opening after a restart is answered at once (D152-PERF2: 13 s on a
+        2.9 GB case)."""
+        with self._one_connection():
+            args = _loads(args_json)
+            if any(args.get(k) for k in ("terms", "agent", "user")):
+                return self._overview(args_json)
+            key = ANSWERS_FORMAT + "overview|" + json.dumps(args, sort_keys=True)
+            sig = None
+            try:
+                from utils import case_cache
+                sig = case_cache.signature(self.case_dir)
+                held = case_cache.get(self.case_dir, key, *ANSWERS_FILE, sig=sig)
+                if isinstance(held, str):
+                    return held
+            except Exception:
+                sig = None
+            value = self._overview(args_json)
+            if sig is not None:
+                try:
+                    case_cache.put(self.case_dir, key, value, *ANSWERS_FILE, sig=sig)
+                except Exception:
+                    pass
+            return value
+
+    def _overview(self, args_json: str) -> str:
         args = _loads(args_json)
         where, params = self._filter(args)
         # Each query reads only what the acts index covers, or the rows of one
@@ -248,21 +353,35 @@ class AiAgentsBridge(AsyncBridge):
             "sum(kind = 'command' AND role = 'assistant') AS commands, "
             "sum(kind IN ('file_write', 'file_edit')) AS file_changes FROM ai_agent_steps "
             "WHERE %s AND %s GROUP BY agent ORDER BY sessions DESC" % (ACT_WHERE, where), params)
+        # The programs the commands started, counted per recorded spelling
+        # ("git", "git, rg") by SQLite and split here: each name in the order
+        # the commands first named it (the acts index's order), as it was met
+        # row by row, so a tie in the top programs falls as it did.
+        commands_from = ("FROM ai_agent_steps WHERE kind = 'command' AND role = 'assistant' AND %s" % where)
         progs: Dict[str, int] = {}
-        failed_ids = []
-        for r in self._query("SELECT rowid AS rowid, program, exit_code FROM ai_agent_steps WHERE kind = 'command' "
-                             "AND role = 'assistant' AND %s" % where, params):
-            if r["exit_code"] not in (None, 0):
-                failed_ids.append(r["rowid"])
+        for r in self._query(
+                "SELECT program, count(*) AS n, min(k) AS k FROM (SELECT program, row_number() OVER "
+                "(ORDER BY %s) AS k %s) GROUP BY program ORDER BY k" % (COMMAND_SCAN_ORDER, commands_from),
+                params):
             for p in str(r["program"] or "").split(","):
                 p = p.strip()
                 if p:
-                    progs[p] = progs.get(p, 0) + 1
-        file_rows = self._query("SELECT agent, session_id, kind, target, ts FROM ai_agent_steps WHERE kind IN "
-                                "('file_read', 'file_write', 'file_edit') AND %s" % where, params)
+                    progs[p] = progs.get(p, 0) + r["n"]
+        # Failed commands (an exit code, not 0): the number, and the newest the
+        # insight lists - newest first, a tie in the order the rows were read
+        # back (by rowid, in chunks of FAILED_CHUNK in the acts index's order).
+        failed_from = commands_from + " AND exit_code IS NOT NULL AND exit_code != 0"
+        failed_n = (self._query("SELECT count(*) AS n " + failed_from, params) or [{"n": 0}])[0]["n"]
+        failed = self._query(
+            "SELECT agent, session_id, command, exit_code, ts FROM (SELECT rowid AS rid, agent, session_id, "
+            "command, exit_code, ts, (row_number() OVER (ORDER BY %s) - 1) / %d AS chunk %s) "
+            "ORDER BY coalesce(ts, '') DESC, chunk, rid LIMIT %d"
+            % (COMMAND_SCAN_ORDER, FAILED_CHUNK, failed_from, SUBJECT_CAP), params)
+        files_n = (self._query(
+            "SELECT count(DISTINCT target) AS n FROM ai_agent_steps WHERE kind IN ('file_write', 'file_edit') "
+            "AND %s AND target IS NOT NULL AND target != ''" % where, params) or [{"n": 0}])[0]["n"]
         totals = {"sessions": sessions, "prompts": n_of.get("prompts", 0), "commands": n_of.get("commands", 0),
-                  "files": len({r["target"] for r in file_rows if r["kind"] != "file_read" and r["target"]}),
-                  "pages": n_of.get("browser", 0), "days": days}
+                  "files": files_n, "pages": n_of.get("browser", 0), "days": days}
         top = sorted(progs.items(), key=lambda kv: kv[1], reverse=True)[:15]
         presence = self._presence([p for p, _n in top])
         top_programs = [{"program": p, "n": n, "prefetchRuns": presence.get(p, {}).get("prefetch_runs", 0),
@@ -272,13 +391,14 @@ class AiAgentsBridge(AsyncBridge):
             return [_subject("%s - %s" % (r["agent"], r.get("title") or r["session_id"][:12]),
                              _session_key(r["agent"], r["session_id"]), note_of(r)) for r in rows]
 
-        failed = []
-        for i in range(0, len(failed_ids), 500):
-            chunk = failed_ids[i:i + 500]
-            failed += self._query("SELECT agent, session_id, command, exit_code, ts FROM ai_agent_steps "
-                                  "WHERE rowid IN (%s)" % ",".join("?" * len(chunk)), chunk)
-        failed.sort(key=lambda r: r["ts"] or "", reverse=True)
-        reads = [r for r in file_rows if CREDENTIAL_RX.search(str(r["target"] or ""))]
+        # Files holding credentials: the file steps' query as it was (so its
+        # rows come in the same order), narrowed to the targets the regex can
+        # match; the regex decides.
+        reads = [r for r in self._query(
+            "SELECT agent, session_id, kind, target, ts FROM ai_agent_steps WHERE kind IN "
+            "('file_read', 'file_write', 'file_edit') AND %s AND %s" % (where, CREDENTIAL_CANDIDATE),
+            list(params) + list(CREDENTIAL_LIKES))
+            if CREDENTIAL_RX.search(str(r["target"] or ""))]
         bypass = [r for r in self._query(
             "SELECT agent, session_id, title, approval_mode, first_ts FROM ai_agent_sessions "
             "WHERE approval_mode IS NOT NULL AND approval_mode != ''")
@@ -288,19 +408,11 @@ class AiAgentsBridge(AsyncBridge):
         # Prompts nobody typed (a scheduled task, another agent session, a
         # program through claude -p, the program resuming) and calls refused
         # before they ran: who drove the agent, and what it was stopped from.
-        cols = self._step_columns()
-        sent, refused = [], []
-        if "origin" in cols:
-            sent = self._query(
-                "SELECT agent, session_id, origin, substr(text, 1, 200) AS text, ts FROM ai_agent_steps "
-                "WHERE kind = 'prompt' AND (role = 'system' OR (role = 'agent' AND is_sidechain = 0)) "
-                "ORDER BY ts DESC LIMIT 2000")
-        if "approval" in cols:
-            refused = self._query(
-                "SELECT agent, session_id, kind, command, target, approval, ts FROM ai_agent_steps "
-                "WHERE status = 'rejected' ORDER BY ts DESC LIMIT 2000")
+        # Each list's query as it was (the newest INSIGHT_ROWS), counted, and
+        # its first rows read: the insight shows SUBJECT_CAP of them.
+        sent_n, sent, refused_n, refused = self._insight_lists()
         insights = {
-            "failedCommands": _insight(len(failed), [
+            "failedCommands": _insight(failed_n, [
                 _subject(_one_line(r["command"], 90), _session_key(r["agent"], r["session_id"]),
                          "exit %s - %s" % (r["exit_code"], str(r["ts"])[:16])) for r in failed]),
             "credentialFiles": _insight(len(reads), [
@@ -310,19 +422,28 @@ class AiAgentsBridge(AsyncBridge):
                 bypass, lambda r: "%s - %s" % (r["approval_mode"], str(r["first_ts"])[:16]))),
             "goneTranscripts": _insight(len(gone), sess_subjects(
                 gone, lambda r: "%s - %s" % (r.get("project_path") or "", str(r["first_ts"])[:16]))),
-            "notFromPerson": _insight(len(sent), [
+            "notFromPerson": _insight(sent_n, [
                 _subject(_one_line(r["text"], 90), _session_key(r["agent"], r["session_id"]),
                          "%s - %s" % (r["origin"] or "not the person", str(r["ts"])[:16])) for r in sent]),
-            "refusedCalls": _insight(len(refused), [
+            "refusedCalls": _insight(refused_n, [
                 _subject(_one_line(r["command"] or r["target"] or r["kind"], 90),
                          _session_key(r["agent"], r["session_id"]),
                          "%s - %s" % (r["approval"] or "refused", str(r["ts"])[:16])) for r in refused]),
             "distinctPrograms": _plain(len(progs)),
         }
         counts = {}
+        tables = self._tables()
         for t in ("ai_agent_file_versions", "ai_agent_processes", "ai_agent_settings"):
-            if t in self._tables():
+            if t in tables:
                 counts[t] = self._query("SELECT count(*) AS n FROM %s" % t)[0]["n"]
+        # What the agents remember (the files on disk, not their earlier
+        # versions) and what runs on its own: the Memory and Automations tabs.
+        if "ai_agent_memory" in tables:
+            counts["ai_agent_memory"] = self._query(
+                "SELECT count(*) AS n FROM ai_agent_memory WHERE is_current = 1")[0]["n"]
+        if "ai_agent_automations" in tables:
+            counts["ai_agent_automations"] = self._query(
+                "SELECT count(*) AS n FROM ai_agent_automations")[0]["n"]
         return json.dumps({"totals": totals, "byAgent": by_agent, "topPrograms": top_programs,
                            "insights": insights, "counts": counts})
 
@@ -505,6 +626,65 @@ class AiAgentsBridge(AsyncBridge):
                            "records": _records(rows[:40], "ai_agent_steps", total=len(rows))})
 
     # ------------------------------------------------------------ helpers
+    def _indexes(self):
+        return {r["name"] for r in self._query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ai_agent_steps'")}
+
+    def _insight_lists(self):
+        """(sent_n, sent, refused_n, refused): the prompts nobody typed and
+        the calls refused before they ran, each counted over its newest
+        INSIGHT_ROWS and its first SUBJECT_CAP rows read. No filter narrows
+        them, so they are kept beside the case (ANSWERS_FILE, utils/
+        case_cache: until any database of the case changes) - a case parsed
+        before the refused calls' index reads them by a scan, once."""
+        sig = None
+        try:
+            from utils import case_cache
+            sig = case_cache.signature(self.case_dir)
+            held = case_cache.get(self.case_dir, ANSWERS_FORMAT + "insight_lists", *ANSWERS_FILE, sig=sig)
+            if isinstance(held, list) and len(held) == 4:
+                return tuple(held)
+        except Exception:
+            sig = None
+        cols = self._step_columns()
+        sent, refused, sent_n, refused_n = [], [], 0, 0
+        if "origin" in cols:
+            sent_n, sent = self._newest(
+                "SELECT agent, session_id, origin, substr(text, 1, 200) AS text, ts FROM ai_agent_steps "
+                "WHERE kind = 'prompt' AND (role = 'system' OR (role = 'agent' AND is_sidechain = 0)) "
+                "ORDER BY ts DESC LIMIT %d" % INSIGHT_ROWS)
+        if "approval" in cols:
+            if REJECTED_INDEX in self._indexes():
+                refused_n, refused = self._newest(self._refused_sql(""))
+            else:
+                # No partial index (a case parsed before it): one scan of the
+                # table in its own order and a sort of the refused rows -
+                # walking the time index instead fetches every row at random.
+                # Asked once, not counted and read in two scans.
+                rows = self._query(self._refused_sql("NOT INDEXED"))
+                refused_n, refused = len(rows), rows[:SUBJECT_CAP]
+        out = (sent_n, sent, refused_n, refused)
+        if sig is not None:
+            try:
+                case_cache.put(self.case_dir, ANSWERS_FORMAT + "insight_lists", list(out), *ANSWERS_FILE,
+                               sig=sig)
+            except Exception:
+                pass
+        return out
+
+    @staticmethod
+    def _refused_sql(hint):
+        return ("SELECT agent, session_id, kind, command, target, approval, ts FROM ai_agent_steps %s "
+                "WHERE status = 'rejected' %s LIMIT %d" % (hint, REFUSED_ORDER, INSIGHT_ROWS))
+
+    def _newest(self, sql, params=()):
+        """(row count, first SUBJECT_CAP rows) of `sql`, a query with its own
+        ORDER BY and LIMIT, run unchanged inside: SQLite does not merge a
+        LIMITed query into an outer LIMIT, so the rows come in its order."""
+        n = self._query("SELECT count(*) AS n FROM (%s)" % sql, params)
+        rows = self._query("SELECT * FROM (%s) LIMIT %d" % (sql, SUBJECT_CAP), params)
+        return (n[0]["n"] if n else 0), rows
+
     def _near_prefetch_runs(self, prog, rows, slack_s=300):
         """The agent steps within `slack_s` of one of the program's Prefetch
         run times (prefetch_data.run_times, up to eight per file)."""
@@ -513,7 +693,7 @@ class AiAgentsBridge(AsyncBridge):
             return []
         windows = []
         try:
-            conn = sqlite3.connect(p)
+            conn = _connect(p)
             try:
                 for exe, times in conn.execute("SELECT executable_name, run_times FROM prefetch_data"):
                     if _base_name(exe) != prog:

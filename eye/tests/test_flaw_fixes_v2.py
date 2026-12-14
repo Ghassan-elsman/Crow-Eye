@@ -23,7 +23,7 @@ except Exception:
 @unittest.skipUnless(HAS_SEARCH, "data.search_engine unavailable")
 class TestSearchArtifactsHandler(unittest.TestCase):
     def _handler_with_results(self, results):
-        # The search goes through the case's data source (17.1): the real
+        # The search goes through the case's data source: the real
         # SqliteCaseDataSource.text_search, over a stubbed search service.
         from eye.services.database_service import SqliteCaseDataSource
         ds = SqliteCaseDataSource.__new__(SqliteCaseDataSource)

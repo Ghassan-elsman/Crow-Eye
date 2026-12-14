@@ -28,7 +28,7 @@ two run the same; across a fleet (Crow-Eye Sentinel) a `same_host` Wing never pa
 machines. It is never defaulted: `WingConfig.from_dict(strict=True)` refuses a Wing without one
 (the built-in Wings load strict, as Sentinel does), and the Wing Creator shows an older Wing as
 "Scope not declared" and will not save it until one is chosen. A copy of a built-in Wing takes the
-built-in's scope. All 40 built-in Wings are `same_host`: each reads the evidence one machine kept,
+built-in's scope. All 44 built-in Wings are `same_host`: each reads the evidence one machine kept,
 the lateral-movement Wings included ("activity on this host originated from or propagated to
 another machine").
 
@@ -58,6 +58,69 @@ from Prefetch, a USB device) or `any`. A person's hit always rests on at least o
 events. Counts use each event's `aggregate_count` (one UBA burst of 312 files counts 312); a
 burst lasting longer than the time range is counted at its average rate, and the hit says so.
 
+Besides the stored fields, every behaviour row carries six computed ones a step condition may
+name (`BEHAVIOUR_EVENT_FIELDS`): `subject_path` (the program's path key: drive kept, lower case,
+device paths placed through the case's volume map, 8.3 names long, a command line's program;
+`None` for a bare name or a path that cannot be placed), `subject_area` (`path_geometry.area_of`,
+with a profile's Downloads and Desktop told apart), `lane`, `own_basis` and `operator` (the
+stored columns), and `quiet` (a Windows program's row with nothing to review; always false on a slim store). An
+optional `"join_on": ["subject_path"]` makes every step's rows name the same program: a row
+without a `subject_path` joins nothing. A Wing without `join_on` compiles and runs exactly as
+before, and its `wing_hash` does not move.
+
+A step flagged `"untimed": "present"` also takes rows with no time of their own (no `ts_start`,
+or a Run value whose only time is its key's last write). Such a row proves the step happened,
+not when: it fills the flagged step by presence only, never its order; the gap and the time
+range are measured between the timed steps around it, and the hit's times come from timed
+rows only. A timed row in order is preferred; a timed row out of order never fills the step.
+The hit's step says `"untimed": true`, its note says "not recorded", and its severity is one step
+lower. Any other value is a load problem, at least one step must be timed, and the Wing needs
+`join_on` (an untimed row is tied to the set only by naming the same program).
+
+A signal Wing's alert carries `alert.signal`: kind `first_seen` (every step's rules are UBA signal
+rules) or `chain` (ordered, joined on `subject_path`, and its steps are, in order, an optional
+arrival step, a run step, an auto-start step and an online step, each naming rules of that one
+stage only: `CHAIN_*_RULES` in `engine/behavioural_engine.py`). A signal hit names its program
+(`subject_path`) and kind (`signal_kind`), is never critical, and on rows with no account is not
+capped. A chain hit is a signal only when its data says so: no row is `quiet` and its run row
+ran from Downloads, the Desktop, Temp or AppData; otherwise it is an ordinary hit, capped as any
+other. Its order: the alert, clamped to high, one step lower for an untimed link, then at most
+medium unless it arrived by a flagged or risky-source download, its arrival's origin is risky or a web
+mark, or its program is unsigned or does not verify (round CE48-5; the download-less chain keeps
+the cap). Risky is real risk only: a raw public IP, a browser verdict, a known-bad site (paste,
+anonymiser, hacking resource, throwaway host), a mail attachment; mainstream storage (Google
+Drive, Dropbox, OneDrive, Box), a web mark, plain http, "uncommon", "potentially unwanted"
+or an interrupted download is noted, not risky. A first-seen hit is
+moved by its program's `details.origin`: a risky origin one step up, an installer's file one step
+down unless it is set to start; provenance never raises a hit alone. An application at its
+verified home is judged on the program's own rows and by its signer (below).
+`behavioural_engine.signal_alerts()` (also `execute()["signal_alerts"]`) joins a run's signal
+hits into one alert per program and kind, at the highest severity, naming no person: its
+`subject_path` masks the profile folder (`c:\users\<user>\...`) and every other path segment
+that is a profile folder or account name of the case (`d:\profiles\<user>\...`), the hits keep
+the full path. Public, Default, Default User and All Users under `\Users` are never masked,
+nor is a name that is a well-known Windows folder name (an account called `temp`). Each alert carries `ref`, an HMAC-SHA256 of its full key (host, kind, unmasked
+path) keyed by the case's random secret (the file `signal_ref.key` beside the database, never a
+table): the same on every run of the case, naming no one,
+different for two profiles' programs that mask alike, and different in another case. A run
+with an output folder stores them in `signal_alerts` (never dropped; latest severity, highest
+in `peak_severity`, the `behaviour_hits` ids it rests on), shown in the Signals tab.
+An application at its home is graded by its file's latest Authenticode status: valid with a
+signer is info and the note names the signer; unsigned or not verifying is not lowered; no
+verification (or `catalog_unverified_offline`) is one step lower, never info. A case with no
+signature data is judged by path and name only: info, "signer not checked on this case". A
+risky origin at home is never info. Each alert keeps its program's `origin` (kind, risky, the
+download's host), shown in the Signals tab's Origin column, and an 8.3 short profile folder
+(`ALICES~1`) joins and masks as the one folder it shortens. A first-seen
+item born after the newest system-clock record says so ("its age cannot be measured from the
+clock") and its `age_hours` is its distance to the newest `$FN` time (`fn_age_hours`). When the
+clock records end early (at least two distinct files with a `$FN` more than 3 hours after them;
+a `$FN` after the parse time is not counted) every item is aged that way, and the coverage note
+says so. A lone late `$FN`, however late, changes no other item's age.
+A joined step search spends its node budget per join key, so one busy program cannot use up
+another's; a key that spent its budget stays spent for the rest of that Wing's occurrence loop,
+and the Wing's notes say "Search limit reached".
+
 - **Only the user's document folders.** The burst steps (mass delete, both ransomware Wings, mass
   copy) count only events whose `details.folder` - the label UBA gives the burst's folder - is
   the Desktop, Documents, Downloads, Pictures, Videos, Music or OneDrive folder. Application
@@ -69,7 +132,14 @@ burst lasting longer than the time range is counted at its average rate, and the
   `low` (UBA `notable`) whatever the Wing's alert says; the hit's note says so.
 - **Every occurrence.** Each non-overlapping occurrence of a Wing for a person is its own hit,
   earliest first, up to 100 per Wing per person; a cap reached is noted on the Wing's result
-  and the person's `behaviour_actors` row.
+  and the person's `behaviour_actors` row. A Wing with `join_on` caps per program (per join
+  key) instead, so one busy program never hides another: its rows are grouped by program
+  once and each program is searched over its own rows. Its backstop is 2,000 hits per Wing
+  per person; past it the newest are kept and the Wing's notes name the ceiling.
+- **A signal on no account.** A signal Wing's hit on events with no account recorded is not
+  capped and says so in plain words ("No account is recorded for these events. That is
+  expected: ..."). Behaviour Results shows a signal hit in its own grade (its correlation
+  severity), as the Signals tab does.
 
 | File | Steps (UBA rule ids) | Order / range | Alert |
 |---|---|---|---|
@@ -91,6 +161,9 @@ burst lasting longer than the time range is counted at its average rate, and the
 | `Off_Hours_Signin_Then_Credential_Tool_Behaviour.json` | `interactive_logon`/`workstation_unlock` at 22:00-04:59 (`hour_local`) -> `program_run`/`process_created` (credential tool by name, any) | in order, 120 min | critical, T1003.001 T1078 |
 | `Risky_Visit_Then_History_Gap_Behaviour.json` | `browser_visit_anonymiser`/`browser_visit_hacking_resource` -> `browser_history_gap` | in order, 3 days | medium, T1070 |
 | `Unattributed_Log_Clear_After_Admin_Signin_Behaviour.json` | `privileged_logon` -> `log_cleared` with no account (any) | in order, 60 min | medium, T1070.001 |
+| `New_Program_User_Folder_Signal_Behaviour.json` | `program_first_seen`/`persistence_first_seen` (any) 7 days old or less, in a user-writable folder, not `quiet`; joined on `subject_path` | 7 days | medium, decays by age (`alert.signal`), never capped, at most high - T1204.002 T1105 |
+| `Staged_Chain_Signal_Behaviour.json` | `browser_download_executable`/`_flagged`/`_risky_source`/`program_first_seen` -> `program_run`/`gui_app_launch` (Downloads, Desktop, Temp or AppData) -> `service_installed`/`scheduled_task_registered`/`autostart_persistence`/`autostart_service`/`com_inprocserver` (`"untimed": "present"`) -> `background_network_usage` (no person at the keyboard); every step `any`, not `quiet`; joined on `subject_path` | in order, 2-day gaps, 7 days | high, one step lower with an untimed auto-start (`alert.signal` kind `chain`), never capped, at most high - T1105 T1204.002 T1547.001 T1053.005 T1543.003 T1071 |
+| `Staged_Chain_No_Download_Signal_Behaviour.json` | the same last three steps, no arrival step | in order, 2-day gaps, 7 days | medium, one step lower with an untimed auto-start, never capped - T1204.002 T1547.001 T1053.005 T1543.003 T1071 |
 
 **Moved from the Identity Wings** (they could not fire per identity): `lat_ordered_chain` ->
 `Lateral_Movement_Behaviour.json`; `rw_mass_write_burst` -> `Ransomware_Mass_Encryption_Behaviour.json`;
@@ -101,7 +174,7 @@ required recovery-inhibition tooling, which the old rule never checked); `af_mas
 **Gaps - behaviours with no UBA rule, so nothing is shipped for them:**
 
 - **Credential dumping that is not a known tool name.** `Off_Hours_Signin_Then_Credential_Tool_Behaviour.json`
-  (Sentinel 19.6's fourth Wing) finds the tools by program name in Prefetch / 4688, as the
+  finds the tools by program name in Prefetch / 4688, as the
   Lateral Movement Wing finds remote-admin tools. A renamed binary, or a living-off-the-land
   dump (`rundll32 comsvcs.dll,MiniDump`, Task Manager's "create dump file") is not caught: no UBA
   rule reads the command line or the dump file. An analyst-created rule can supply one.

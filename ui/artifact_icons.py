@@ -1,7 +1,7 @@
 """The forensic-artifact icons, shared with Crow-Eye Sentinel.
 
-The line drawings are Sentinel's artifact family icons (sentinel console/demo/
-icons.jsx, FAMILY_PATHS): a 24-unit grid, a 1.8 stroke with round caps and joins,
+The line drawings are Crow-Eye Sentinel's artifact family icons: a 24-unit
+grid, a 1.8 stroke with round caps and joins,
 no fill, so the desktop and the console show an artifact the same way. Offline
 Importer, Forensics Images and Crow-Claw Collector have no family of their own
 there; they take the console's Folder, Layers and Register drawings.

@@ -963,6 +963,33 @@ class SettingsDialog(QtWidgets.QDialog):
 
         form_layout.addRow(cascade_label, cascade_container)
 
+        # File and program links (round CE48-ID, ruling Q3): how far a
+        # Prefetch run reaches past its start when no time window is chosen.
+        reach_tip = ("Prefetch records when a program started, not when it stopped. With no time window "
+                     "chosen on the file and program map, a file change this many minutes after a run "
+                     "started is shown as \"changed while it ran\" (a nearby link, never proof).")
+        reach_label = QtWidgets.QLabel("File links - Prefetch run reach:")
+        reach_label.setStyleSheet(label_style)
+        reach_label.setToolTip(reach_tip)
+        reach_container = QtWidgets.QWidget()
+        reach_layout = QtWidgets.QVBoxLayout(reach_container)
+        reach_layout.setContentsMargins(0, 0, 0, 0)
+        reach_layout.setSpacing(5)
+        self.file_links_reach_spin = QtWidgets.QSpinBox()
+        self.file_links_reach_spin.setRange(1, 240)
+        self.file_links_reach_spin.setSingleStep(1)
+        self.file_links_reach_spin.setSuffix(" minutes")
+        self.file_links_reach_spin.setValue(10)
+        self.file_links_reach_spin.setMaximumWidth(220)
+        self.file_links_reach_spin.setToolTip(reach_tip)
+        reach_desc = _tip_label("How long after a Prefetch run starts a file change still counts as nearby\n"
+            "   (Recommended: 10 minutes)"
+        )
+        reach_desc.setStyleSheet(cascade_desc.styleSheet())
+        reach_layout.addWidget(self.file_links_reach_spin)
+        reach_layout.addWidget(reach_desc)
+        form_layout.addRow(reach_label, reach_container)
+
         # Add form to panel layout
         layout.addWidget(form_widget)
         layout.addStretch()
@@ -1647,6 +1674,7 @@ class SettingsDialog(QtWidgets.QDialog):
         layout.addWidget(auto_group)
         layout.addWidget(self._create_ntfs_integrity_group(group.styleSheet()))
         layout.addWidget(self._create_ai_agents_group(group.styleSheet()))
+        layout.addWidget(self._create_processes_group(group.styleSheet()))
         layout.addStretch()
 
         # Three groups no longer fit a short window: scroll, as the Eye page does.
@@ -1763,6 +1791,51 @@ class SettingsDialog(QtWidgets.QDialog):
             "AI_Agents\\file_versions folder and checks every copy against its hash, so "
             "they survive a wiped profile. That can add hundreds of megabytes. Off, the "
             "table's \"Save selected into the case\" button copies the ones you choose.")
+        explain.setWordWrap(True)
+        explain.setStyleSheet("QLabel { color: #94A3B8; font-size: 12px; }")
+        lay.addWidget(explain)
+        return box
+
+    # (setting value, label) for processes_command_lines, read by
+    # Artifacts_Collectors/Process_Claw.command_line_mode.
+    PROCESS_COMMAND_LINE_MODES = (
+        ("redacted", "Redacted (default): known secret patterns are replaced"),
+        ("full", "Full: exactly as Windows holds them"),
+        ("off", "Off: command lines are not read"),
+    )
+
+    def _create_processes_group(self, frame_style):
+        """Running processes: how a snapshot keeps each command line."""
+        box = QtWidgets.QGroupBox("Processes")
+        box.setStyleSheet(frame_style)
+        lay = QtWidgets.QVBoxLayout(box)
+        lay.setSpacing(10)
+        row = QtWidgets.QHBoxLayout()
+        label = QtWidgets.QLabel("Command lines")
+        label.setStyleSheet("QLabel { color: #E2E8F0; font-size: 13px; font-weight: 600; }")
+        self.process_command_lines_combo = QtWidgets.QComboBox()
+        for value, text in self.PROCESS_COMMAND_LINE_MODES:
+            self.process_command_lines_combo.addItem(text, value)
+        current = "redacted"
+        try:
+            from config.case_history_manager import read_global_setting
+            current = str(read_global_setting("processes_command_lines", "redacted") or "").lower()
+        except Exception:
+            pass
+        index = self.process_command_lines_combo.findData(current)
+        self.process_command_lines_combo.setCurrentIndex(index if index >= 0 else 0)
+        row.addWidget(label)
+        row.addWidget(self.process_command_lines_combo, 1)
+        lay.addLayout(row)
+        explain = QtWidgets.QLabel(
+            "A live parse takes a snapshot of the running processes into the Processes tab. "
+            "Command lines can hold passwords, tokens and keys. Redacted keeps the command: "
+            "known secret patterns are replaced (password and token flags, connection "
+            "strings, URL credentials, bearer tokens, long keys) and an encoded PowerShell "
+            "command keeps its length and SHA-256. A password typed as a plain positional "
+            "argument (net use, net user) is not caught. Full keeps command lines as they "
+            "are; Off does not read them at all. A process that refuses to be read is listed "
+            "with what was refused, never forced.")
         explain.setWordWrap(True)
         explain.setStyleSheet("QLabel { color: #94A3B8; font-size: 12px; }")
         lay.addWidget(explain)
@@ -3724,6 +3797,13 @@ class SettingsDialog(QtWidgets.QDialog):
         # Load cascade tree expansion setting (default to True if not present)
         cascade_enabled = getattr(config, 'cascade_tree_expansion_enabled', True)
         self.cascade_expansion_checkbox.setChecked(cascade_enabled)
+        # File and program links: the Prefetch run reach (minutes)
+        if hasattr(self, 'file_links_reach_spin'):
+            try:
+                reach = int(getattr(config, 'file_links_prefetch_run_reach_minutes', 10))
+            except (TypeError, ValueError):
+                reach = 10
+            self.file_links_reach_spin.setValue(reach)
 
         # Parsing: may a parse create a shadow copy to reach a locked hive.
         self.snapshot_creation_checkbox.setChecked(
@@ -3965,6 +4045,13 @@ class SettingsDialog(QtWidgets.QDialog):
             'semantic_debug_log': self.semantic_debug_checkbox.isChecked(),
         }
 
+    def _file_links_values(self):
+        """The file and program links' setting, as a GlobalConfig field ({}
+        when the page was not built)."""
+        if not hasattr(self, 'file_links_reach_spin'):
+            return {}
+        return {'file_links_prefetch_run_reach_minutes': self.file_links_reach_spin.value()}
+
     def save_settings(self):
         """Save settings and close dialog."""
         try:
@@ -3979,6 +4066,7 @@ class SettingsDialog(QtWidgets.QDialog):
                 parser_allow_snapshot_creation=self.snapshot_creation_checkbox.isChecked(),
                 auto_parse_after_collection=self.auto_parse_checkbox.isChecked(),
                 **self._semantic_engine_values(),
+                **self._file_links_values(),
                 **self._ntfs_integrity_values()
             )
 
@@ -3988,6 +4076,10 @@ class SettingsDialog(QtWidgets.QDialog):
                 from config.case_history_manager import write_global_setting
                 write_global_setting("ai_agents_copy_file_versions",
                                      self.ai_copy_versions_checkbox.isChecked())
+            if hasattr(self, "process_command_lines_combo"):
+                from config.case_history_manager import write_global_setting
+                write_global_setting("processes_command_lines",
+                                     self.process_command_lines_combo.currentData() or "redacted")
 
             # Settings -> User Behavior: only the switches flipped on that page,
             # applied onto uba_disabled_rules as it is now (rule_switches).

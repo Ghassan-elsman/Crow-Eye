@@ -36,6 +36,9 @@ from urllib3.util.retry import Retry
 
 from eye.backends.base import LLMBackend
 
+# The connection test: (connect, read) seconds, one attempt, no retries.
+PROBE_TIMEOUT = (2, 5)
+
 
 class LMStudioBackend(LLMBackend):
     """
@@ -347,9 +350,11 @@ class LMStudioBackend(LLMBackend):
             bool: True if LM Studio is reachable and has at least one model loaded.
         """
         try:
-            response = self.session.get(
+            # One attempt, outside the retrying session: through it a
+            # refused port was retried with backoff for many seconds.
+            response = requests.get(
                 f"{self.api_endpoint}/v1/models",
-                timeout=self.connect_timeout
+                timeout=PROBE_TIMEOUT
             )
             
             if response.status_code != 200:

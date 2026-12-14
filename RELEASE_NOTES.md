@@ -2,6 +2,309 @@
 
 ---
 
+## Version 0.15.2
+
+---
+
+### Overview
+
+Version 0.15.2 does four things:
+
+- **Tells a computer's day.** User Behavior opens on a new Workday and can replay the day, with each activity on an **AI agent** lane or an **Other** lane. Times can also be shown in the evidence machine's own zone or in yours, and activities read from a user's hive name that account.
+- **Finds what is new and where it came from.** The Correlation Engine marks every program first seen on the machine, follows a program from arrival to auto-start to network use, and lists each alert in a **Signals** tab with its origin. A **Files and programs** search shows every program that read or changed a file, on a map of its own.
+- **Reads the evidence on its own terms.** Registry hives are read by Crow-Eye's own hive reader. E01 chunks are checked as they are read, and with several partitions ticked each keeps its own MFT, owners and journal. The MFT names each file's owner from $Secure. ShellBags, browser history and the AI agents' memory and automations gain new detail.
+- **Leaves the evidence as it found it.** Live reads hold each file's last-access time without writing to the file. A copy is either whole or absent. Recorded errors carry Windows' own words and no paths, and the chain of custody notes each file whose time could not be held.
+
+**Groundwork for 0.16.0.** A live parse can also take a snapshot of the running processes ("Running processes" in the parse checklist) into a **Processes** tab, with command lines redacted by default (**Settings → Parsing → Processes**). It is the base of the next release's live-system work.
+
+### What changed since 0.15.1
+
+**New**
+- **User Behavior:** the Workday, Replay the day, the **AI agent activity** and **Time in front** tabs, time in a call, the Actions filter, kinds of work as a list you edit, and a program's age when it is first seen.
+- **Correlation Engine:** first seen on this machine, the **Signals** tab with each program's Origin, the **Files and programs** search and its map, four new default Wings (40 → 44), and **Resume** after a Stop.
+- **AI Agents:** two new tables, **Memory** and **Automations** (5 → 7).
+- **Registry:** Crow-Eye's own hive reader, OneDrive's signed-in accounts, and the handler of COM-handler scheduled tasks.
+- **Disk images:** each E01 chunk is checked against its checksum as it is read, and a Prefetch file is recovered past its valid data length.
+- **Chain of custody:** a note for each file whose last-access time Windows would not hold.
+- **MFT:** a File Owners table from NTFS's $Secure, and the journal's id, version and record length on MFT–USN rows.
+- **ShellBags:** explored or only traversed, View Configured, archives browsed as folders, StreamMRU, and an empty RecentDocs that explains itself.
+- **Browser:** history read first, and who navigated (Visit Source and transitions).
+- **Timeline:** sleep, hibernation and Modern Standby as bands, and a ShellBag's folder-view time.
+- **Eye:** one writer and a case lock for the Narrative Map, and every Prefetch run as an event in timeline answers.
+- **Settings:** File links - Prefetch run reach, and software drawing for the Timeline and dashboards.
+- **Groundwork for 0.16.0:** a live process snapshot, described above.
+
+**Changed**
+- **User Behavior:**
+  - 0.15.1's "driven by" kinds are grouped into two lanes, AI agent and Other.
+  - Times can also be shown in the machine's own zone or yours, and on an AM/PM clock.
+  - Activities read from a user's hive name that account.
+  - A quick sign-out and sign-in is one session.
+  - Icons sit on action-group tiles.
+  - Bookmarks, Open/Save windows, the Partition log and camera or microphone use join the story.
+  - SRUM's time in front is read in its own units.
+  - A reopened window goes to the newest day.
+- **Correlation Engine:** the run bar's shares follow the data each Wing reads, a stopped Wing is listed as paused, a failed Wing never replaces earlier results, and past runs show in local time.
+- **Timeline and Database Search:** every kept Prefetch run, not only the last, is placed on its own day.
+- **Registry:** Amcache's latest believable date comes from the hive, and machine-wide app permissions are labelled as such.
+- **Disk images:** each partition keeps its own $MFT, $Secure and journal, App Acquisition takes an image's hives with their transaction logs, and records are counted per file.
+- **Evidence handling:**
+  - One helper holds each file's last-access time without writing to it.
+  - A copy is whole or absent.
+  - Recorded errors carry no paths.
+  - A full disk stops every route.
+  - Viewing a case opens the evidence databases read-only.
+- **MFT and the File Browser:** names carry their record's sequence number, and a fragmented data stream is one row. The File Browser lists junctions, orphaned names and folders Windows will not list, with a wildcard search and each artifact's status.
+- **Browser:** Opera's own folder layout is read, upgrade Snapshots are read as snapshots, and stored records keep their raw key, whole cache key and partition.
+- **AI Agents:** the new tables name the kind of a secret and never keep its value, and the dashboard keeps its answer with the case.
+- **Eye:** each Narrative Map change ends saved, pending or refused, a corrupt map is kept and flagged, and the investigator's verdict is never overwritten. The Eye mark is sharp at its true size.
+- **Alerts:** red is kept for real risk.
+- **Settings:** settings, the case list and case configurations live in `%APPDATA%\CrowEye`, copied there from beside the program on first start.
+
+**Fixed:** 24 problems, listed under **Bug Fixes** below.
+
+**Faster:** an Identity Wing over millions of file-system records finishes in minutes, Eye's check of a local AI server that is not running takes under 3 s instead of 14 s, and the Timeline's MFT/USN lane builds its day map in the background. See **Performance** below.
+
+### 0.15.2 at a Glance
+
+| | **0.15.2** |
+|---|---:|
+| Default Wings | **44** (40 in 0.15.1) |
+| AI Agents tables | **7**, with Memory and Automations (5 in 0.15.1) |
+| Prefetch runs placed per file on the Timeline, in Database Search and in Eye | **every kept run** (up to 8) |
+| Lanes in Replay the day and the Workday | **2**: AI agent and Other |
+| User Behavior, first open of a case with 157,000 activities | **about 90 s** |
+| User Behavior, reopened from the kept analysis | **3 s** |
+| Evidence databases changed by viewing a case | **0** |
+
+### Highlights
+
+- **The Workday and Replay the day.** The day is told as a working day: the time at the keyboard and mouse, the time in each app, the web, the files, and what is worth a look. Replay the day plays every activity back on its lane, AI agent or Other.
+- **First seen, and where it came from.** A program's age on the machine is read only from times that mean a birth. The Signals tab names the program, when it was first seen, where it came from (a download's host, the mark of the web, a mail attachment, an archive or an installer) and the steps behind each alert.
+- **Files and programs.** Search a file and see every program that read or changed it, or search a program and see its files. Each result opens on a map: proven links are drawn solid and say their source, and links in time only are dashed and say "changed while it ran".
+- **Crow-Eye's own registry hive reader.** Hives are memory-mapped and never read whole. A damaged cell marks only its own key or value, and every value reads as Windows reads it.
+- **The evidence untouched.** Every live reader opens evidence through one helper that holds the file's last-access time before the first byte is read, so nothing is written back afterwards. Every copy is written under a hidden temporary name and takes its real name only when it is whole.
+
+---
+
+### User Behavior
+
+**User Behavior**, with two new tabs: **AI agent activity** and **Time in front**. The full User Behavior analysis is in Crow-Eye Sentinel.
+
+- **The Workday.** One page for a person's day: time at the keyboard and mouse, the first and last activity, time in each app, the web, the files, and what is worth a look. Copy it, save it as a PDF or print it.
+- **Replay the day.** Play the day back, step through it, change speed and zoom. The story follows the playhead.
+- **Two lanes: AI agent and Other.** Each activity sits on the **AI agent** lane or on **Other**. Antigravity, Kiro, Windsurf and the Copilot agent are now named as AI agents.
+- **AI agent activity.** Each agent session's requests, commands, file changes and the programs it ran.
+- **Time in front.** How long each program was the window in front, active or left open, from Windows' App Timeline. Games are included.
+- **Time in a call.** Time in a meeting or messaging app with the microphone in use, shown beside the time in front.
+- **Time zones.** Times can also be shown in the machine's own zone or in yours, on a 24-hour or AM/PM clock. The evidence stays in UTC.
+- **The Actions filter.** Narrow the story and the replay to sign-ins, devices, browser, programs, files, network, AI agents or system activity.
+- **More activities name their account**, such as Office documents, Explorer's usage counters and the pinned taskbar.
+- **Sessions.** A quick sign-out and sign-in of the same account is one session with a pause.
+- **More of the day.** Browser bookmarks and reading list, Open/Save windows, every USB drive in Windows' Partition log, and each program's last use of the camera, microphone or location.
+- **Kinds of work** are a list you edit in the Rules view.
+
+### Correlation Engine
+
+**Correlation Engine**, with a new **Signals** tab beside Behaviour Results and a new **Files and programs** search in the Identity results.
+
+- **First seen on this machine.** A program's or an auto-start's age is read only from times that mean a birth:
+  - the MFT's $FILE_NAME creation and the USN create record;
+  - the Prefetch file, and its first kept run when its run count shows no older run;
+  - the service install and the task registration;
+  - the first SRUM hour.
+
+  A program created after the last system-clock record says its age cannot be measured from the clock.
+- **Four new default Wings (44 in all):**
+  - **New Program in a Folder Anyone Can Write (Signal)**;
+  - **Run From a User Folder, Then Set to Start, Then Online (Signal):** one program, within seven days, arrives, runs from Downloads, Temp, AppData or the Desktop, is set to start on its own (a service, task, Run value or COM server), and then uses the network;
+  - the same chain **with no arrival seen**, for a program copied in by hand;
+  - **ShellBag Explored by AI Agent:** each folder an AI agent worked in, beside Windows' record that the folder's view was rendered and the person's own traces of it (RecentDocs, LNK).
+- **A run you can follow.** Each Wing's share of the run bar is sized by the data it reads, so a long feather read moves the bar too.
+- **Resume.** A stopped Wing is listed as paused. **Resume** runs only the Wings that had not finished and names the ones it skips. A Resume replaces the earlier partial results only when it finishes or gets further, so stopping again early loses nothing. The results list each Wing once, in run order, with the same total as a run that was never stopped.
+- **A Wing that fails.** A Wing that fails inside the engine is marked **FAILED**, keeps the matches it saved, and never replaces an earlier run's results.
+- **Past runs.** The list shows each run in this computer's own time with its zone, with the stored UTC in its tooltip. A run and its Resume are one row, and loading it gives the same matches as the Summary. **File → Load Results** opens the list without touching the Wings you have selected.
+- **The Signals tab.** It sits beside Behaviour Results whenever the case holds signal alerts, with the columns **Severity, Title, Program, First seen, Origin, Steps**.
+  - Each alert is kept across runs with its first and last time and its highest severity.
+  - A row's evidence is the Behaviour Results rows it rests on.
+  - Profile folders and account names in a path read `<user>`.
+- **Where a new program came from.** The Origin column names a browser download's host, the mark of the web, a mail attachment, an archive extraction, an installer, or "unknown" when nothing records the arrival. A risky origin raises an alert's severity, and an origin never raises an alert on its own.
+- **Files and programs.** Search a file to see every program that read or changed it, or a program to see its files.
+  - Each result opens the **File and program map** in a window of its own. The subject sits at the centre, with a time strip and a start/end window.
+  - A **proven** link is solid and says its source: "loaded when it ran (Prefetch)", "in its Jump List", "in its recent files", "trusted it", "its save dialog's folder".
+  - A **nearby** link is dashed and says "changed while it ran". It is never counted as proof.
+  - Clicking a box or a link lists its evidence rows. The Time-Window results open the same map at their own window.
+- **Prefetch run reach.** Prefetch records only when a run started. With no time window chosen, a run counts as running for a set number of minutes after its start when a file change is called "changed while it ran" (**Settings → General Settings → File links - Prefetch run reach**, 10 minutes by default).
+
+### Timeline
+
+- **Every Prefetch run on its own day.** Every kept run of a .pf (up to eight), not only its last, appears on its day in the day view. The heat map counts each run once in its own hour, and the case begins at its earliest kept run.
+- **Power states as bands.** Sleep, hibernation, Modern Standby, a Fast Startup shut-down and a shut-down each have their own band, from the moment the machine went down to the moment it came back.
+- **When a folder was displayed.** A ShellBag's View Configured time is a "Folder view (ShellBag)" key time.
+
+### AI Agents
+
+- **Memory.** One row per version of every file an AI agent reads as instructions or keeps as memory:
+  - CLAUDE.md, AGENTS.md and GEMINI.md;
+  - Copilot, Cursor, Windsurf and Cline rules;
+  - auto-memory and memory banks;
+  - subagents, commands, skills and prompt files.
+
+  Each version has its SHA-256 and headings, and saved earlier copies show how an instruction changed over time.
+- **Automations.** Everything that runs without a person starting it: hooks, an agent's own scheduled tasks, MCP servers, plugins, CI workflows an agent wrote, and the Windows tasks, Run values and services that start an AI command-line tool. Each one carries the folder its program runs from.
+- **Secrets stay out of the new tables.** Memory and Automations name the kind of secret a file holds (an AWS key, a GitHub token, a password) and never keep its value. MCP servers list environment variable names only.
+- **The AI Agents dashboard** keeps its answer with the case and its window while the case is unchanged, so it reopens at once.
+
+### Registry
+
+- **Crow-Eye's own hive reader.**
+  - Hives are memory-mapped and never read whole.
+  - A damaged cell marks only its own key or value, and the rest of the hive reads exactly as written.
+- **Values as Windows reads them.**
+  - The default value is named as Windows names it.
+  - Compressed names are Latin-1, and value types keep all 32 bits.
+  - Short inline strings, REG_MULTI_SZ lists and fixed-width numbers read as Windows reads them.
+  - A number whose data is not its width keeps its stored bytes.
+  - Key and value lookups ignore case by Windows' own rules.
+- **Everywhere a hive is read:** the registry parse, ShimCache, Amcache, SRUM's account names, the event logs' time zone, Parse Status, USB device times and App Acquisition's registry view.
+- **Amcache dates from the evidence.** The latest believable date in an Amcache hive comes from the hive's own times, never from today's clock, so a hive gives the same rows on any day it is parsed.
+- **OneDrive's accounts.** Each user's OneDrive accounts are listed in Application Artifacts, live and offline: the email, user name, tenant, folder, and whether it is a work or school account. No token or sign-in secret is read.
+- **Scheduled tasks name their COM handler.** A task that runs a COM handler carries the handler's CLSID and the server it resolves to, live and offline.
+- **Machine-wide app permissions.** Camera, microphone and location consent rows kept for the whole machine read "(machine-wide)" as their user, and an older case's empty user names are relabelled the same way with no value lost.
+
+### Forensic Images
+
+- **Checked as read.** Each E01 chunk is checked against its own checksum the first time it is read. A chunk that fails stops the read, naming the image, the chunk, its offset and its segment. A partition over a missing piece or segment is marked incomplete.
+- **Every partition is its own volume.** With all partitions ticked, each volume keeps its own $MFT, file owners and USN journal, and the MFT–USN correlation pairs each journal with its own volume.
+- **App Acquisition replays the image's hives.** From an image, SOFTWARE and each user's NTUSER.DAT are taken with their transaction logs, so the registry view shows changes the hive was still waiting to write.
+- **Prefetch past its valid data length.** When a Prefetch file's valid data length stops short of its size and the copy does not parse, its own clusters up to its size are read and parsed.
+  - The row is flagged `recovered_beyond_valid_length`.
+  - The chain of custody records the file, its size, its valid data length and the SHA-256 of the recovered bytes.
+  - The collected copy stays exactly as the volume gives it.
+- **Records counted per file.** Parse Status and the parse results agree on the rows each parser wrote.
+
+### Collection and Chain of Custody
+
+- **Last-access times held.** Every live reader opens evidence through one shared helper, which holds the file's last-access time before the first byte is read, so no time is written back afterwards. This covers:
+  - Prefetch, LNK and Jump Lists, Recycle Bin $I and $R files;
+  - every browser store and cache;
+  - unloaded user hives and the SetupAPI log;
+  - Crow-Claw's copies and the custody hashes.
+- **Every refusal is on record.** Where Windows refuses to hold a file's time, the run's custody record notes that file. On a write-protected or write-blocked medium, the record holds one note for the volume, saying its access times cannot change.
+- **A copy is whole or absent.** Each copy is written under a hidden temporary name beside its destination and renamed only when whole.
+  - A copy that fails part-way leaves nothing behind, and an earlier copy is never left half-written.
+  - At the start of a collection, Crow-Claw clears leftover temporary copies from its own output folder only.
+  - A collected file whose name merely looks temporary (`movie.mkv.~partial`) is kept as evidence, and a hard-linked file is never touched.
+- **Errors in Windows' words.** A recorded error gives the exception's class, Windows' own words and its error number, after "Failed to collect &lt;source&gt;:". Neither the examiner's paths nor account names appear in errors, statistics, reports or custody.
+- **A full disk stops the run on every route.** The shadow-copy and raw routes also record DISK FULL and attempt no further file.
+- **Viewing leaves the evidence databases unchanged.** The Timeline, dashboards, Database Search and Eye open the parsed evidence databases read-only and unchanged.
+
+### MFT and the File Browser
+
+- **File owners from $Secure.** The MFT parse reads NTFS's $Secure, and a File Owners table names each file's owner, online or from a collected case. Crow-Claw collects $Secure's $SDS stream beside every $MFT.
+- **Each name knows its record's generation.** Every $FILE_NAME row carries the sequence number of the record that held it, and a fragmented file's data stream is one row with its true size.
+- **MFT–USN rows keep their journal record.** Each joined row carries the journal's id, the record's version and its length.
+- **The File Browser shows every folder:**
+  - junctions and links with their targets;
+  - MFT names gathered under Orphaned entries;
+  - folders Windows will not list, each saying why.
+
+  A new search finds a name, with * and ? wildcards, in every folder below. For the selected path, each artifact is named as found, silent, unreadable right now (with the reason), or not in the case.
+
+### Browser
+
+- **History first.** Every profile's history, downloads, cookies, bookmarks and sessions are read and stored before the caches and site storage.
+- **Opera and Opera GX** profiles kept in Opera's own folder, with no User Data folder, are read, with their cache from AppData\Local.
+- **Snapshots.** The copies Chromium keeps at each upgrade are read as snapshots, never as extra profiles, and every row they give names its snapshot.
+- **Who navigated.** Each visit keeps its Visit Source (browsed, synced, extension, imported, agent) and its full transition with qualifiers.
+- **Every stored record its own row.** IndexedDB and extension storage keep each record's raw key (Key Hex) and sequence. The cache keeps each entry's whole cache key, naming the site a resource was fetched under. Network State names each partition, and Service Worker entries name their cache.
+
+### ShellBags
+
+- **Explored or only traversed:** whether a folder's view was rendered, or the folder was only passed through.
+- **View Configured:** when the folder's view was last set up, shown as a column, in the item's detail and on the Timeline.
+- **Archives browsed as folders.** An Archive column names ZIP, 7z, RAR, TAR and TGZ.
+- **StreamMRU** is read into the same table.
+- **An empty RecentDocs explains itself** when Windows is set not to keep recent items.
+
+### Database Search
+
+- **Prefetch runs in Database Search.** A time-filtered search finds a Prefetch row on the day of any of its kept runs, and the match names the run's time.
+
+### Eye
+
+- **The Narrative Map.**
+  - **The investigator's word stays theirs.** Only the investigator sets what a case needs or rules out, and building the map never overwrites a verdict the investigator set or proved.
+  - **Every change ends in words.** Each change to the map's hash-chained log ends saved, pending or refused. A corrupt or hand-edited map is kept and flagged.
+  - **One writer.** A case lock keeps a second program from writing the map at the same time.
+- **Every Prefetch run is an event** in Eye's timeline answers, at the run's own time.
+- **The Eye mark** sits in the top bar at its true size, sharp on every screen.
+
+---
+
+### Performance
+
+- **User Behavior** reads each time and each program name once per case, not once per event. A case of 157,000 activities opens in about 90 s and reopens from its kept analysis in 3 s.
+- **The Timeline's MFT/USN lane** builds its day map in the background a few seconds after the Timeline opens, so the first day you click opens without scanning the whole table (3.9 million rows on a large case).
+- **Eye's setup** checks a local AI server that is not running in under 3 s, instead of 14 s.
+- **Correlation results for Eye.** The statistics Eye reads from a run of 300,000 matches come back in 0.06 s.
+- **Identity Wings** read an identity's rows only when it can meet the Wing's corroboration floor. On a case of 5.8 million file-system records, the Account Logon Wing correlates 618,394 identities in about 15 s and the whole Wing finishes in about 6½ minutes.
+- **Correlation Engine runs.** Feathers are copied in one SQLite statement, identities are extracted with less work per row, and file links are built in sorted batches with a larger cache.
+- **The AI Agents dashboard** counts its overview in SQLite and reads only the rows it shows, so its opening time does not grow with the case.
+
+### Bug Fixes
+
+- **Timeline:** a BAM execution is one mark, one row and one count in the Week view and the pills.
+- **Timeline:** event labels follow the provider as well as the event ID, so Winlogon's 7001 and another provider's 4624 or 4800 are named for what they are.
+- **Timeline:** the heat map and Day Details count imported evidence on its day.
+- **Timeline and dashboards:** kept answers and the day map refresh after every re-parse, including one that leaves a database the same size.
+- **User Behavior:** each burst of renames is its own card with its own span.
+- **User Behavior:** durations read naturally ("1 second", "1 day", "2 days"), and an open-ended span is shown without an error.
+- **User Behavior:** network connections are placed at their true time, and each network profile is told once.
+- **User Behavior:** Crow-Eye's own case and temporary folders are not counted as the user's file activity.
+- **SRUM:** the CPU cycle columns read as cycle counts.
+- **Registry (offline and image cases):** BAM, DAM, USB devices, USBSTOR and network interfaces take their values from the active control set, and a device instance or USB serial held only by another control set is kept.
+- **ShellBags tab:** the tab shows its declared columns under their labels, and its time search uses the times the tab shows.
+- **LNK & Jump Lists dashboard:** fixed disks are not counted as external volumes, and a stray byte is not read as a network share.
+- **Correlation Engine:** Stop completes cleanly when the run ends while Stop is waiting for it.
+- **Correlation Engine:** Stop takes effect within seconds during a long Identity Wing, its behaviour step included, and the matches found so far are kept.
+- **Correlation Engine:** the run's last status line reaches the Execution log, after a failure or a Stop too.
+- **Tables:** a table removed while its scroll position is being restored no longer closes Crow-Eye.
+- **Closing Crow-Eye** ends cleanly, with no access violation.
+- **Loading screens** close when their view is ready, a slow call made while Crow-Eye is busy runs to the end, and **Retry** runs again what failed.
+- **Narrative Map:** cards keep their positions and evidence content when the map reloads, and their evidence rows load again.
+- **Narrative Map:** Make absolute and Make base work on the first click, Delete asks first, links stay on their cards while panning and zooming, and a refused change puts the board back and says why.
+- **Eye:** saving or loading the Narrative Map keeps the Eye window responsive, and closing Eye does not wait for a save.
+- **Eye:** with no AI backend set up, the diagnostics say so plainly.
+- **Logs:** a case without some databases notes each missing database once, and cancelling Eye setup or a missing amcache.db writes no traceback.
+- **Dialogs:** a disabled OK button looks disabled.
+
+### Known Limitations
+
+- **Signers are not checked by the desktop parse.** A program in an application's own folder is judged by its path and name, and its Signals note says "signer not checked on this case".
+- **Very large file-system feathers.** On a case of several million MFT/USN records, the Correlation Engine window can pause for several seconds while a Wing finishes loading that feather.
+- **Ex01 chunks.** In an Ex01 (EWF version 2) image, chunk checksums are left to the image library.
+- **Past the valid data length.** Registry hives, event logs and SRUM keep the zeros the volume gives past their valid data length.
+
+### Compatibility and Upgrading
+
+- **Cases from 0.15.1 open as they are.**
+- **Settings live in your own user folder** (`%APPDATA%\CrowEye`), so nothing is written beside the installed program. Case configurations, and the Correlation output and Eye reports made with no case open, are kept there too. On its first start, 0.15.2 copies the settings, case list, saved rules and case configurations an earlier version kept beside the program. The originals stay where they were.
+- **Browser tables gain their new columns** on the case's next browser parse, and every row is kept.
+- **A full parse of each machine fills file owners**, which need the $MFT and $Secure parsed together. The first MFT parse of a case after the update reads every record once. The parses after it read only what changed.
+- **A re-parse fills** the ShellBags View Configured and Archive columns and StreamMRU, adding only what is new.
+- **The Timeline counts each case's days afresh** the first time it opens a case.
+- **New settings:**
+  - **Settings → General Settings → File links - Prefetch run reach:** 10 minutes by default;
+  - **Software drawing for the Timeline and dashboards:** for a graphics card that draws them poorly, `"web_software_rendering": true` in `%APPDATA%\CrowEye\config\global_config.json` draws them in software.
+- **Correlation:** use **Update Default Wings** in existing cases to add the four new Wings. A case resumed in 0.15.2 keeps the partial results a Resume replaced, marked as replaced. 0.15.1 does not read that mark, so if the case is opened in 0.15.1 those rows are listed too.
+
+### Updating
+
+Installed copies update themselves: the built-in updater fetches 0.15.2 and applies it in place, keeping your cases and settings. A fresh installer is also on the download page.
+
+---
+
 ## Version 0.15.1
 
 **Release date:** 2026-11-09
@@ -255,6 +558,7 @@ For each file it shows its SHA-256, whether the copy matched its source, and the
 - **User Behavior opens fast:** its first screen appears in 0.06 s on a test case.
 - **A quiet tab hover:** a darker tab with a teal edge.
 - **Sentinel's artifact icons** on the parser buttons and tabs, clearer text rendering, and loading screens with steps in the new windows.
+- **The updater has its own version details.** `updater.exe` shows its description, product and version in Explorer and Task Manager, like `CrowEye.exe`.
 
 ### Timeline
 
@@ -381,242 +685,270 @@ A file read from a shadow copy rebuilt by Crow-Eye's own reader is recorded with
 
 ---
 
-## Version 0.14.1 — Whole-Disk Evidence, Chain of Custody & Large-Case Correlation
+## Version 0.14.1 — Visualizations, Browser Forensics, Whole-Disk Evidence & Chain of Custody
 
-**Release date:** 2026-10-10 · **Baseline:** 0.14.0. Figures are measured against that release.
-
-### Overview
-
-Version 0.14.1 makes the evidence Crow-Eye collects complete, and the way it handles that evidence provable. Two themes run through it:
-
-- **Complete evidence.** The MFT parser follows the `$MFT` through its data runs, so every fragment is read: deleted entries, real file sizes and correct names included. Renames are kept as old → new pairs. Browsers are parsed from collected folders and forensic images with the same 37 tables as a live parse. Every user's registry hive replays its own transaction logs, matched to its owner.
-- **Provable handling.** Every collection and parse writes a chain-of-custody record: what was read, how, and what Crow-Eye changed on the machine. Each copy is verified against its source, shadow copies Crow-Eye creates are deleted when the run ends, and each case keeps a hash-chained ledger of everything done to it.
-
-Around those themes, re-parsing a case adds only what is new, forensic images are checked before extraction, the Correlation Engine streams large cases and keeps the statistics of a stopped run, and the GUI and UI are enhanced across the application. A measured comparison with 0.14.0 is at the end of these notes.
-
-### Highlights
-
-- **The whole MFT**, read through its own data runs: deleted entries, NTFS fixups, real file sizes, long names and a rename log.
-- **Browser parsing on offline folders and forensic images**, with the same 37 tables as a live parse.
-- **Chain of custody:** a record per run, a case ledger and a viewer.
-- **Re-parsing adds only what is new**, and the Parse Status Report says how much was new.
-- **Forensic images are checked before extraction**, and problems are named with the fix.
-- **The Correlation Engine handles large cases.** Feathers stream, semantic mapping finishes, Stop is honoured, and an unfinished run still shows its statistics.
-- **Linux:** the Python source version starts on Debian 12 and Ubuntu 23.04 and later.
+**Release date:** 2026-10-10 · **Baseline:** 0.13.0, the previous installer release. This update includes everything from 0.14.0, which was published as a source pre-release only. Figures are measured against 0.13.0 unless a row says otherwise.
 
 ---
 
-### MFT and USN Journal
+### Overview
 
-- **Every fragment of the `$MFT`.** The parser located record N at the start of the `$MFT` plus N × 1,024 bytes, which holds only within the first fragment. On the test machine that is 205,056 of 3,320,832 records. Later records were read from unrelated clusters and dropped without an error. The `$MFT` is now read through its data runs, both live and in the raw-disk copy used for offline imports. 3,320,633 records are read, deleted entries included. The count matches the MFT size Windows reports.
-- **NTFS fixups are applied.** The last two bytes of every 512-byte stride were never restored, which corrupted 13,601 names on one `$MFT`. There are none now.
-- **Real file sizes.** Every file stored outside its MFT record read as size 0, Amcache.hve included. The size is now read from the attribute header. Alternate data streams no longer add to it.
-- **Extension records are merged into their file.** A file whose names or data sit in an extension record no longer appears as a nameless, zero-byte entry.
-- **Long names first.** The correlator preferred the 8.3 alias (`MIGRAT~1.DAT`) to the long name. On one case, rows named by an alias fell from 136,996 to 2,975.
-- **Renames, old name → new name.** `filename_changes` in `mft_usn_correlated_analysis.db` pairs each journal rename with its new name, folder and a *moved* flag: 4,107 renames on one case, 395 of them moves.
-- **Correlation:**
-  - Journal-only events get a full path, from the MFT folder or, when the folder is gone, from the journal's own records.
-  - A parent folder whose record now holds another folder is shown as `[Reused Parent]`.
-  - Re-correlating rebuilds instead of duplicating rows.
-  - USN v3 file IDs decode correctly.
-  - An offline case is never correlated with the examiner's own disk.
-- **Counted in records.** Parse Status reported "MFT 18,094,212", the rows of four MFT tables added together. It now reports MFT records. A file's 8.3 alias is no longer recorded as a second hard link (2.2 million false `Hardlinks` rows on one case).
-- **Faster:**
+Version 0.14.1 brings the work of 0.14.0 and 0.14.1 to the installer. It does four things:
 
-  | Step | 0.14.0 | 0.14.1 |
-  |---|---:|---:|
-  | Live MFT insert, 1.4 million records | 101 s | **51 s** |
-  | Offline MFT, 200,000 records | 30 s | **16 s** |
-  | MFT–USN correlation, 7.10.2026 `$MFT` | 322 s | **258 s** |
+- **Shows the evidence.** Six interactive dashboards open from the artifact table under review. They cover SRUM, MFT/USN, LNK and Jump Lists, Prefetch, User Activity and Browser.
+- **Reads more of it.** Browser data is a parsed artifact, on live systems, collected folders and forensic images. The MFT is read through its own data runs, so every record is found, with real file sizes and correct names. Every user's registry hive replays its own transaction logs.
+- **Proves how it was handled.** Every collection and parse writes a chain-of-custody record:
+  - what was read, and how;
+  - what Crow-Eye changed on the machine.
 
-- **Offline volumes keep their own label** (`OFFLINE`, `OFFLINE_1`, …), and a second volume's `$MFT` or `$J` is parsed instead of skipped.
-- **The USN journal is collected into a readable file.** The name `$UsnJrnl:$J` wrote it into an alternate data stream behind a 0-byte file. Older collections are still read.
+  Copies are verified against their source, and shadow copies Crow-Eye creates are deleted when the run ends. Each case keeps a hash-chained ledger.
+- **Says what happened.** Every parse records why each artifact did or did not produce data. Every case keeps its own logs. Re-parsing adds only what is new. The Correlation Engine handles large cases and keeps the statistics of a stopped run.
+
+The GUI and UI are enhanced across the application. A measured comparison with 0.13.0 is at the end of these notes.
+
+### Highlights
+
+- **Six visualization dashboards**, each opened by a **Charts** button above the table it describes.
+- **Browser forensics:** 37 tables from Chromium-family browsers, Firefox-family browsers and Electron applications, on live, offline and image cases. Stored secrets are preserved and never decrypted.
+- **The whole MFT:** deleted entries, NTFS fixups, real file sizes, long names and a rename log, old name → new name.
+- **Chain of custody:** a record per run, a case ledger and a viewer under **Case → Chain of Custody…**.
+- **Parse Status Report:** an outcome for every artifact, new and already-present counts, and a **Why empty?** button on every empty table.
+- **Re-parsing adds only what is new.** A second parse of the same machine no longer duplicates or drops rows.
+- **Forensic images are checked before extraction**, and problems are named with the fix.
+- **No feature opens on half-written data**, and dashboards no longer freeze the window.
+
+---
+
+### Visualization Dashboards
+
+Each dashboard opens from a **Charts** button in the row above an artifact table, beside **Anatomy**.
+
+| Dashboard | Opens from | Insights raised |
+|---|---|---|
+| **SRUM** | The five SRUM tables, each on its own provider | Applications that sent far more than they received; applications seen on a single day |
+| **MFT / USN** | The MFT, USN and correlated tables | Timestomp candidates; journal gaps; files deleted but still in the MFT; alternate data streams |
+| **LNK & Jump Lists** | LNK and Automatic Jump List tables | Targets on removable volumes, network shares, and Temp / Downloads / AppData |
+| **Prefetch** | Prefetch table | Programs run from user-writable locations; programs run only once; resources loaded from outside System and Program Files |
+| **User Activity** | 28 Shell Items and registry user-activity tables, including UserAssist, BAM and DAM, and camera, microphone and location use | Network and removable targets; Shellbag folder times that disagree with the registry write |
+| **Browser** | History, downloads, cookies, cache, shortcuts and search-engine tables | Domains with traces but no history row; flagged downloads; executables and scripts downloaded |
+
+**Common behaviour across all six dashboards:**
+- **A continuous day strip:** one cell is one day, empty days included, so gaps stay visible.
+- **A six-month window** with a whole-range overview. Step with **Previous / Next 6 months**, **Latest** or the arrow keys, or jump by clicking the overview.
+- **Drill-down to the source:** day → hour → item. Every item view ends with the full source record.
+- **Insights carry their subjects:** "7 programs ran from Temp" opens those seven programs.
+- **Secrets are withheld, not hidden.** Passwords, cookie values and card fields appear as *present but withheld*.
+- **Undated records** (MUICache, User Shell Folders, shell extensions) are listed in **All items** and never placed on the strip.
+- **Fast on large cases.** Queries run off the interface thread, and the newest request wins. On the MFT/USN dashboard every aggregate is counted in SQL. On a 3.5-million-row case the overview opens in 2.9 s and the strip in 4.7 s.
 
 ### Browser Forensics
 
-- **Offline folders and forensic images.** The Offline Importer, Parse Offline Artifacts and Forensic Image Parsing produce the same 37 tables as a live parse. On the same machine, 34 tables match the live parse row for row. The others differ only in case-path columns and 3 Service Worker rows.
-- **Each profile keeps its folder tree.** Browser files are collected under `live_acquisition/Browser/<source>/Users/<name>/...`, so two images, drive roots or hosts never merge.
-- **Owners come from the evidence.** The user is the `Users` folder the profile came from, never the analyst's own profile above the case. The SID is read from the evidence's SOFTWARE hive.
-- **Include browser cache** (on by default). Turning it off skips the HTTP and Service Worker caches: on the test machine that is 4.4 GB of a 5.1 GB profile, and the parse drops from 19 minutes to 41 seconds.
-- **Older Chrome formats on images:** pre-2018 cookie columns, pre-M86 session files and the old top-sites table. On a 2016 image, 724 cookies, 143 session entries and 10 top sites are now read.
-- **Uncheckpointed rows are read.** Copies were opened in a mode that ignores the `-wal` file, losing committed rows. This affected live parsing too.
-- **Search engines' creation dates are read.** Chromium stores them in WebKit time, and they were read as Unix seconds, so every one came out blank.
+A new parser, `Browser_Claw`, writes **37 tables** to `browser_analysis.db`.
+
+- **Coverage:**
+  - **Chromium family:** 25 named builds, including Chrome, Edge, Brave, Opera, Vivaldi and Yandex. Any other Chromium browser is found by its profile layout.
+  - **Firefox family:** Firefox, LibreWolf, Waterfox, Pale Moon, SeaMonkey and Tor Browser.
+  - **Electron:** 15 named applications, including Slack, Discord, Teams, Signal, WhatsApp, Telegram and VS Code, plus any application with a LevelDB or IndexedDB store.
+- **Artifacts:**
+  - history, downloads, cookies and cache;
+  - sessions, autofill and addresses, bookmarks;
+  - extensions and extension storage, local storage, IndexedDB, service workers;
+  - top sites, shortcuts, search engines, favicons, media history, bounce tracking and network state.
+- **Live, offline and image cases.** The Offline Importer, Parse Offline Artifacts and Forensic Image Parsing produce the same 37 tables as a live parse. On the same machine, 34 tables match the live parse row for row.
+- **Evidence handling:**
+  - Every row carries browser, vendor, user, SID, profile and source path.
+  - Uncheckpointed rows in `-wal` files are read.
+  - The owner comes from the evidence's own `Users` folder and SOFTWARE hive, never the analyst's machine.
+- **Stored secrets are preserved and never decrypted.** They are recorded as found, with their encryption scheme.
+- **Include browser cache** (on by default). Turning it off skips the HTTP and Service Worker caches: on the test machine, a 19-minute parse becomes 41 seconds.
+- **Older Chrome formats on images:** pre-2018 cookies, pre-M86 sessions and the old top-sites table.
+- **Connected everywhere:**
+  - a **Browser** lane on the Timeline;
+  - a **Browser Activity** category in Database Search;
+  - User Behavior Analytics rules;
+  - the Eye's knowledge base.
+
+### MFT and USN Journal
+
+- **Every fragment of the `$MFT`.** Record N was located at a fixed offset from the start of the `$MFT`, which holds only within its first fragment. On the test machine that read 205,056 of 3,320,832 records, and the rest were dropped without an error. The `$MFT` is now read through its data runs, live and offline: 3,320,633 records, deleted entries included, matching the MFT size Windows reports.
+- **NTFS fixups are applied.** 13,601 corrupted names on one `$MFT` are now none.
+- **Real file sizes.** Every file stored outside its MFT record read as size 0. The size is now read from the attribute header.
+- **Extension records are merged into their file**, and long names are preferred to 8.3 aliases.
+- **Renames, old name → new name.** `filename_changes` pairs each journal rename with its new name, folder and a *moved* flag: 4,107 renames on one case.
+- **Correlation:**
+  - Journal-only events get a full path.
+  - A reused parent folder is marked `[Reused Parent]`.
+  - Re-correlating rebuilds rather than duplicating rows.
+  - An offline case is never correlated with the examiner's own disk.
+- **Counted in records, not rows.** Parse Status reported four MFT tables added together (18 million). It now reports MFT records. An 8.3 alias is no longer a second hard link.
+- **USN Journal timestamps restored.** 244,014 rows had no time.
+- **The journal is collected into a readable file** rather than an alternate data stream behind a 0-byte file.
+- **Faster:** live MFT insert of 1.4 million records 101 s → 51 s; offline MFT 30 s → 16 s per 200,000 records; MFT–USN correlation 322 s → 258 s.
 
 ### Registry
 
-- **Every user's hive replays its own transaction logs.** Users' hives were collected into one folder, and renamed collisions separated hives from their logs. One user's transactions could be replayed into another user's hive, and two parses of the same image gave 11,387 and 13,358 records. Each user's files now keep their folder (`Registry_Hives\Users\<name>\...`). A log is replayed only into the hive its header names.
-- **Verified:** two separate parses of the same image give identical counts in all 124 registry tables.
-- **Rows name their owner** (`NTUSER.DAT[<name>]`) in the form the live parser writes.
-- **The analyst's name is no longer put on the evidence.** A case stored under `C:\Users\<analyst>\` labelled every unowned user hive with the analyst's name.
+- **Every user's hive replays its own transaction logs.**
+  - Before, all users' hives were collected into one folder, so one user's log could be replayed into another's hive.
+  - Each user's files now keep their folder, and a log is replayed only into the hive its header names.
+  - Two parses of the same image give identical counts in all 124 registry tables.
+- **Rows name their owner** (`NTUSER.DAT[<name>]`). The analyst's name is no longer put on the evidence.
+- **Shellbags:**
+  - same-name items are kept apart;
+  - items without a decodable name are recorded;
+  - each folder carries its own write time;
+  - `ShellNoRoam` is enumerated.
+- **Four more hives**, COMPONENTS, DRIVERS, BBI and ELAM, are collected with their logs and carved for deleted keys and values.
+- **Hive reorganisation is recorded**, so a low carved count can be read in context.
+- **SAM and SECURITY are exported** on elevated live parses again.
+
+### SRUM
+
+- **ESE recovery:** a database left dirty is soft-recovered before it is opened, and the path taken is recorded.
+- **Application names are decoded.** About 18% of timeline rows showed timestamp fragments as names.
+- **Byte-identical duplicates are removed.**
+- **Numbers are stored as numbers**, so totals are correct.
+- **25 additional native columns.**
 
 ### Event Logs
 
-- **617 events have their own description** (426 before), keyed by provider and Event ID in `configs/event_descriptions.json`. The text follows the message templates Windows ships where one exists. Before, an ID meant the same thing for every provider, so EventSystem 4625 read "An account failed to log on".
-- **On the measured case**, the share of rows with a real description rose from 11.0% to 74.8% for System and from 33.4% to 100% for Security.
-- **Each event's own record number** (`RecordNumber`) is stored, so identical-looking events stay distinct.
-- **Live timestamps are converted to UTC.** They were labelled UTC while still in local time.
-- **Offline rows keep their payload** after the description, so queries on fields such as `LogonType` keep working.
+- **617 events have their own description**, keyed by provider and Event ID. On the measured case, rows with a real description rose from 11.0% to 74.8% for System and from 33.4% to 100% for Security.
+- **Each event's record number is stored**, so identical-looking events stay distinct.
+- **Live timestamps are converted to UTC.**
+- **Offline event logs are written again.** The parse reported success while writing no rows.
+- **Paged loading:** 2.9 s → 0.30 s on one case, with sorting, search and export over every row.
 
 ### Chain of Custody
 
-- **One record per run**, `<case>/logs/custody_<run>.json`, with its SHA-256 beside it. It covers Crow-Claw, live Parse All, image parsing, single-artifact parses, Offline Importer collections and offline parses. Each record holds:
-  - who ran it, where and when (UTC), and the tool version and settings;
-  - per source file: size and times read before the copy, how it was read (standard copy, shadow copy, raw disk, in place), and the SHA-256 of source and copy, which must match;
-  - what Crow-Eye changed on the machine: processes and services started, and shadow copies created, used and deleted;
-  - per artifact: rows read, new and already present, and the hash of every database written.
-- **A case ledger**, `<case>/logs/custody_ledger.jsonl`, records case creation and every open, run, export, evidence import, settings change (secrets are never written), correlation and Dynamic Linking run. Each line carries the SHA-256 of the line before it, so an edit, removal or reorder breaks the chain.
-- **Case → Chain of Custody…** opens a record with an integrity badge, every source with its verdict, the footprint, and a **Case ledger** tab that walks the chain.
+- **One record per run**, `<case>/logs/custody_<run>.json`, with its SHA-256 beside it. It covers every collection and parse. Each record holds:
+  - who ran it, where and when, and with which settings;
+  - each source file's size and times, how it was read, and the SHA-256 of source and copy, which must match;
+  - every process, service and shadow copy Crow-Eye started or created;
+  - the rows read, new and already present per artifact.
+- **A case ledger**, `<case>/logs/custody_ledger.jsonl`, records every open, run, export, import, settings change and correlation. Each line carries the hash of the one before it, so an edit breaks the chain.
+- **Case → Chain of Custody…** shows each record with an integrity badge, every source's verdict and the ledger.
 - **Shadow copies:**
-  - A snapshot Crow-Eye creates is deleted at the end of the run, by the ID its creation returned. Existing snapshots are never touched.
-  - A snapshot older than 30 minutes is no longer read as the live file.
-  - The setting that forbids creating snapshots now works.
-  - Advice to run `vssadmin delete shadows /all` or `cleanmgr.exe` on the target is gone.
-- **File headers are checked** for hives, logs, event logs, SRUM, Prefetch, LNK, Jump Lists, `$I` and `$MFT`. Before, every file was reported valid without being read.
-- **Image integrity.** An E01's section headers are read before extraction: whether it carries an acquisition hash, and whether its segments hold the whole disk. A 6.4 GB E01 declaring a 992.7 GB disk held 1.4% of it, and nothing said so. It is now a pre-flight warning.
-- **Nothing is written to the target's system drive.** Working files go under `<case>/tmp`, and the SRUM engine no longer leaves `edb.*` files in the working folder. Crow-Eye warns when the case folder is on the drive being examined.
-
-### Re-parsing Adds Only What Is New
-
-- A second live parse of the same machine duplicated or deleted data:
-  - Amcache stored every row twice;
-  - SRUM removed duplicates only within one run;
-  - the MFT child tables were plain inserts;
-  - Event Logs and Browsers dropped their earlier rows.
-- Every parser now stores only the rows the case does not hold, through one shared writer, and earlier rows are kept.
-- On a second parse of the same evidence: Amcache 0 new of 6,235, MFT 0 new of 1,208,321 records, Event Logs 0 new of 70,895 with earlier events kept.
+  - a snapshot Crow-Eye creates is deleted when the run ends;
+  - existing snapshots are never touched;
+  - the setting that forbids snapshots works.
+- **File headers are checked** for hives, logs, event logs, SRUM, Prefetch, LNK, Jump Lists, `$I` and `$MFT`.
+- **Image integrity:** an E01 that holds only part of its disk is a pre-flight warning.
+- **Nothing is written to the target's system drive.** Crow-Eye warns when the case folder is on the drive being examined.
 
 ### Parse Status and Forensic Image Diagnostics
 
-- **New and Already present columns.** *Records* is what the run read: "1,024 record(s) read: 0 new, 1,024 already in the case."
-- **Failed and partial rows expand** to the error, the parser's warning and error lines with the traceback, and the database rows before and after.
-- **Forensic images are checked before extraction.** Formats are identified by content, and unsupported ones are named (L01, AD1, AFF, archives, QCOW, VDI). Each partition's boot sector is read, BitLocker included.
-- **Mistakes and problems are named with the fix:**
-  - investigator mistakes: a later segment chosen, segments missing, a folder chosen instead of an image, no partition selected, the image stored inside the case;
-  - image problems: corrupted or locked images, BitLocker volumes, unreadable file systems, no Windows installation.
-- **Errors stop the run before extraction, and warnings ask before continuing.** Both appear in the image window's **Issues** tab and in the report.
-- **Correct statuses:**
-  - an artifact found but not copied is *Failed* or *Access denied*, not *Not found*;
-  - a crashed batch records what finished;
-  - unsupported Prefetch versions and dirty SRUM databases read as *Unsupported format*.
-- **The image window is redesigned:** setup on the left, the run on the right, and a fixed action bar. The Windows partition is pre-selected.
+- **Ten outcomes per artifact.** *Source not found* and *feature disabled* are not failures; a machine without an artifact is a normal machine.
+- **The Parse Status Report** appears after each parse and from **Case → Parse Status Report…**. Each run shows its records read, new and already in the case. Failed and partial rows expand to the error and its traceback.
+- **Why empty?** on every empty table names the artifact, database and recorded reason.
+- **Forensic images are checked before extraction:**
+  - formats are identified by content, and each partition's boot sector is read, BitLocker included;
+  - mistakes and problems are named with the fix: a later segment chosen, segments missing, a folder instead of an image, an encrypted volume, no Windows installation;
+  - errors stop the run, and warnings ask before continuing.
+- **The image window is redesigned:** setup on the left, the run on the right, and the Windows partition pre-selected.
+
+### Re-parsing Adds Only What Is New
+
+- A second live parse of the same machine used to duplicate or drop data:
+  - Amcache stored every row twice;
+  - the MFT child tables were plain inserts;
+  - Event Logs and Browsers dropped their earlier rows.
+- Every parser now stores only rows the case does not hold, through one shared writer.
+- On a second parse of the same evidence: Amcache 0 new of 6,235; MFT 0 new of 1,208,321 records; Event Logs 0 new of 70,895, with earlier events kept.
 
 ### Collection and Parsing
 
-- **Administrator rights:**
-  - Before a live parse that needs rights, Crow-Eye offers *Restart as Administrator*, *Run anyway* or *Cancel*.
-  - After a parse Windows refused, one pop-up names the refused artifacts.
-  - The restart reopens the same case.
-  - Refusals are classified *Access denied*, including Amcache and SRUM, which used to read *does not exist*.
-- **Cancel stops everything.** Queued parsers are dropped, and running ones are ended with their child processes. Closing the window mid-parse asks first. A run that had to be ended still leaves its custody record, and its shadow copy is deleted.
-- **Every subprocess call has a timeout.** A hung parser held the whole live Parse All indefinitely.
-- **A live checklist** in the parsing dialog: one row per artifact with status, records, time and warnings, a *Now:* line, and the log folded below.
-- **Offline Importer:**
-  - *Select Files* collects only the chosen files.
-  - *Collect* after a *Scan* copies exactly as a direct collection.
-  - *Cancel* keeps what was copied.
-  - EVTX, SRUM and LNK are read from Crow-Claw collections, which they used to miss.
-- **Parse automatically after collection**, a new setting in **Settings → Parsing** (on by default).
-- **Crow-Claw** shows 14/14. It always collected all 14 artifacts, but a rate limit dropped the last progress line.
-- **Faster:**
-  - Registry offline parse: 153 s → 84 s.
-  - LNK and Jump List profile walk: 30.6 s → 18.1 s.
-  - A Brave Service Worker cache: projected from 332 s to about 45 s.
+- **Administrator rights:** before a parse that needs rights, Crow-Eye offers *Restart as Administrator*, *Run anyway* or *Cancel*. After one Windows refused, a single pop-up names what was refused.
+- **Cancel stops everything:** queued parsers are dropped, and running ones are ended with their child processes. A cancelled run still leaves its custody record.
+- **Every subprocess call has a timeout.** A hung parser could hold a live Parse All indefinitely.
+- **A live checklist** in the parsing dialog: status, records, time and warnings per artifact.
+- **Offline Importer:** *Select Files* collects only the chosen files, *Cancel* keeps what was copied, and EVTX, SRUM and LNK are read from Crow-Claw collections.
+- **Parse automatically after collection**, a new setting under **Settings → Parsing**.
+- **Faster:** registry offline parse 153 s → 84 s; LNK and Jump List walk 30.6 s → 18.1 s.
 
 ### Loading and Responsiveness
 
-- **Dashboards no longer freeze the window.** Queries run off the interface thread, and the newest request wins. The longest stall on the measured case is 172 ms:
-  - a timeline day click: 70 s → 3.1 s;
-  - SRUM open: 25–37 s → 6.5 s.
-- **Event Logs are paged.** On one case, loading went from 2.9 s to 0.30 s, and memory after opening the case from about 1,060 MB to 750 MB. Sorting, search and export cover every row.
-- **Tables are filled once per case open**, with sorting off during the fill, so rows no longer land in the wrong place.
-- **Background scans and parses run off the window**, and Cancel reaches them.
+- **No feature opens on half-written data.** 39 features are held while a parse or load runs.
+  - Another parse or case switch is refused with what is running.
+  - Views offer **Open when ready**.
+- **The loading window no longer blocks the application.** Its progress bar always moves and shows elapsed time, and progress is mirrored on the taskbar.
+- **Dashboards no longer freeze the window:** the longest stall on the measured case is 172 ms. A timeline day click went from 70 s to 3.1 s.
+- **Tables are filled once per case open**, so rows no longer land in the wrong place.
 
 ### Case Logging
 
-- **New log files:** `offline_importer.log`, `crow_claw.log`, `image_parsing.log` and `semantic_mapping.log`. All are listed in **Settings → Logs**, together with the collection manifest, import results and image partition table.
-- **Every parser run is framed in `parsers.log`**, from its start line to its outcome. That includes the worker processes of a live Parse All, which had no case logging.
-- **Logs in colour**, in Settings → Logs, the parsing dialog and the full-log window, with a level filter, find and follow.
-- `console.log` rotates at 10 MB.
-
-### Visualizations
-
-- **The MFT/USN dashboard is rebuilt:**
-  - one six-month strip for both sources, with a colour per USN reason;
-  - every aggregate counted in SQL (a journal day's drill-down was capped at 6,000 events, and one day held 283,585);
-  - renames shown old → new, and an all-records list;
-  - a **Charts** button on the correlated table.
-
-  On a 3.5-million-row case, the overview opens in 2.9 s and the strip in 4.7 s.
-- **One User Activity dashboard** covers the 28 Shell Items and registry user-activity tables, now including UserAssist, BAM and DAM, and camera, microphone and location use. Each table's **Charts** button opens it on its own source.
+- **Logs per case** under `<case>/logs/`:
+  - a combined log;
+  - one log per component (parsers, timeline, correlation, Eye, UBA, semantic mapping, Offline Importer, Crow-Claw, image parsing);
+  - `console.log`, which captures the output the windowless build used to discard.
+- **Settings → Logs** lists every log, **in colour**, with a level filter, find and follow.
 
 ### Anatomy
 
-- **The anatomy pages ship with Crow-Eye** (13 pages) and open in an in-app viewer at the right section, with no internet needed.
-- **Every User Activity table has its own section:** the key and hive, the value format, which timestamp exists and what it bounds, and what the table proves and does not.
+- **The anatomy pages ship with Crow-Eye** (13 pages) and open in an in-app viewer, with no internet needed.
+- **Every User Activity table has its own section:** where the data lives, its format, which timestamp exists, and what the table proves.
 
 ### User Behavior Analytics
 
-- **Behaviours: 65 → 81.** Sixteen browser rules:
-  - visits by site category (file sharing, paste, anonymisers, cryptocurrency, remote access, AI chat, hacking resources), counting only a person's own navigation;
-  - web searches;
-  - downloads, graded by risk, and the downloads the browser opened;
-  - inferred uploads, marked as inferred;
-  - chat applications, cryptocurrency wallet extensions, tabs left open, and media played.
-
-  The site categories are data in `uba/config/site_categories.json`. No rule reads autofill, typed page content, usernames, session tokens or storage contents.
-- **Files, not journal records.** "N files were created" counted every journal record, about 3.4 times the files. It now counts files.
-- **Fewer false findings:** browser-shipped extensions are no longer risky extensions, and the history-gap rule works per profile.
-- **Collected cases are no longer read as the examiner's activity.** The LNK and Jump List collection skips Crow-Eye case folders, which held 433 of 636 LNK rows on one machine.
+- **Behaviours: 53 → 81.**
+  - **Sign-in:** failed logons, plus Winlogon sign-in and sign-out notifications.
+  - **Browser rules (25):**
+    - visits by site category;
+    - web searches;
+    - downloads graded by risk;
+    - inferred uploads, marked as inferred;
+    - risky extensions;
+    - stored secrets, counted, never read;
+    - history gaps;
+    - chat applications and wallet extensions.
+- **Sign-in sessions are rebuilt** by Logon ID. A session with no sign-out has no invented duration.
+- **Files, not journal records:** "N files were created" counted every journal record, about 3.4 times the files.
+- **Collected cases are no longer read as the examiner's activity.**
+- **A Sign-ins view and a day rail** across the whole case.
 
 ### Eye AI
 
-- **`query_user_behavior`**, a new tool, runs the 81 UBA rules once per case and answers for any day, range or user, with the evidence rows behind each event. Tools: 31 → 32.
+- **`query_user_behavior`** runs the UBA rules once per case and answers for any day, range or user, with the evidence behind each event. Tools: 31 → 32.
+- **Browser knowledge:** a knowledge file, schema reference and retrieval keywords.
 - **Setup in four steps.** An API key is stored only after its connection test passes.
-- The Eye's built-in queries name the columns that exist.
+- **The Eye's logs** go to the case's `eye.log`.
 
 ### Correlation Engine and Timeline
 
-- **Large cases run.** The Identity engine read each feather completely into memory: about 18 GB for one 3.8-million-row MFT feather on a 15 GB machine. Feathers now stream: about 2.1 GB on that case, which correlates its 483,525 identities.
-- **Semantic mapping finishes.** On a 842,334-match case it took 55 minutes, 43 of them in an FTS5 prefilter that kept 99.8% of the matches. A sample now decides whether the prefilter can filter. Candidates are read in chunks, and progress is logged. On a 105,309-match wing: 138 s → 86 s, with identical labels.
-- **Stop works.** Cancel never reached the engine, and semantic mapping never checked it. The window killed the thread after 15 seconds, leaving no statistics. The engine now stops within seconds, inside semantic mapping too, and saves what it has. The window waits for that.
-- **A stopped or unfinished run still has a Summary.** Statistics are saved before semantic mapping. For a run that never saved them, matches, identities and records per feather are counted from what it left. A small **CANCELLED** or **NOT FINISHED** label marks it.
-- **Matches by Feather counts every feather.** Feathers with an underscore in their name (`mft_usn`, `security_logs`, `amcache_app`) read 0.
-- **Opening a case no longer breaks the next correlation.** It closed every database connection in the process, the engine's own included.
-- **Correlation Engine 1.8.0.** Each timestamp is parsed once per feather. The full test pipeline went from 3,968 s to 2,278 s with identical matches.
-- **Wing conditions** named MFT/USN columns that do not exist, so the mass-delete and ransomware rules could never fire. Use **Update default wings** to refresh a case.
-- **Settings → Semantic Mappings** sets the semantic-mapping engine: worker threads, the prefilter threshold, chunk size and a detailed debug log.
-- **Dynamic Linking statistics:** after *Link Gathering* and *Run Dynamic Linking*, a statistics window shows what was linked, by source, category and table. The counts are honest: a value already known is no longer counted again on every run.
-- **Timeline:** the LNK and Jump List lanes are drawn, and the MFT/USN lane covers all its rows.
+- **Large cases run.** One 3.8-million-row MFT feather needed about 18 GB of memory on a 15 GB machine. Feathers now stream, using about 2.1 GB on that case.
+- **Semantic mapping finishes:** 138 s → 86 s on a 105,309-match wing, with identical labels. **Settings → Semantic Mappings** sets its threads, prefilter and chunk size.
+- **Stop works**, inside semantic mapping too, and the run keeps what it found.
+- **A stopped or unfinished run still has a Summary**, with statistics and charts, marked **CANCELLED** or **NOT FINISHED**.
+- **Correlation Engine 1.8.0:** the full test pipeline 3,968 s → 2,278 s, with identical matches.
+- **Wing conditions** named MFT/USN columns that do not exist, so the mass-delete and ransomware rules never fired. Use **Update default wings**.
+- **Matches by Feather counts every feather.**
+- **Dynamic Linking statistics:** a window shows what was linked, by source, category and table.
+- **Timeline:**
+  - a Browser lane;
+  - LNK and Jump List lanes drawn;
+  - the MFT/USN lane covers all its rows;
+  - labels hidden when crowded.
 
 ### Interface
 
 - **GUI and UI enhancements across the application:** Settings, Database Search, the Correlation Engine, Crow-Claw, the Offline Importer, Forensic Images, Row Details and the loading dialog have a refreshed, consistent design.
-- **Colour that carries meaning is kept:** status, score and severity colours.
-- **Bundled fonts:** Barlow Semi Condensed and JetBrains Mono, under the SIL Open Font License.
-- **Standard columns are colour-coded** in every artifact table: times, paths, hashes, users, sizes, names, IDs, values, flags and network fields.
-- **One scroll-bar style** everywhere.
-- **Row Details** groups fields by kind and adds a filter. *Copy all* and *Export* (TXT, CSV, JSON) work.
-- **A busy notice** says when a click lands while Crow-Eye is parsing or loading.
-
-### Linux
-
-- **The Python source version starts on Debian 12 and Ubuntu 23.04 and later.** It installed into the system Python, which those systems refuse. It now creates its venv first. A root `requirements.txt` lists the dependencies, with Windows-only packages marked.
-- **The same case parses identically on both platforms:** all 196 tables in 33 databases have the same row counts.
-- **Fixed on the way:** Linux path handling for AmCache, Firefox profiles and ShimCache; font substitutes; and web views that paint without a GPU.
+- **Colour that carries meaning is kept:** status, score and severity.
+- **Standard columns are colour-coded** in every artifact table: times, paths, hashes, users, sizes, names and IDs.
+- **Bundled fonts** (Barlow Semi Condensed, JetBrains Mono) and **one scroll-bar style** everywhere.
+- **Row Details** groups fields by kind, with a filter, *Copy all* and *Export* (TXT, CSV, JSON).
+- **A busy notice** says when a click lands while Crow-Eye is working.
+- **Settings, the Eye, UBA, Dynamic Linking and the Correlation Engine** have their own taskbar buttons.
 
 ### Bug Fixes
 
-- **Elevated live parses never exported the SAM and SECURITY hives**, losing the user-account and security-policy detail.
-- **A browser re-parse kept the first parse's values.** Changed rows are now updated in place.
-- **A live Parse All could sit in the browser stage for 40 minutes** while its re-parse check scanned the whole profile for every row.
-- **ShimCache reported "Failed"** when every entry was already in the case.
-- **MFT ended "Partial, exit code 1"** because 24 invalid extension records rolled back the whole merge.
 - **Offline and image LNK and Jump List parsing failed every time.**
+- **The Eye did not open**, raising `NameError`.
+- **A live Parse All could sit in the browser stage for 40 minutes.**
+- **MFT ended "Partial, exit code 1"** because 24 invalid extension records rolled back the whole merge.
 - **A purged USN journal range ended the volume's parse.**
-- **The Eye did not open**, raising `NameError`. Other undefined names were fixed across several packages, and a test now runs pyflakes over every package.
+- **ShimCache reported "Failed"** when every entry was already in the case.
+- **Opening a case broke the next correlation** by closing the engine's database connection.
 - **An exception inside a Qt slot no longer closes the application.**
-- **The Parse Status report opened after a parse showed plain white table headers.**
-- **A time-window wing could return no matches** because of an error in a log line.
+- **The USN parser disabled application-wide logging.**
+- **The Parse Status report showed plain white table headers.**
 
 ### Known Limitations
 
@@ -628,266 +960,37 @@ Around those themes, re-parsing a case adds only what is new, forensic images ar
 ### Compatibility and Upgrading
 
 - **Existing cases are not modified**, and they open as before.
-- **Parse the evidence into a new case** to apply the MFT, browser and registry fixes. A re-parse into an existing case adds only new rows, so rows produced by the earlier code remain.
+- **Parse the evidence into a new case** to apply the MFT, browser, registry, SRUM and event-log fixes. A re-parse into an existing case adds only new rows, so rows produced by the earlier version remain.
 - **Correlation:** use **Update default wings** in existing cases.
 - **New settings:**
   - Settings → Parsing → *Parse automatically after collection*;
   - Settings → Semantic Mappings → *Semantic mapping engine*.
-- **Upgrading:** replace the source tree. On Linux, run `python3 "Crow Eye.py"`; it creates its venv on first start.
+- **Updating:** from 0.13.0 the update installs as an incremental patch; older versions take the full installer.
 
-### Measured Against 0.14.0
+### Measured Against 0.13.0
 
-| Measure | 0.14.0 | 0.14.1 |
-|---|---:|---:|
-| Renames recorded old → new (one case) | 0 | **4,107** |
-| Modes that parse browsers | live | **live, offline, image** |
-| Copies verified against their source | none | **every copy** |
-| Shadow copies Crow-Eye created, left on the target | all | **none** |
-| Rows stored again by a second parse of the same machine | all (Amcache, SRUM, MFT) | **none** |
-| Longest interface stall while a dashboard loads | 70 s | **172 ms** |
-| User Behavior Analytics behaviours | 65 | **81** |
-| Event IDs with their own description | 426 | **617** |
-| Test files in this repository | 84 | **89** |
-
----
-
-## Version 0.14.0 — Visualizations & Browser Forensics Release (pre-release)
-
-**Release date:** 2026-10-03 · **Status:** pre-release (source). The installer published on crow-eye.com remains 0.13.0.
-**Baseline:** 0.13.0. All figures below are measured against that release.
-
----
-
-### Overview
-
-Version 0.14.0 is organised around three themes:
-
-- **Visualization.** Six artifacts gain an interactive dashboard, opened directly from the artifact table under review.
-- **Browser forensics.** Browser data becomes a first-class parsed artifact. A new parser covers the Chromium family, the Firefox family and Electron applications, and its output feeds the Timeline, Database Search, User Behavior Analytics and the Eye.
-- **Transparency and stability.** Every parse records why each artifact did or did not produce data. Every case keeps its own logs. Features that could read half-written data are now held until parsing and loading complete.
-
-| Measure | 0.13.0 | 0.14.0 |
+| Measure | 0.13.0 | 0.14.1 |
 |---|---:|---:|
 | Visualization dashboards | 0 | **6** |
-| Artifact tables with a **Charts** button | 0 | **37** |
-| Browser tables (`browser_analysis.db`) | 0 | **37** |
-| Timeline artifact types / time columns | 17 / 133 | **18 / 175** |
-| User Behavior Analytics behaviours | 53 | **65** |
+| Browser tables | 0 | **37** |
+| Modes that parse browsers | none | **live, offline, image** |
+| Renames recorded old → new (one case) | 0 | **4,107** |
+| Copies verified against their source | none | **every copy** |
+| Shadow copies Crow-Eye created, left on the target | all | **none** |
+| Rows stored again by a second parse of the same machine | all (Amcache, MFT) | **none** |
 | Registry hive types carved for deleted keys and values | 6 | **10** |
-| SRUM native columns retained | — | **+25** |
 | Written explanations for empty tables | 0 | **86** |
-| Features gated during parsing and loading | 0 | **39** |
-| Eye forensic tools | 31 | 31 |
-| Test files in this repository | 68 | **84** |
-
-### Highlights
-
-- **Six visualization dashboards:** SRUM, MFT/USN, LNK & Jump Lists, Prefetch, Shell Items and Browser. Each opens from the table it describes.
-- **Browser forensics:** 37 tables from Chromium-family browsers, Firefox-family browsers and Electron applications. Stored secrets are preserved and never decrypted.
-- **Parse Status Report:** ten outcomes per artifact. A **Why empty?** button explains every empty table.
-- **Per-case logging:** each component writes its own log under `<case>/logs/`, browsable in **Settings → Logs**.
-- **No feature opens on half-written data.** 39 features are gated while a parse or load is running.
-- **Data corrections:**
-  - USN Journal timestamps restored;
-  - offline event logs written again;
-  - Shellbags no longer merged;
-  - SRUM application names decoded;
-  - UBA sign-in sessions rebuilt.
-
----
-
-### Visualization Dashboards
-
-Each dashboard opens from a **Charts** button in the row above an artifact table, beside **Anatomy**. The analyst starts from the table under review rather than from a separate tool.
-
-| Dashboard | Opens from | Principal views | Insights raised |
-|---|---|---|---|
-| **SRUM** | The five SRUM tables; each opens on its own provider | Activity heat map per provider, records by provider, most active applications, network sent/received per day, activity by user | Applications that sent far more than they received; applications seen on a single day |
-| **MFT / USN** | MFT and USN tables | Change activity by category (create, delete, rename, data, metadata), most active directories and file types, per-file lifecycle with `$STANDARD_INFORMATION` against `$FILE_NAME` times | Timestomp candidates; USN Journal gaps; files deleted but still present in the MFT; alternate data streams |
-| **LNK & Jump Lists** | LNK and Automatic Jump List tables | Files opened per source, by application, most opened directories and file types, volume and device history | Targets on removable volumes, network shares, and Temp / Downloads / AppData |
-| **Prefetch** | Prefetch table | Executions coloured by run location (System, Program Files, user profile / Temp, removable media, other), most-run programs, execution device history, program profile with loaded resources | Programs run from user-writable locations; programs run only once; resources loaded from outside System and Program Files |
-| **Shell Items** | 20 Registry tables: Shellbags, OpenSaveMRU, LastSaveMRU, CIDSizeMRU, RecentDocs, TypedPaths, RunMRU, WordWheelQuery, MUICache, User Shell Folders, three shell-extension tables, RDPClientMRU, Office MRU, MountPoints2, TypedURLs, RecentApps, per-application MRUs, Regedit last key | Activity by source, most visited places, most referenced files, all items, volumes and shares. Opens filtered to the table it was launched from | Network and removable targets; Shellbag folder times that disagree with the registry write; users |
-| **Browser** | Browser history, downloads, cookies, cache, shortcuts and search-engine tables | Activity by type (visits, searches, downloads, cookies, cache) pivoted on domain, typed versus clicked visits, what was typed, downloads, per-domain detail across every browser table | Domains with traces but no history row; downloads the browser flagged; executables and scripts downloaded |
-
-**Common behaviour across all six dashboards:**
-
-- **Continuous day strip.** One cell always represents one day, including days with no activity. Earlier prototypes plotted only active days. On one browser case that drew 134 cells for 226 days and erased the gaps that are often of investigative interest.
-- **Six-month window with a range overview.** The strip opens on the most recent six months. The analyst can step with **Previous / Next 6 months**, **Latest** or the arrow keys, or jump by clicking the whole-range overview (one bar per week, current window outlined). This replaces horizontal scrolling that exceeded 20,000 pixels on multi-year cases.
-- **Drill-down to the source.** Day → hour → item. Every item view ends with the **full source record**, meaning every column of the underlying row.
-- **Secrets are withheld, not hidden.** Passwords, cookie values and payment-card fields appear as *present but withheld*. The existence of a stored secret is itself a finding; its value is not displayed.
-- **Insights carry their subjects.** Each insight lists the records behind its count, so a figure such as "7 programs ran from Temp" opens those seven programs.
-- **Undated records are retained.** Sources that store no timestamp (MUICache, User Shell Folders, shell-extension registrations) appear in **All items** as *undated*, regardless of the date range. They are never placed on the day strip.
-
-### Browser Forensics
-
-A new parser, `Browser_Claw`, writes **37 tables** to `browser_analysis.db`: 29 for Chromium-format data and 8 for Gecko-format data.
-
-**Coverage:**
-- **Chromium family:** 25 named vendor builds, including Chrome (five channels), Edge, Brave, Opera, Vivaldi, Yandex, Epic, CocCoc, Whale and Comodo Dragon. Any other Chromium-based browser is discovered from its profile layout.
-- **Firefox family:** Firefox, LibreWolf, Waterfox, Pale Moon, SeaMonkey and Tor Browser.
-- **Electron applications:** 15 named applications (Slack, Discord, Teams, Signal, WhatsApp, Telegram, Element, Skype, Notion, Obsidian, VS Code, Claude and others). An adaptive scan picks up any application with a LevelDB or IndexedDB store.
-
-**Artifacts:**
-- history, downloads, cookies, cache, sessions, autofill and addresses, bookmarks, extensions and extension storage;
-- local storage, IndexedDB, service workers, top sites, shortcuts, search engines, favicons, media history, DIPS (bounce tracking), network state;
-- the Firefox equivalents of these.
-
-**Evidence handling:**
-- **Provenance on every row:** browser, vendor, user, SID, profile, source path and `parsed_at`.
-- **Uncheckpointed data is read.** SQLite databases are read from a working copy that includes their `-wal`, `-journal` and `-shm` files, so rows the browser has written but not yet checkpointed are included. A locked file falls back to a raw copy.
-- **Stored secrets are preserved and never decrypted.** Passwords, cookie values and card data are recorded as found (base64, together with the encryption scheme and the DPAPI-wrapped master key). Their existence is evidenced without Crow-Eye reading them.
-
-**Integration:**
-- **Timeline:** a new **Browser** lane with 42 time columns. Each has an event label (*Page visited*, *Download started*, *Cookie last sent*, *Site first stored data*) and always uses the record's own event time, never the parse time.
-- **Database Search:** a **Browser Activity** category.
-- **User Behavior Analytics:** nine browser behaviours (see below).
-- **Eye:**
-  - a browser knowledge base;
-  - the `browser_analysis.db` schema in its schema reference (13 table sections);
-  - a parser mapping entry;
-  - retrieval keywords, so browser questions reach the right tables.
-
-**Availability:** live systems in this release. Offline and image parsing of browser data is not yet supported. On those cases the Parse Status Report records Browser as *not run*, rather than implying that nothing was found.
-
-### Parse Status and Empty-Table Explanations
-
-Previously, an empty evidence table looked the same whether the artifact was absent from the machine or the parser had failed. Every parse now records the reason.
-
-- **Ten outcomes per artifact**, recorded for live, offline and image parses across 12 artifacts:
-  - not failures: *parsed*, *no records*, *source not found*, *feature disabled*;
-  - other outcomes: *unsupported format*, *access denied*, *dependency missing*, *partial*, *failed*, *not run*.
-
-  A machine that lacks an artifact is a normal machine, and the report presents it as such.
-- **Parse Status Report.** It is displayed once after each parse, after the data has loaded, with one row per artifact. It can be reopened from **Case → Parse Status Report…**. It replaces a completion message that reported success regardless of collector failures.
-- **Why empty?** A button at the left of the row above every empty table identifies the artifact, database and table behind it, and gives the recorded reason. 86 written explanations back it (12 per artifact, 74 per table).
-- **Storage:** results are written to `<case>/logs/parse_status.json` (the last 25 runs) and `parse_status.log`.
-
-### Case Logging
-
-- **Logs per case.** Each case writes its logs to `<case>/logs/`:
-  - a combined `crow_eye.log`;
-  - one log per component: parsers, timeline, visualizations, correlation, eye, uba, dynamic linking, gui, case data, parse status;
-  - `console.log`, which captures all console output. The windowless build previously discarded it.
-- **Rotation:** log files rotate at 5 MB, keeping three backups. An application log is written from launch, before any case is open.
-- **Settings → Logs** lists every log by component, including parser logs and `EYE_Logs`. Any file can be opened in full, together with its rotated backups, oldest first.
-
-### Stability and Responsiveness
-
-- **Non-blocking loading.** The loading window no longer blocks the application, so Settings and the case remain readable during a parse.
-- **39 gated features.** Opening a feature against tables still being written is what previously crashed the interface.
-  - **Work.** Starting another parse, import or case switch while one is running is refused. The message states what is running and for how long.
-  - **Views.** The Timeline, UBA, the Eye, Database Search, the Correlation Engine, Dynamic Linking and every dashboard offer **Open when ready**: the feature opens as soon as the work completes.
-  - **No data.** A feature that needs data the case lacks says so. A database counts only if it holds rows.
-- **Progress indication:**
-  - Every progress bar shows continuous motion and an elapsed-time clock, and the reported percentage is never synthesised.
-  - The window keeps repainting while tables are populated, so Windows no longer marks it *Not Responding*.
-  - Progress is mirrored on the Windows taskbar button.
-- **Correlation Engine.** Pipeline runs and Feather imports are refused while Crow-Eye is parsing or loading. A running pipeline marks the application busy.
-- **Window integration.** Settings, the Eye windows, UBA, Dynamic Linking and the Correlation Engine have their own taskbar buttons and the Crow-Eye icon.
-
-### Registry
-
-- **Shellbags:**
-  - **Same-name items are kept apart.** Two items with the same name under one key, such as two *Pictures* folders or two phones' storage, were merged into one row. Rows are now keyed on the new `value_name` column as well.
-  - **Items without a decodable name are kept.** Control-panel entries, MTP device delegates and property-store roots were skipped, which also broke the path of every folder beneath them. They are now recorded, labelled by their shell-item class.
-  - **Write time per folder.** `last_written` and `time_basis` are taken from each bag's own key, matching the value Shellbags Explorer reports.
-  - `UsrClass ...\ShellNoRoam\BagMRU` is now enumerated.
-- **Four additional hives:**
-  - COMPONENTS, DRIVERS, BBI and ELAM are collected with their transaction logs and carved for deleted keys and values, class names and security descriptors.
-  - COMPONENTS is typically the second-largest hive on a system and was previously not examined at all.
-  - The collection size estimate rises from 100 MB to 165 MB.
-- **Hive reorganisation is recorded.** `registry_hive_state.reorganized_at` records when Windows last compacted each hive. Compaction discards freed cells, so a low carved count is meaningful only when read alongside it.
-
-### SRUM
-
-- **ESE recovery:**
-  - Collection now includes the ESE checkpoint (`.jfm`, `.chk`) and transaction logs.
-  - A database left dirty by an unclean shutdown is soft-recovered before it is opened, which includes data committed but not yet flushed.
-  - Destructive repair is used only as a last resort.
-  - The path taken is recorded in `srum_metadata`, in seven new columns that include `db_state`.
-- **Application identity decoding.** Store-style AppIds previously yielded timestamp fragments as application names on approximately 18% of timeline rows. Three identity forms are now decoded into application name, path and hosted services.
-- **Duplicates removed.** Byte-identical duplicate rows, 44% of one case's energy rows, are discarded.
-- **Raw numbers.** Numeric fields are stored as numbers rather than formatted strings, which corrects dashboard totals.
-- **25 additional native columns**, including battery design and full-charge capacity, wake counts and application-timeline counters.
-
-### User Behavior Analytics
-
-- **Behaviours: 53 → 65.**
-  - **Sign-in:** failed logons; and Winlogon sign-in and sign-out notifications, which are written on every Windows system without auditing configured.
-  - **Browser (nine):**
-    - web history and downloads, including flagged downloads;
-    - abnormal browser exits and download save locations;
-    - account sync and risky extensions;
-    - stored secrets (counts only, never values);
-    - gaps in browser history, presented as an inference with its caveat.
-  - **Modified:**
-    - sign-out now includes event 4647;
-    - boot/shutdown now includes events 6005 and 6006;
-    - registry-based web browsing defers to the browser rules.
-- **Sign-in sessions rebuilt.**
-  - Logons and logoffs are paired by Logon ID; same-second ordering had previously discarded every logoff on a real case.
-  - A session with no recorded sign-out has no duration, where durations were previously invented.
-  - Duplicate records are merged, an unlock resumes the existing session, and service accounts are excluded.
-- **Image-imported cases.** The offline event-log parser stores its fields in a different format, and every sign-in disappeared on those cases. Both formats are now read.
-- **Interface:**
-  - a **Sign-ins** view (one row per session; selecting one narrows the story to that window);
-  - a **day rail** covering the whole case;
-  - a detection-rule picker with event counts;
-  - a coverage filter.
-
-### Eye AI
-
-- **Browser knowledge:**
-  - a dedicated knowledge file;
-  - schema reference entries for `browser_analysis.db`;
-  - a parser mapping;
-  - retrieval keywords (*browser*, *chrome*, *firefox*, *cookie*, *download history* and others).
-- **Parser mappings 3.5 → 3.8.** SRUM now resolves to its real tables instead of a table that does not exist.
-- **Knowledge-base updates:** the registry knowledge base explains how hive reorganisation affects carved counts. The SRUM knowledge base covers recovery state and the new columns.
-- **Logging.** All Eye services and backends now write to the case's `eye.log`.
-- **Tools.** The forensic tool set is unchanged at 31. Browser data is reached through the knowledge base and schema reference, not a dedicated tool.
-
-### Correlation Engine and Timeline
-
-- **Matches by Feather chart.** The results chart drew 132,446 identities for one feather on a chart whose largest real value was 1,029. Both copies of the chart now draw from a single source chosen per run.
-- **Timeline:**
-  - a **Browser** lane (see above);
-  - labels hidden when points are crowded;
-  - URLs ending in `/` no longer display as *Unknown*.
-- **Database Search:** a **Browser Activity** category over six browser tables.
-
-### Bug Fixes
-
-- **USN Journal records had no timestamps.** A local helper shadowed the conversion function it was meant to call and recursed until a suppressed `RecursionError`, leaving **244,014 rows without a time**.
-- **Offline event logs wrote no rows while reporting success.** The timestamp validator required fractional seconds that the writer never produced.
-- **The USN parser disabled application-wide logging** by removing every root log handler on import.
-- **Stray output directories.** Several parsers configured logging at import time, and the MFT/USN correlator created a `Target_Artifacts` folder in whatever directory Crow-Eye was launched from. Both are corrected.
-- **MFT/USN subprocess output** is now captured into the case log.
-- **Registry `BrowserHistory`** was written into the browser module's table; it now has its own.
-- **Image and offline imports** report how many artifact files were parsed, rather than a blanket success message.
-- The **loading window icon** was missing when running from source.
-
-### Known Limitations
-
-- Browser parsing is available for live systems only. Offline and image support is planned.
-- The Eye answers browser questions through its knowledge base and the database schema; there is no dedicated browser tool yet.
-- This is a source pre-release. The installer on crow-eye.com remains 0.13.0.
-
-### Compatibility and Upgrading
-
-- **Existing cases are not modified.** Cases created by earlier versions open as before and are never rewritten without a re-parse.
-- **In-place migrations:**
-  - Shellbags gain `value_name`, `last_written` and `time_basis`. Re-parsing fills the write times and claims existing rows rather than duplicating them.
-  - `registry_hive_state` gains `reorganized_at`.
-  - SRUM tables gain their new columns.
-- **Recommended re-parse:** SRUM, USN Journal and offline event logs, so that the corrections above take effect. The data already in a case was produced by the earlier code.
-- **Upgrading:** replace the source tree. No further steps are required. The six dashboards ship prebuilt and open from a clone without Node.js.
+| Features held during parsing and loading | 0 | **39** |
+| User Behavior Analytics behaviours | 53 | **81** |
+| Eye forensic tools | 31 | **32** |
 
 ---
 
 ## Version 0.13.0 — Registry Depth & Timeline Coverage Release
 
 **Release date:** 2026-09-05
+
+> **For the installed build:** the update, rollback and version-choice flow is unchanged since 0.12.7 — background download, install on close, and **Settings → Updates** for rollback or installing any published version. This release changes what Crow-Eye parses and reports, not how it updates itself.
 
 **Baseline:** **v0.12.7**, the previous release. Every figure below was measured against that tree.
 
@@ -1190,7 +1293,7 @@ from the hive's free space.
 
 **Release date:** 2026-08-08
 
-This release fixes a **correctness bug in MFT ↔ USN correlation that could attribute a deleted file's journal history to a different file**, and removes a long-standing source of timeline confusion by giving the parser's own bookkeeping timestamp a single, unmistakable name. Both change what Crow-Eye reports on a case, so read the two sections below before working an existing investigation. Alongside them, the Eye now determines — and tells you — whether the model you selected can actually call forensic tools, instead of assuming it can and failing opaquely mid-query.
+This release fixes a **correctness bug in MFT ↔ USN correlation that could attribute a deleted file's journal history to a different file**, and removes a long-standing source of timeline confusion by giving the parser's own bookkeeping timestamp a single, unmistakable name. Both change what Crow-Eye reports on a case, so read the two sections below before working an existing investigation. Alongside them, the Eye now determines — and tells you — whether the model you selected can actually call forensic tools, and the installed build gains a rebuilt update, rollback and version-choice flow.
 
 ### 🔗 Fixed: MFT ↔ USN correlation was joining on the wrong key
 
@@ -1231,6 +1334,31 @@ Running Crow-Eye from a clone of the repository and opening **User Behavior Anal
 - **A clone no longer rebuilds an interface it already has.** Start-up treated a missing `node_modules` folder as reason to rebuild, so a fresh checkout tried to download Node and rebuild files that were already present and current. It now rebuilds only when the interface is genuinely missing, or when you have edited its source with a development environment installed.
 
 The Eye's own interface is still built on first launch — it is a 9 MB bundle, and shipping it prebuilt would add that to the repository on every rebuild.
+
+### 🔄 Updates install when you close, not while you work
+
+*(This section and the three that follow apply to the installer build. If you run Crow-Eye from source there is no auto-updater to change.)*
+
+- **The download happens in the background while you investigate.** Crow-Eye fetches and verifies the update as you work, then installs it as you close. Closing is instant either way — it is never the download you are waiting on, and an update is never a dialog in the middle of a case.
+- When the update is ready, the status bar says so. Nothing interrupts you, and nothing is applied until you close.
+- **The next launch is the new version.** No "install now?" prompt, no separate step.
+- You can turn this off in **Settings → Updates** and go back to being asked first.
+
+### ⏪ Roll back to an earlier version
+
+- **One-click return to your previous build.** Updating now keeps the files it replaced, so **Settings → Updates** offers *"Roll back to v…"*. It needs no download and works with no internet — which matters on an isolated workstation. Your cases and settings are untouched.
+- **Install any published version.** The same panel lists every release and installs the one you pick, so you can go further back than the last update.
+- The installer now **allows installing an older version over a newer one**, which it previously refused outright.
+
+### 📋 Choose which version to keep when installing
+
+- Running the installer when Crow-Eye is **already installed** now asks first, naming the version in the installer, and lets you **install it** or **keep what you have**. Previously it replaced the existing install with no confirmation.
+- This is what makes going backwards safe: a downgrade is never silent.
+- Silent installs are unaffected, so the in-app updater still installs without prompting.
+
+### 📰 What changed, after it changes
+
+- **The first launch after an update shows what was fixed and added**, read from the release notes shipped with the build. It appears once, then not again.
 
 ### 🔧 Fixes
 

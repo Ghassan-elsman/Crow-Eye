@@ -6,7 +6,8 @@ Allows users to browse and load correlation results from multiple databases.
 import sqlite3
 from pathlib import Path
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+import sys
+from datetime import datetime, timedelta
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -17,11 +18,148 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, pyqtSignal, QThread, QObject
 from PyQt5.QtGui import QFont
 
-from ..engine.database_persistence import ResultsDatabase
+from ..engine.database_persistence import ResultsDatabase, not_skipped_sql
 from .ui_styling import CorrelationEngineStyles
 from .crow_eye_icons import CrowEyeIcons
 from ui.app_theme import set_variant, set_status, STATUS_COLORS, font as theme_font
 from PyQt5.QtGui import QColor
+
+
+# Windows' own UTC-to-local conversion, which keeps each year's zone rule
+# (local_offset_minutes): set up once, on a kernel32 handle of this module's
+# own, so its argtypes are not every caller's
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _SYSTEMTIME(ctypes.Structure):
+        _fields_ = [(n, wintypes.WORD) for n in (
+            "wYear", "wMonth", "wDayOfWeek", "wDay", "wHour", "wMinute", "wSecond", "wMilliseconds")]
+
+    try:
+        _to_local_time = ctypes.WinDLL("kernel32").SystemTimeToTzSpecificLocalTimeEx
+        _to_local_time.argtypes = [ctypes.c_void_p, ctypes.POINTER(_SYSTEMTIME), ctypes.POINTER(_SYSTEMTIME)]
+        _to_local_time.restype = wintypes.BOOL
+    except (AttributeError, OSError):
+        _to_local_time = None
+else:
+    _SYSTEMTIME = _to_local_time = None
+
+
+def local_run_time(stored):
+    """An execution's time as the list shows it: stored as UTC (SQLite's
+    CURRENT_TIMESTAMP), shown in this computer's time with its zone -
+    '2026-12-13 14:46:43 (UTC+02:00)' for '2026-12-13 12:46:43'. The build
+    #6 test read 12:46 for a run started at 14:46, with no zone named.
+    Text that is not such a time, or a time this computer cannot place
+    (before 1601 or at the end of year 9999, from a database opened with
+    Load Other Database), is returned as it is: one such row never stops
+    the list."""
+    if not stored:
+        return ""
+    text = str(stored).strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f"):
+        try:
+            moment = datetime.strptime(text, fmt)
+            break
+        except ValueError:
+            continue
+    else:
+        return text
+    minutes = local_offset_minutes(moment)
+    if minutes is None:
+        return text
+    try:
+        local = moment + timedelta(minutes=minutes)
+    except OverflowError:
+        return text
+    sign, minutes = ("-" if minutes < 0 else "+"), abs(int(minutes))
+    return f"{local.strftime('%Y-%m-%d %H:%M:%S')} (UTC{sign}{minutes // 60:02d}:{minutes % 60:02d})"
+
+
+def local_offset_minutes(moment):
+    """This computer's UTC offset, in minutes, at a naive UTC `moment` - by
+    that date's own rule. datetime.astimezone() reads Windows' current rule
+    for every year (the C runtime's localtime): on an Egypt machine,
+    2020-07-01 12:00 UTC read +03:00, a summer time Egypt only kept again
+    from 2023. Windows' own SystemTimeToTzSpecificLocalTimeEx keeps each
+    year's rule (dynamic daylight saving), so it is asked first; elsewhere,
+    or when it fails, astimezone() is the answer (the UBA's NamedZone falls
+    back the same way when it has no zone name). None for a time neither
+    can place (Windows' range is 1601-30827; the C runtime's is narrower)."""
+    from datetime import timezone
+    if sys.platform == "win32" and _to_local_time is not None:
+        try:
+            utc = _SYSTEMTIME(moment.year, moment.month, 0, moment.day, moment.hour, moment.minute,
+                              moment.second, 0)
+            out = _SYSTEMTIME()
+            if _to_local_time(None, ctypes.byref(utc), ctypes.byref(out)):
+                shown = datetime(out.wYear, out.wMonth, out.wDay, out.wHour, out.wMinute, out.wSecond)
+                return round((shown - moment.replace(microsecond=0)).total_seconds() / 60.0)
+        except (OSError, ValueError, OverflowError, ctypes.ArgumentError):
+            pass
+    try:
+        off = moment.replace(tzinfo=timezone.utc).astimezone().utcoffset()
+    except (OSError, ValueError, OverflowError):
+        return None                     # [Errno 22] for 0001-01-01, 1600-06-01, 9999-12-31
+    return round(off.total_seconds() / 60.0) if off is not None else 0
+
+
+def group_runs(executions):
+    """One row per run, from _query_executions' rows (newest first). A run's
+    wings each have their execution, and a Resume adds executions for the
+    wings it ran again; they share the run group. Each row keeps its
+    executions (oldest first), the run's listed results counted once over
+    them, its start time, and whether a Resume ran a wing of it again - so a
+    stopped run and the Resume after it read as one run (the build #6 test:
+    run 1 read 0 results, its Resume, run 2, read 1, for one stopped wing).
+    An execution with no run group is a run of its own."""
+    runs, order = {}, []
+    for row in executions or []:
+        key = row.get('run_group_id') or ('execution', row.get('execution_id'))
+        if key not in runs:
+            runs[key] = []
+            order.append(key)
+        runs[key].append(row)
+    grouped = []
+    for key in order:
+        members = sorted(runs[key], key=lambda r: r.get('execution_id') or 0)
+        first, last = members[0], members[-1]
+        seen, resumed = set(), False
+        for m in members:
+            wings = set(m.get('wing_keys') or ())
+            if wings & seen:
+                resumed = True
+            seen |= wings
+        engines = []
+        for m in members:
+            if m.get('engine_type') and m['engine_type'] not in engines:
+                engines.append(m['engine_type'])
+        grouped.append({
+            'execution_id': last.get('execution_id'),
+            'execution_ids': [m.get('execution_id') for m in members],
+            'engine_types': {m.get('execution_id'): m.get('engine_type') for m in members},
+            'pipeline_name': first.get('pipeline_name'),
+            'engine_type': ", ".join(engines),
+            'case_name': first.get('case_name'),
+            'investigator': first.get('investigator'),
+            'execution_time': first.get('execution_time'),
+            'result_count': sum(int(m.get('result_count') or 0) for m in members),
+            'resumed': resumed,
+            'run_group_id': first.get('run_group_id'),
+        })
+    return grouped
+
+
+def run_ids_text(run):
+    """The Execution ID cell: '3', or '1-4' for a run of several executions,
+    with '(resumed)' when a Resume ran a wing of it again."""
+    ids = [i for i in run.get('execution_ids') or [run.get('execution_id')] if i is not None]
+    if not ids:
+        return ""
+    text = str(ids[0]) if len(ids) == 1 else (
+        f"{ids[0]}-{ids[-1]}" if ids == list(range(ids[0], ids[-1] + 1)) else ", ".join(str(i) for i in ids))
+    return text + (" (resumed)" if run.get('resumed') else "")
 
 
 class _ExecutionsQueryWorker(QObject):
@@ -95,7 +233,7 @@ class DatabaseResultsLoaderDialog(QDialog):
         self.executions_table.setColumnCount(8)
         self.executions_table.setHorizontalHeaderLabels([
             "Select", "Execution ID", "Pipeline", "Engine Type", "Case Name", 
-            "Investigator", "Execution Time", "Results Count"
+            "Investigator", "Execution Time (this computer)", "Results Count"
         ])
         self.executions_table.horizontalHeader().setStretchLastSection(False)
         self.executions_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -203,23 +341,43 @@ class DatabaseResultsLoaderDialog(QDialog):
         on a worker thread — opens/uses/closes its own connection within scope."""
         with ResultsDatabase(db_path) as db:
             cursor = db.conn.cursor()
+            columns = {r[1] for r in cursor.execute("PRAGMA table_info(executions)")}
+            group = "e.run_group_id" if 'run_group_id' in columns else "NULL"
+            # the results a run lists: not a SKIPPED Wing's row, nor a partial
+            # run a Resume ran again (SUPERSEDED), as the execution row counts
             cursor.execute("""
                 SELECT
                     e.execution_id, e.pipeline_name, e.engine_type, e.case_name,
-                    e.investigator, e.execution_time, COUNT(r.result_id) as result_count
+                    e.investigator, e.execution_time, COUNT(r.result_id) as result_count,
+                    """ + group + """ AS run_group_id
                 FROM executions e
-                LEFT JOIN results r ON e.execution_id = r.execution_id
+                LEFT JOIN results r ON e.execution_id = r.execution_id""" + not_skipped_sql(db.conn, "r") + """
                 GROUP BY e.execution_id
-                ORDER BY e.execution_time DESC
+                ORDER BY e.execution_time DESC, e.execution_id DESC
             """)
-            return [
+            rows = [
                 {
                     'execution_id': row[0], 'pipeline_name': row[1], 'engine_type': row[2],
                     'case_name': row[3], 'investigator': row[4], 'execution_time': row[5],
-                    'result_count': row[6],
+                    'result_count': row[6], 'run_group_id': row[7],
                 }
                 for row in cursor.fetchall()
             ]
+            # the wings each execution ran (any row but a SKIPPED one), by the
+            # listing rule's key - the wing and its place among the run's
+            # Wings sharing that id (run_occurrence): a wing run again in its
+            # run group is a Resume's, a pipeline holding one Wing twice is not
+            from ..engine.database_persistence import wing_key_sql, wing_place_sql
+            skipped = ("WHERE COALESCE(x.status, '') != 'SKIPPED'"
+                       if 'status' in {r[1] for r in cursor.execute("PRAGMA table_info(results)")} else "")
+            wings = {}
+            for eid, key, place in cursor.execute(
+                    "SELECT x.execution_id, " + wing_key_sql("x") + ", " + wing_place_sql(columns)
+                    + " FROM results x JOIN executions e ON e.execution_id = x.execution_id " + skipped).fetchall():
+                wings.setdefault(eid, set()).add(f"{key}#{place}")
+            for row in rows:
+                row['wing_keys'] = sorted(wings.get(row['execution_id'], ()))
+            return rows
 
     def _load_database(self, db_path: str):
         """Load executions from the specified database on a background thread so
@@ -262,7 +420,8 @@ class DatabaseResultsLoaderDialog(QDialog):
 
     def _on_executions_loaded(self, executions_data):
         """UI-thread slot: populate the table with the worker's results."""
-        self.executions_data = executions_data
+        # one row per run: its wings' and its Resumes' executions together
+        self.executions_data = group_runs(executions_data)
         self._set_loading_state(False)
         self._populate_executions_table()
 
@@ -288,8 +447,14 @@ class DatabaseResultsLoaderDialog(QDialog):
             checkbox_layout.setContentsMargins(0, 0, 0, 0)
             self.executions_table.setCellWidget(row_idx, 0, checkbox_widget)
             
-            self.executions_table.setItem(row_idx, 1, 
-                QTableWidgetItem(str(execution['execution_id'])))
+            ids_item = QTableWidgetItem(run_ids_text(execution))
+            ids = execution.get('execution_ids') or [execution['execution_id']]
+            if len(ids) > 1:
+                ids_item.setToolTip(
+                    f"One run in {len(ids)} executions ({', '.join(str(i) for i in ids)}): one for each "
+                    "wing" + (", and one for each wing a Resume ran again" if execution.get('resumed') else "")
+                    + ". It loads as one run.")
+            self.executions_table.setItem(row_idx, 1, ids_item)
             self.executions_table.setItem(row_idx, 2, 
                 QTableWidgetItem(execution['pipeline_name'] or ""))
             
@@ -310,8 +475,9 @@ class DatabaseResultsLoaderDialog(QDialog):
                 QTableWidgetItem(execution['case_name'] or ""))
             self.executions_table.setItem(row_idx, 5, 
                 QTableWidgetItem(execution['investigator'] or ""))
-            self.executions_table.setItem(row_idx, 6, 
-                QTableWidgetItem(execution['execution_time'] or ""))
+            time_item = QTableWidgetItem(local_run_time(execution['execution_time']))
+            time_item.setToolTip(f"This computer's time; stored as {execution['execution_time'] or '-'} UTC")
+            self.executions_table.setItem(row_idx, 6, time_item)
             self.executions_table.setItem(row_idx, 7, 
                 QTableWidgetItem(str(execution['result_count'])))
         
@@ -343,12 +509,12 @@ class DatabaseResultsLoaderDialog(QDialog):
         
         # Display execution details
         details = []
-        details.append(f"<b>Execution ID:</b> {execution['execution_id']}")
+        details.append(f"<b>Execution ID:</b> {run_ids_text(execution)}")
         details.append(f"<b>Pipeline:</b> {execution['pipeline_name']}")
         details.append(f"<b>Engine Type:</b> {execution['engine_type']}")
         details.append(f"<b>Case Name:</b> {execution['case_name'] or 'N/A'}")
         details.append(f"<b>Investigator:</b> {execution['investigator'] or 'N/A'}")
-        details.append(f"<b>Execution Time:</b> {execution['execution_time']}")
+        details.append(f"<b>Execution Time:</b> {local_run_time(execution['execution_time'])}")
         details.append(f"<b>Results Count:</b> {execution['result_count']}")
         
         # Get additional statistics
@@ -358,12 +524,13 @@ class DatabaseResultsLoaderDialog(QDialog):
                 cursor = conn.cursor()
                 
                 # Get total matches count
+                ids = [int(i) for i in execution.get('execution_ids') or [execution['execution_id']]]
                 cursor.execute("""
-                    SELECT COUNT(*) 
+                    SELECT COUNT(*)
                     FROM matches m
                     JOIN results r ON m.result_id = r.result_id
-                    WHERE r.execution_id = ?
-                """, (execution['execution_id'],))
+                    WHERE r.execution_id IN (%s)""" % ",".join("?" * len(ids)) + not_skipped_sql(conn, "r") + """
+                """, ids)
                 match_count = cursor.fetchone()[0]
                 details.append(f"<b>Total Matches:</b> {match_count:,}")
                 
@@ -417,11 +584,14 @@ class DatabaseResultsLoaderDialog(QDialog):
                 checkbox = checkbox_widget.findChild(QCheckBox)
                 if checkbox and checkbox.isChecked():
                     execution = self.executions_data[row_idx]
-                    selected_executions.append((
-                        self.current_db_path,
-                        execution['execution_id'],
-                        execution['engine_type']
-                    ))
+                    # a run: each of its executions (its wings', its Resumes')
+                    engines = execution.get('engine_types') or {}
+                    for execution_id in execution.get('execution_ids') or [execution['execution_id']]:
+                        selected_executions.append((
+                            self.current_db_path,
+                            execution_id,
+                            engines.get(execution_id, execution['engine_type'])
+                        ))
         
         if not selected_executions:
             QMessageBox.warning(self, "No Selection", "Please select at least one execution to load.")
@@ -441,10 +611,13 @@ class DatabaseResultsLoaderDialog(QDialog):
                 checkbox = checkbox_widget.findChild(QCheckBox)
                 if checkbox and checkbox.isChecked():
                     execution = self.executions_data[row_idx]
-                    selected_executions.append((
-                        self.current_db_path,
-                        execution['execution_id'],
-                        execution['engine_type']
-                    ))
+                    # a run: each of its executions (its wings', its Resumes')
+                    engines = execution.get('engine_types') or {}
+                    for execution_id in execution.get('execution_ids') or [execution['execution_id']]:
+                        selected_executions.append((
+                            self.current_db_path,
+                            execution_id,
+                            engines.get(execution_id, execution['engine_type'])
+                        ))
         
         return selected_executions

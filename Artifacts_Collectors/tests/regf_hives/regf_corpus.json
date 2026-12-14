@@ -1,0 +1,1234 @@
+{
+ "capture_version": 1,
+ "fixtures": [
+  {
+   "capture_sha256": "4154229ee1f6c2dda1bcbee6f95e94d3e2382d64a7a67bf837a07b279f0dec3b",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755208985460,
+    "values": 1
+   },
+   "deep_depth": 41,
+   "deep_key": "Deep\\d01\\d02\\d03\\d04\\d05\\d06\\d07\\d08\\d09\\d10\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\d18\\d19\\d20\\d21\\d22\\d23\\d24\\d25\\d26\\d27\\d28\\d29\\d30\\d31\\d32\\d33\\d34\\d35\\d36\\d37\\d38\\d39\\d40",
+   "dirty": false,
+   "id": "fixture:types.hve",
+   "keys": 61,
+   "member": "types.hve",
+   "minor": 3,
+   "root_name": "{ec6c1037-9ec6-f648-ef90-7a89b6c92f74}",
+   "sha256": "7854d6a5fc66b291cd36ae798e123ee139e03506238f639e3528ec0753363e6a",
+   "size": 16384,
+   "values": 50
+  },
+  {
+   "capture_sha256": "4154229ee1f6c2dda1bcbee6f95e94d3e2382d64a7a67bf837a07b279f0dec3b",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755208985460,
+    "values": 1
+   },
+   "deep_depth": 41,
+   "deep_key": "Deep\\d01\\d02\\d03\\d04\\d05\\d06\\d07\\d08\\d09\\d10\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\d18\\d19\\d20\\d21\\d22\\d23\\d24\\d25\\d26\\d27\\d28\\d29\\d30\\d31\\d32\\d33\\d34\\d35\\d36\\d37\\d38\\d39\\d40",
+   "dirty": false,
+   "id": "fixture:types16.hve",
+   "keys": 61,
+   "member": "types16.hve",
+   "minor": 5,
+   "root_name": "{ec6c1037-9ec6-f648-ef90-7a89b6c92f74}",
+   "sha256": "896731496ad6ac514865a26b46fed382c834095c46da31e84b134c3095e544e7",
+   "size": 16384,
+   "values": 50
+  },
+  {
+   "capture_sha256": "6429595dbb2c8db7563660c5fb3e5f40c1b613392a6a73eb28a447d2b61ea66c",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755209096108,
+    "values": 0
+   },
+   "deep_depth": 2,
+   "deep_key": "Many\\sub0000",
+   "dirty": false,
+   "id": "fixture:big.hve",
+   "keys": 6504,
+   "member": "big.hve",
+   "minor": 3,
+   "root_name": "{be08f31f-7ce7-0d40-5e25-51827a690a1a}",
+   "sha256": "39815f0b8a23cf5e8160d623160bcce9eb055b39acdfab7b98ca3de10b005e42",
+   "size": 1048576,
+   "values": 7
+  },
+  {
+   "capture_sha256": "6429595dbb2c8db7563660c5fb3e5f40c1b613392a6a73eb28a447d2b61ea66c",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755209096108,
+    "values": 0
+   },
+   "deep_depth": 2,
+   "deep_key": "Many\\sub0000",
+   "dirty": false,
+   "id": "fixture:big16.hve",
+   "keys": 6504,
+   "member": "big16.hve",
+   "minor": 5,
+   "root_name": "{be08f31f-7ce7-0d40-5e25-51827a690a1a}",
+   "sha256": "8a7aa2bf33a43ff735b9e578125b751077edd4b842bb843310f37876f9c50e92",
+   "size": 1032192,
+   "values": 7
+  },
+  {
+   "capture_sha256": "b95bfd40d5a0241c09eb763f4cd9f36d2886d30e41e0108f1fb2ff7a49106369",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755210430121,
+    "values": 2
+   },
+   "deep_depth": 1,
+   "deep_key": "Before",
+   "dirty": true,
+   "id": "fixture:dirty/app.hve",
+   "keys": 4,
+   "member": "dirty/app.hve",
+   "minor": 3,
+   "replayed": {
+    "capture_sha256": "b4923002483451ac5fdd21f747dd856b5ed82127c13aff3776655f67bcd6f47b",
+    "entries_applied": 2,
+    "keys": 4,
+    "values": 24
+   },
+   "root_name": "{822d8188-5276-6014-d0c6-ff8d512a461b}",
+   "sha256": "8925cd7d65bd835feea43b4edb9f846fe7e6908981edd736bdc59511def24cfc",
+   "size": 8192,
+   "values": 23
+  },
+  {
+   "capture_sha256": "b4923002483451ac5fdd21f747dd856b5ed82127c13aff3776655f67bcd6f47b",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134402755210518128,
+    "values": 2
+   },
+   "deep_depth": 1,
+   "deep_key": "After",
+   "dirty": false,
+   "id": "fixture:dirty-after.hve",
+   "keys": 4,
+   "member": "dirty-after.hve",
+   "minor": 3,
+   "root_name": "{822d8188-5276-6014-d0c6-ff8d512a461b}",
+   "sha256": "96e1d31c867fc7d4c70fd1da13057f6c7afc611a792b7d62d8960448d4a5363a",
+   "size": 65536,
+   "values": 24
+  },
+  {
+   "capture_sha256": "16dc1382798ff1bf3bccab1283e325c0a9c48dad5609f4df366e0057077c6b7a",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133401546774806728,
+    "values": 1
+   },
+   "deep_depth": 2,
+   "deep_key": "LF\\lf00",
+   "dirty": false,
+   "id": "fixture:lists.hve",
+   "keys": 60,
+   "member": "lists.hve",
+   "minor": 5,
+   "root_name": "ROOT",
+   "sha256": "1a816bff6a4ece02a6a3f65c1128a7c4a406024769b97342f5d9e608f47ae59a",
+   "size": 65536,
+   "values": 56
+  },
+  {
+   "capture_sha256": "eb49b2678905b94de5d743b0570d5415c59f5269568b02d25c6ed7faacb8ca0b",
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 126100789566375888,
+    "values": 1
+   },
+   "deep_depth": 2,
+   "deep_key": "Leaf\\li00",
+   "dirty": false,
+   "id": "fixture:v13.hve",
+   "keys": 15,
+   "member": "v13.hve",
+   "minor": 3,
+   "root_name": "$$$PROTO.HIV",
+   "sha256": "e0e6f519ab7c00feb52f977df3bd4b1f54c15f8db5966dc4b11a713addcffac5",
+   "size": 32768,
+   "values": 14
+  }
+ ],
+ "hives": [
+  {
+   "capture_sha256": "dff1eab3dbe3bd550d553fa726cc0efd2280e2f307ada8613ce8bdbca79cb844",
+   "cells": {
+    "data": 44255,
+    "db": 5,
+    "lh": 21,
+    "nk": 3776,
+    "ri": 1,
+    "sk": 1,
+    "vk": 53312
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134207813183319399,
+    "values": 0
+   },
+   "deep_depth": 3,
+   "dirty": true,
+   "id": "amcache-6e3b563b",
+   "keys": 3776,
+   "kind": "AMCACHE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "27585c0bd5917f707a181a56675665dd06a24511301c79be2048551e1b4cc03c",
+   "sequence": [
+    75794,
+    75793
+   ],
+   "sha256": "6e3b563b3539b863016bfd04ff1b5318ac460a88bf21987b784236b43de7b59e",
+   "size": 7077888,
+   "values": 53312
+  },
+  {
+   "capture_sha256": "0cc0f154f39acb4d8b117fb68bfa51e304378398e32a957fddca17e5a67b45ea",
+   "cells": {
+    "data": 10197,
+    "lf": 7,
+    "li": 3,
+    "nk": 2537,
+    "ri": 1,
+    "sk": 1,
+    "vk": 8548
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131109720939463883,
+    "values": 22
+   },
+   "deep_depth": 4,
+   "dirty": true,
+   "id": "amcache-84d946d3",
+   "keys": 2537,
+   "kind": "AMCACHE",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "27585c0bd5917f707a181a56675665dd06a24511301c79be2048551e1b4cc03c",
+   "sequence": [
+    44,
+    43
+   ],
+   "sha256": "84d946d3cbb1857b153696149a89dee6b4a33c9d51a171ceba2e2050a24d0ef3",
+   "size": 2097152,
+   "values": 8548
+  },
+  {
+   "capture_sha256": "25dd453a0ab5801bf564589126b47526674722c341884de4c59643c4c03a47c3",
+   "cells": {
+    "data": 12129,
+    "lh": 19,
+    "nk": 1052,
+    "sk": 1,
+    "vk": 17696
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666961046870194,
+    "values": 2
+   },
+   "deep_depth": 3,
+   "dirty": true,
+   "id": "amcache-93ecbc1f",
+   "keys": 1052,
+   "kind": "AMCACHE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "27585c0bd5917f707a181a56675665dd06a24511301c79be2048551e1b4cc03c",
+   "sequence": [
+    129,
+    128
+   ],
+   "sha256": "93ecbc1f885c7a0ae8209aae52adbe5a46ee0df2e516e8e31796bc4a74ba825c",
+   "size": 1835008,
+   "values": 17696
+  },
+  {
+   "capture_sha256": "4eb39e6e6b3210243126bb6b007ea26a793c55a55bde135d7fe860ee8fb20fd9",
+   "cells": {
+    "data": 67960,
+    "db": 8,
+    "lh": 32,
+    "nk": 9862,
+    "ri": 1,
+    "sk": 1,
+    "vk": 72785
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134256135367325915,
+    "values": 0
+   },
+   "deep_depth": 3,
+   "dirty": false,
+   "id": "amcache-b210f8bd",
+   "keys": 9862,
+   "kind": "AMCACHE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "27585c0bd5917f707a181a56675665dd06a24511301c79be2048551e1b4cc03c",
+   "sequence": [
+    137541,
+    137541
+   ],
+   "sha256": "b210f8bdbaa6916dcb31ace4385b8ac1fc14f8e7d87e3fd6ed2e27479ef9ca9b",
+   "size": 9449472,
+   "values": 72785
+  },
+  {
+   "capture_sha256": "e8d70ce59da1f35555c33895b6029e072f40716256aa9c32aee624796def7b6a",
+   "cells": {
+    "data": 52776,
+    "db": 3,
+    "lh": 22,
+    "nk": 4420,
+    "ri": 1,
+    "sk": 1,
+    "vk": 60781
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133941079115482159,
+    "values": 0
+   },
+   "deep_depth": 3,
+   "dirty": false,
+   "id": "amcache-e84bcaa3",
+   "keys": 4420,
+   "kind": "AMCACHE",
+   "logs": [
+    {
+     "name": "Amcache.hve.LOG1",
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "name": "Amcache.hve.LOG2",
+     "sha256": "b1e3cde1e28f5a63e450df3c3976b0a85aa006018cd38d336bc154df6fc90e6b"
+    }
+   ],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "27585c0bd5917f707a181a56675665dd06a24511301c79be2048551e1b4cc03c",
+   "sequence": [
+    3404,
+    3404
+   ],
+   "sha256": "e84bcaa32a5596feac30f4b88c584696982650930608140c47486a8059c8b132",
+   "size": 6553600,
+   "values": 60781
+  },
+  {
+   "capture_sha256": "e294f74a936bef3546ee7ad48ebbb74845c4b9c5413cc550bc2fc99f4af668a3",
+   "cells": {
+    "data": 20920,
+    "db": 36,
+    "lh": 3824,
+    "nk": 10394,
+    "sk": 155,
+    "vk": 20975
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133272627611360320,
+    "values": 1
+   },
+   "deep_depth": 16,
+   "dirty": true,
+   "id": "ntuser-02150135",
+   "keys": 10394,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    117957,
+    117956
+   ],
+   "sha256": "021501357e912f36d6d944aa6b0b3517ec1c547d02214d1124534b3c3195a8ef",
+   "size": 14155776,
+   "values": 20975
+  },
+  {
+   "capture_sha256": "1dba227bd4b218cc37bf094b699db3fb9ebca569464d20ae6261c41728fe58a2",
+   "cells": {
+    "data": 881,
+    "lh": 177,
+    "nk": 561,
+    "sk": 32,
+    "vk": 943
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134148342784174979,
+    "values": 3
+   },
+   "deep_depth": 8,
+   "dirty": false,
+   "id": "ntuser-44256adf",
+   "keys": 561,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    41,
+    41
+   ],
+   "sha256": "44256adff315c8cc0f98d70da377c848b4b06507d0c93c8703dc48fe54d8963a",
+   "size": 262144,
+   "values": 943
+  },
+  {
+   "capture_sha256": "702c91547dfe8f8c236d840d6a61bac96e60ebdf1356cb59d1b588f7a0f920e9",
+   "cells": {
+    "data": 20055,
+    "db": 30,
+    "lh": 3077,
+    "li": 1,
+    "nk": 10076,
+    "ri": 1,
+    "sk": 154,
+    "vk": 18650
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134188708329564409,
+    "values": 1
+   },
+   "deep_depth": 16,
+   "dirty": true,
+   "id": "ntuser-50af21c7",
+   "keys": 10076,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    146208,
+    146207
+   ],
+   "sha256": "50af21c73d6dd11ddf72e114d4d43c59c896e325260805762cc7aee57878415e",
+   "size": 13107200,
+   "values": 18650
+  },
+  {
+   "capture_sha256": "223e1e7701a5df743c4d6a8a28358fda0c2e6df812e9370e087560c0cdc3bdc0",
+   "cells": {
+    "data": 907,
+    "lh": 196,
+    "nk": 630,
+    "sk": 43,
+    "vk": 978
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666265032479427,
+    "values": 3
+   },
+   "deep_depth": 8,
+   "dirty": false,
+   "id": "ntuser-7cbe5246",
+   "keys": 630,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    25,
+    25
+   ],
+   "sha256": "7cbe52463e3f1368bf0256bd008c2d053133e5c1d0003a76d0d2cb0049e9cae3",
+   "size": 262144,
+   "values": 978
+  },
+  {
+   "capture_sha256": "7d1a357c693af4147301c659b472cbc469d2baf43a8da5463b5eb2221ab4ffca",
+   "cells": {
+    "data": 824,
+    "lf": 173,
+    "nk": 528,
+    "sk": 12,
+    "vk": 852
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 130216594139844444,
+    "values": 2
+   },
+   "deep_depth": 10,
+   "dirty": false,
+   "id": "ntuser-9ae912fb",
+   "keys": 528,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    22,
+    22
+   ],
+   "sha256": "9ae912fbfe0f28af2877d33fed8b6a6ac7e0421f873726ead40ed8dc2ca11a20",
+   "size": 262144,
+   "values": 852
+  },
+  {
+   "capture_sha256": "e1e5fcb10d0caaecb105097c820c783ae6bf8dff8b4b732cbe8bfa64d6352f7b",
+   "cells": {
+    "data": 11325,
+    "db": 1,
+    "lh": 1303,
+    "nk": 5292,
+    "sk": 120,
+    "vk": 13045
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666164326517389,
+    "values": 1
+   },
+   "deep_depth": 16,
+   "dirty": true,
+   "id": "ntuser-e46bc2eb",
+   "keys": 5292,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    1001,
+    1000
+   ],
+   "sha256": "e46bc2eb6384afa811ca1764b86f14a92bc72617e706b5feb76db7974c4b613c",
+   "size": 2359296,
+   "values": 13045
+  },
+  {
+   "capture_sha256": "82c663e6d500091565ddd920f4b31ef9eb26bf10ef138d124c4b2dfd417764cc",
+   "cells": {
+    "data": 5065,
+    "lf": 945,
+    "nk": 2718,
+    "sk": 56,
+    "vk": 6322
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131109478975671058,
+    "values": 13
+   },
+   "deep_depth": 14,
+   "dirty": true,
+   "id": "ntuser-f8c3c835",
+   "keys": 2718,
+   "kind": "NTUSER",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    102,
+    101
+   ],
+   "sha256": "f8c3c8354c5be315ec11699506c2753f2a3e2c5511f455929d5d62ae4a7f7e05",
+   "size": 1835008,
+   "values": 6322
+  },
+  {
+   "capture_sha256": "1ade6267cb5866a88d2c393173769143c66d4215daa1d700d25339dc6d0f888b",
+   "cells": {
+    "data": 122,
+    "db": 1,
+    "lh": 20,
+    "nk": 74,
+    "sk": 2,
+    "vk": 100
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134152291259070214,
+    "values": 1
+   },
+   "deep_depth": 7,
+   "dirty": false,
+   "id": "sam-1f792f3c",
+   "keys": 74,
+   "kind": "SAM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    215,
+    215
+   ],
+   "sha256": "1f792f3c1aeefc8dd846748147534baf88df1f5217d07f1d86cd019d89ad3cd7",
+   "size": 131072,
+   "values": 100
+  },
+  {
+   "capture_sha256": "7da0b9e62c9e2cb1f7ffa2a94fa3bc864a5f71db162cdbba7f09d64ce89dec55",
+   "cells": {
+    "data": 116,
+    "db": 1,
+    "lh": 17,
+    "nk": 78,
+    "sk": 2,
+    "vk": 91
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666263130874661,
+    "values": 1
+   },
+   "deep_depth": 7,
+   "dirty": false,
+   "id": "sam-b55fd50a",
+   "keys": 78,
+   "kind": "SAM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    44,
+    44
+   ],
+   "sha256": "b55fd50a5d1b29aa2215aea3cc58cbbdfe050b864c26c9e24d2a7071e3a2995b",
+   "size": 131072,
+   "values": 91
+  },
+  {
+   "capture_sha256": "41551fc8c578594d599e261ff6d1d76dbe2b8aa2fcd5e709c88289894064970a",
+   "cells": {
+    "data": 116,
+    "lf": 21,
+    "nk": 82,
+    "sk": 2,
+    "vk": 93
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131109720062901448,
+    "values": 1
+   },
+   "deep_depth": 7,
+   "dirty": false,
+   "id": "sam-d77ecd01",
+   "keys": 82,
+   "kind": "SAM",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    55,
+    55
+   ],
+   "sha256": "d77ecd017568c8e005c5164f1b0fb64d5c543a2aacd1f7b85ff4521d859c8b7d",
+   "size": 262144,
+   "values": 93
+  },
+  {
+   "capture_sha256": "ea85b5a8aa1c9c9261731b90e6035762a228a90f1f102c7e82e36c91d2fff8fc",
+   "cells": {
+    "data": 158,
+    "lh": 19,
+    "nk": 92,
+    "sk": 2,
+    "vk": 101
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666263130249647,
+    "values": 1
+   },
+   "deep_depth": 4,
+   "dirty": false,
+   "id": "security-009614fe",
+   "keys": 92,
+   "kind": "SECURITY",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    107,
+    107
+   ],
+   "sha256": "009614fe5609147879602c0bf752f2f471aeaee595df578b68f58d479d3573f9",
+   "size": 32768,
+   "values": 101
+  },
+  {
+   "capture_sha256": "8add016cc2b58617aa56e7c02bcc96272987e5fcc2c7bece8a4fd2c6d642c1b7",
+   "cells": {
+    "data": 160,
+    "lh": 21,
+    "nk": 101,
+    "sk": 2,
+    "vk": 100
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133978783640198047,
+    "values": 1
+   },
+   "deep_depth": 4,
+   "dirty": true,
+   "id": "security-51ac1505",
+   "keys": 101,
+   "kind": "SECURITY",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    659,
+    658
+   ],
+   "sha256": "51ac15056078ce5ff192281aaee3d721fd6edc44c1d1fcbfd71ea405c8eb057a",
+   "size": 65536,
+   "values": 100
+  },
+  {
+   "capture_sha256": "dd53d7002486819e3d3828d8228751fe1f1843cae455f78e40d2669b4c90ad9f",
+   "cells": {
+    "data": 149,
+    "lf": 20,
+    "nk": 92,
+    "sk": 2,
+    "vk": 91
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 130216563245253379,
+    "values": 1
+   },
+   "deep_depth": 4,
+   "dirty": true,
+   "id": "security-e817e0a7",
+   "keys": 92,
+   "kind": "SECURITY",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    115,
+    114
+   ],
+   "sha256": "e817e0a764fb5ff8eea7066ee91dd1a1aadaacf98df9611c343875c7f545af43",
+   "size": 262144,
+   "values": 91
+  },
+  {
+   "capture_sha256": "04b578c7f48664421742537125871a91e903f84a4fc688a7d301868184917f01",
+   "cells": {
+    "data": 439190,
+    "db": 6,
+    "lh": 75610,
+    "nk": 212865,
+    "ri": 15,
+    "sk": 362,
+    "vk": 341550
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 130216563774784652,
+    "values": 1
+   },
+   "deep_depth": 17,
+   "dirty": true,
+   "id": "software-216df939",
+   "keys": 212865,
+   "kind": "SOFTWARE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    981,
+    980
+   ],
+   "sha256": "216df939a8b207631df5b6ce7f84d60f5d2fa31985f72ce719ce34861310ab13",
+   "size": 60555264,
+   "values": 341550
+  },
+  {
+   "capture_sha256": "a3a3970fa6bb11ccd883e719d92f36bb9a00117d89947394315c1ef31ba14582",
+   "cells": {
+    "data": 660064,
+    "db": 25,
+    "lh": 122927,
+    "li": 1,
+    "nk": 337813,
+    "ri": 20,
+    "sk": 530,
+    "vk": 542833
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133765658856248518,
+    "values": 1
+   },
+   "deep_depth": 22,
+   "dirty": false,
+   "id": "software-a55bef11",
+   "keys": 337813,
+   "kind": "SOFTWARE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    531829,
+    531829
+   ],
+   "sha256": "a55bef111d33ef6d3c61c9076a606a3fd48ecd5c467598d29f3394758736f4ba",
+   "size": 110100480,
+   "values": 542833
+  },
+  {
+   "capture_sha256": "9c6cff147d2a22c7d0aa9cbfdcbfa4989460a21c47c024fc88aec32c8c6e8d6f",
+   "cells": {
+    "data": 738813,
+    "db": 41,
+    "lh": 133205,
+    "li": 1,
+    "nk": 374415,
+    "ri": 19,
+    "sk": 565,
+    "vk": 626796
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134214459554358106,
+    "values": 0
+   },
+   "deep_depth": 22,
+   "dirty": true,
+   "id": "software-b668baf0",
+   "keys": 374415,
+   "kind": "SOFTWARE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    1737233,
+    1737232
+   ],
+   "sha256": "b668baf043ae035ef60ae9a3de505dd439f09a16e7786e37aa82efc1d4ccfd73",
+   "size": 128712704,
+   "values": 626796
+  },
+  {
+   "capture_sha256": "66b3158fe439da9490918cf45e020eebf135b493efc2d2a338e62d4cb58b09aa",
+   "cells": {
+    "data": 642800,
+    "db": 17,
+    "lh": 113891,
+    "nk": 311803,
+    "ri": 22,
+    "sk": 454,
+    "vk": 498313
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666175262470880,
+    "values": 1
+   },
+   "deep_depth": 23,
+   "dirty": true,
+   "id": "software-da5896d1",
+   "keys": 311803,
+   "kind": "SOFTWARE",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    2021,
+    2020
+   ],
+   "sha256": "da5896d1b92fb155d5fce767ccc806276b655c770c88853452ea62b20e8569d1",
+   "size": 91488256,
+   "values": 498313
+  },
+  {
+   "capture_sha256": "f61b3d41a8478f29fd4c48bd9785c7ae52c17c61be3073952f18d17231e5b0bb",
+   "cells": {
+    "data": 50908,
+    "db": 3,
+    "lh": 4587,
+    "nk": 20702,
+    "ri": 2,
+    "sk": 212,
+    "vk": 50748
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 130216594299219408,
+    "values": 3
+   },
+   "deep_depth": 10,
+   "dirty": true,
+   "id": "system-428f1ca9",
+   "keys": 20702,
+   "kind": "SYSTEM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "2e03503f8eac238a3d505dca228076f0653f7a068398987f07c263a733f02118",
+   "sequence": [
+    223,
+    222
+   ],
+   "sha256": "428f1ca94f69e78211156d3801ec3c55ba08a7e11c9e48369807ad2c0c726668",
+   "size": 7864320,
+   "values": 50748
+  },
+  {
+   "capture_sha256": "c6f884e183df336967e989d6ffd9c0cee6a61f12489ed796a38a23fd27fee921",
+   "cells": {
+    "data": 73154,
+    "db": 5,
+    "lh": 9325,
+    "nk": 33123,
+    "ri": 1,
+    "sk": 262,
+    "vk": 74957
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131511664241657670,
+    "values": 1
+   },
+   "deep_depth": 11,
+   "dirty": true,
+   "id": "system-4eb0e327",
+   "keys": 33123,
+   "kind": "SYSTEM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    1622,
+    1621
+   ],
+   "sha256": "4eb0e32777636170ed386f470773cf36d5ebecb78d0a1be178a2734d697d91f8",
+   "size": 12845056,
+   "values": 74957
+  },
+  {
+   "capture_sha256": "0c9cbe698e7c23b626d2e7074171d42680a9207429169cdf9c1698fa495e78aa",
+   "cells": {
+    "data": 130421,
+    "db": 8,
+    "lh": 19989,
+    "nk": 66104,
+    "ri": 2,
+    "sk": 348,
+    "vk": 136285
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134018063398497552,
+    "values": 1
+   },
+   "deep_depth": 18,
+   "dirty": true,
+   "id": "system-c0186029",
+   "keys": 66104,
+   "kind": "SYSTEM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    835569,
+    835568
+   ],
+   "sha256": "c018602962abd587d3a835f5993de3dbb8d99e2960c4a8501c900ead83d3d565",
+   "size": 22806528,
+   "values": 136285
+  },
+  {
+   "capture_sha256": "752824ad49e3653856f8df38c5f3d408b44c4b1da2d7cca76e20f5f5957490fb",
+   "cells": {
+    "data": 108099,
+    "db": 10,
+    "lh": 17020,
+    "nk": 51221,
+    "ri": 3,
+    "sk": 328,
+    "vk": 113498
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 133153875416681512,
+    "values": 0
+   },
+   "deep_depth": 11,
+   "dirty": false,
+   "id": "system-fa83c0b4",
+   "keys": 51221,
+   "kind": "SYSTEM",
+   "logs": [],
+   "minor": 5,
+   "replay": {
+    "reason": "hive was closed cleanly; nothing to replay",
+    "recovered": false
+   },
+   "root_name_sha256": "fed4199357214dfb94724176c68a76698dbc3c2d36317a895320207ac910dea6",
+   "sequence": [
+    223062,
+    223062
+   ],
+   "sha256": "fa83c0b405e251de69882a12ab2ed168ac8d308c08724af9cce40e705fd60c84",
+   "size": 19922944,
+   "values": 113498
+  },
+  {
+   "capture_sha256": "e9f12a5569acefd015c873675418d93f6cbc88909308b41b880148468593c0fa",
+   "cells": {
+    "data": 33191,
+    "lf": 3420,
+    "li": 8,
+    "nk": 12615,
+    "ri": 2,
+    "sk": 250,
+    "vk": 28123
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131109718886023749,
+    "values": 0
+   },
+   "deep_depth": 12,
+   "dirty": true,
+   "id": "usrclass-64818629",
+   "keys": 12615,
+   "kind": "USRCLASS",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "3591aa550a32a56addc69366b1626d7e86940d7aee318057235a4d040e54204d",
+   "sequence": [
+    51,
+    50
+   ],
+   "sha256": "64818629771df1165e04cdd9509c4dd2389ee2e0ded8795e22ce0d5258d784f7",
+   "size": 4980736,
+   "values": 28123
+  },
+  {
+   "capture_sha256": "71fc4ae3711cc72ad6b0996aaa3b0a20319b7de89177bcf9ceec9955e6b92092",
+   "cells": {
+    "data": 12933,
+    "lf": 3049,
+    "nk": 6205,
+    "sk": 659,
+    "vk": 12369
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 131666164325579849,
+    "values": 1
+   },
+   "deep_depth": 24,
+   "dirty": true,
+   "id": "usrclass-d8e1aca9",
+   "keys": 6205,
+   "kind": "USRCLASS",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "e07c7e6a00ec85c8a0467d92594fc208e6a2839f9a9cb278964a6b143cc6ce02",
+   "sequence": [
+    256,
+    255
+   ],
+   "sha256": "d8e1aca997c137fa2d14160c6c0f50dd13b0b277e65331de5cd8acca6152ba7a",
+   "size": 2883584,
+   "values": 12369
+  },
+  {
+   "capture_sha256": "6c2b3c011ce85aced0e79e527728beb7dce27a879e14a599a4d41a1313255b77",
+   "cells": {
+    "data": 24831,
+    "lf": 6457,
+    "li": 3,
+    "nk": 12695,
+    "ri": 1,
+    "sk": 824,
+    "vk": 26776
+   },
+   "checksum_ok": true,
+   "deep": {
+    "subkeys": 0,
+    "timestamp_raw": 134147927644770791,
+    "values": 1
+   },
+   "deep_depth": 24,
+   "dirty": true,
+   "id": "usrclass-fb7fef15",
+   "keys": 12695,
+   "kind": "USRCLASS",
+   "logs": [],
+   "minor": 3,
+   "replay": {
+    "reason": "hive is dirty but no transaction log was collected",
+    "recovered": false
+   },
+   "root_name_sha256": "de96583b984fe76b2180dc5b5b619cd8f03f15221bf0fe60c568ec469a7f4aff",
+   "sequence": [
+    103118,
+    103117
+   ],
+   "sha256": "fb7fef15365fbb05ea0a06bbcc04ae338e19a2e88f6254c2f9c5e06a34a45082",
+   "size": 4980736,
+   "values": 26776
+  }
+ ],
+ "not_obtainable": [
+  "a real dirty hive WITH the logs Windows wrote beside it (the seven hives registry_transaction_log was checked against yarp on came from one VSS snapshot that is no longer on disk; every real dirty hive here was collected without its logs) - covered by the Windows-written dirty set in the fixture",
+  "the hives of the Sentinel field machines (they live on the Sentinel server, not on this PC)",
+  "hives in Sentinel's fixtures/oracle (it holds parser goldens, no hive files)",
+  "an XP-era hive written by Windows itself at version 1.3 with li leaves directly under a key (Windows' own 1.3 app hives use li only under ri) - covered by HiveBuilder's v13.hve, which Windows reads",
+  "a hive with a transaction (TxR) or a volatile key - not written to a hive file"
+ ],
+ "python_registry": "1.3.1"
+}

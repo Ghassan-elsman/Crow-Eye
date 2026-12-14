@@ -257,7 +257,7 @@ class EYENarrativeMapPopupWindow(QWidget):
     state and are sealed + injected into the Eye's prompt.
     """
 
-    def __init__(self, react_build_url: str, bridge, parent=None):
+    def __init__(self, react_build_url: str, bridge, parent=None, case_name: str = ""):
         super().__init__(parent)
         self.setWindowFlags(Qt.Window)
         self.setWindowTitle("Eye AI — Narrative Map")
@@ -291,7 +291,10 @@ class EYENarrativeMapPopupWindow(QWidget):
         self.web_channel.registerObject("bridge", bridge)
         self.view.page().setWebChannel(self.web_channel)
 
-        self.view.load(QUrl(react_build_url + "?view=map"))
+        # The page shows the case name from &case= in its header.
+        from urllib.parse import quote
+        query = "?view=map" + (f"&case={quote(case_name, safe='')}" if case_name else "")
+        self.view.load(QUrl(react_build_url + query))
         layout.addWidget(self.view)
         self.setStyleSheet("background-color: #0d0e14;")
 
@@ -395,6 +398,11 @@ class EYEAssistantWindow(QWidget):
             self._pump_splash()
             self._setup_bridge()
             self._pump_splash()
+        except OnboardingCancelled:
+            # The person closed setup: a choice, not a fault. No traceback.
+            logger.info("Eye AI setup was cancelled before it was saved; "
+                        "the Eye window is not opened")
+            raise
         except Exception as e:
             logger.error(f"Error initializing Eye AI Window: {e}", exc_info=True)
             raise
@@ -1069,7 +1077,9 @@ class EYEAssistantWindow(QWidget):
             return
         react_build_url = QUrl.fromLocalFile(react_build_path).toString()
 
-        self._narrative_map_window = EYENarrativeMapPopupWindow(react_build_url, self.bridge, parent=self)
+        case_name = os.path.basename(os.path.normpath(self.case_directory)) if self.case_directory else ""
+        self._narrative_map_window = EYENarrativeMapPopupWindow(react_build_url, self.bridge, parent=self,
+                                                                case_name=case_name)
         self._narrative_map_window.destroyed.connect(lambda *_: setattr(self, '_narrative_map_window', None))
         self._narrative_map_window.show()
         self._narrative_map_window.raise_()

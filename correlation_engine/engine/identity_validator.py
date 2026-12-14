@@ -73,15 +73,19 @@ class IdentityValidator:
         """
         if not field_name:
             return True
-        
-        field_lower = field_name.lower()
-        
-        # Check if field name contains any skip patterns
-        for skip_pattern in self.skip_validation_fields:
-            if skip_pattern in field_lower:
-                return False
-        
-        return True
+
+        # Once per field name (D152-CEBAR4): it was worked out again for
+        # every row of a feather, twice or more a row
+        known = getattr(self, '_validate_field_cache', None)
+        if known is None:
+            known = self._validate_field_cache = {}
+        answer = known.get(field_name)
+        if answer is None:
+            field_lower = field_name.lower()
+            # Check if field name contains any skip patterns
+            answer = not any(skip_pattern in field_lower for skip_pattern in self.skip_validation_fields)
+            known[field_name] = answer
+        return answer
     
     def is_valid_identity(self, value: str, field_name: str = None) -> Tuple[bool, str]:
         """

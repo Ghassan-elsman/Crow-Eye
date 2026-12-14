@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { normalizeForensicName, getForensicName, getForensicTimestamps, getForensicId, cleanForensicDate } from '../utils/formatters';
 import { heuristicFlatten } from '../utils/dataUtils';
-import { laneVisibleSources, laneSkipsTimestamp, laneSalvageSources, srumBandStart, srumPrevEnds } from '../utils/laneSources';
+import { laneVisibleSources, laneSkipsTimestamp, laneSalvageSources, srumBandStart, srumPrevEnds, rowKeyOf } from '../utils/laneSources';
 
 /**
  * Hook to compute cross-lane analytical links between different artifacts.
@@ -23,8 +23,12 @@ export function useLinks(data, activeArtifacts, rangeStartIso, rangeEndIso) {
       const normalized = normalizeForensicName(rawName);
       if (!normalized) return;
 
-      // Type normalization to match TimelineView logic
-      const id = getForensicId(type, timestamp, field, rawName);
+      // Type normalization to match TimelineView logic. The row key is the
+      // lane's too (addPoint): a live process or connection's mark id ends
+      // in its row, read from the RAW row - '' for every other source, whose
+      // ids are unchanged. Without it a link end names a mark that does not
+      // exist, and same-second svchosts share one end.
+      const id = getForensicId(type, timestamp, field, rawName) + rowKeyOf(type, sourceObj);
 
       events.push({
         id,

@@ -31,14 +31,16 @@ def _say(*args, **kwargs):
     The executor reported only through print(): the Correlation Engine window
     shows stdout, so the run looked logged, but nothing of it reached the
     case log - not the wings run, not the errors, not the totals. Rules of
-    ``=`` and ``-`` stay console-only.
+    ``=`` and ``-`` stay console-only. A "DEBUG:" line is a debug-level
+    message: the log at debug level only, never printed into the Execution
+    log (D152-CEBAR3).
     """
-    print(*args, **kwargs)
     text = " ".join(str(a) for a in args).strip()
-    if not text or not set(text) - set("=- "):
-        return
     if "DEBUG:" in text:
         logger.debug(text)
+        return
+    print(*args, **kwargs)
+    if not text or not set(text) - set("=- "):
         return
     try:
         from utils.parse_logging import line_level
@@ -50,6 +52,24 @@ def _say(*args, **kwargs):
     elif "[WARN]" in text or text.lstrip().startswith("! "):
         level = max(level, logging.WARNING)
     logger.log(level, text)
+
+
+def _accepts(func, name: str) -> bool:
+    """Whether `func` takes a keyword argument `name`."""
+    try:
+        import inspect
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+
+
+def _stopped(cancel) -> bool:
+    """What a cancel callable says; False when it cannot say."""
+    try:
+        return bool(cancel())
+    except Exception:
+        return False
 
 
 class _StatsView:
@@ -82,10 +102,17 @@ class PipelineExecutor:
             pipeline_config: Pipeline configuration to execute
         """
         self.config = pipeline_config
-        
+
         # Cancellation flag
         self._cancelled = False
-        
+
+        # The run's bar (D152-CEBAR3): the share of each wing its reading and
+        # correlating take (the rest is the steps after them, _plan_wing_steps),
+        # and who hears those steps' phase events - the GUI's worker sets it.
+        self.wing_core_share = 1.0
+        self._wing_slots = {}
+        self.step_listener = None
+
         # NEW: Create filter configuration from pipeline config
         self.filters = FilterConfig(
             time_period_start=self._parse_datetime(getattr(pipeline_config, 'time_period_start', None)),
@@ -119,6 +146,9 @@ class PipelineExecutor:
         # Wings this engine will not run, each with the one-line reason
         # (engine_registry.wing_skip_message). Recorded, never dropped.
         self.skipped_wings: List[Dict[str, Any]] = []
+        # Wings that failed inside the engine, each with its error: their
+        # results rows are marked FAILED, never COMPLETED (D152-CEBAR3)
+        self.failed_wings: List[Dict[str, Any]] = []
 
         _say(f"[PipelineExecutor] Creating engine: {engine_type}")
 
@@ -417,6 +447,8 @@ class PipelineExecutor:
                 
                 # Execute wings (with cancellation support)
                 self._execute_wings(feather_paths)
+                # Then the case's file and program links (round CE48-ID)
+                self._build_file_links()
         else:
             if self.verbose:
                 _say("\nStep 2: Skipping correlation (manual execution required)")
@@ -432,6 +464,7 @@ class PipelineExecutor:
             if self.verbose:
                 _say("\nStep 3: Generating Report...")
             execution_id = self._generate_report()
+        self._mark_failed_wings(execution_id)
         
         # Calculate execution time
         execution_time = time.time() - start_time
@@ -509,6 +542,8 @@ class PipelineExecutor:
             'engine_type': self.engine_type, # Resolved engine type that was actually instantiated
             'run_group_id': getattr(self.config, 'run_group_id', None), # Links per-wing executions of one run
             'cancelled': self._cancelled,
+            # wings that failed inside the engine, each with its error
+            'failed_wings': [dict(f) for f in self.failed_wings],
             'rule_diagnostics': getattr(self, '_rule_preflight_issues', []), # Pre-flight rule validation
             'evidence_accounting': evidence_accounting,
         }
@@ -565,11 +600,18 @@ class PipelineExecutor:
         # their SKIPPED rows in the same execution, with the same reason.
         outcome: Dict[str, Any] = {}
         if runnable or self.skipped_wings:
-            outcome = self.engine.execute(runnable) or {}
-            if self.config.output_directory:
-                self._record_skipped_rows(
-                    Path(self.config.output_directory) / "correlation_results.db",
-                    outcome.get('execution_id'))
+            try:
+                outcome = self.engine.execute(runnable) or {}
+                if self.config.output_directory:
+                    self._record_skipped_rows(
+                        Path(self.config.output_directory) / "correlation_results.db",
+                        outcome.get('execution_id'))
+            finally:
+                # the execution the engine saved into: a run that raises
+                # after it saved marks its rows FAILED (mark_run_failed), as
+                # for a streamed wing (D152-CEBAR3)
+                self._execution_id = (outcome.get('execution_id')
+                                      or getattr(self.engine, 'execution_id', None))
         if cache is not None and getattr(self.engine, 'uba', None) is not None:
             cache['uba'] = self.engine.uba
             cache['artifacts_dir'] = getattr(self.engine, 'artifacts_dir', None)
@@ -768,6 +810,7 @@ class PipelineExecutor:
         execution_id = None
         if self.results and self.config.generate_report:
             execution_id = self._generate_report()
+        self._mark_failed_wings(execution_id)
         
         return {
             'pipeline_name': self.config.pipeline_name,
@@ -785,6 +828,7 @@ class PipelineExecutor:
             'database_path': str(Path(self.config.output_directory) / "correlation_results.db") if self.config.output_directory else None,
             'engine_type': self.engine_type,
             'run_group_id': getattr(self.config, 'run_group_id', None),
+            'failed_wings': [dict(f) for f in self.failed_wings],
             'cancelled': True
         }
     
@@ -865,6 +909,10 @@ class PipelineExecutor:
                 self.warnings.append(warning)
         
         wings_to_run = self._wings_to_run()
+        # The file and program links are built once, after the last wing
+        # (execute -> _build_file_links): their share is that wing's.
+        last_runnable = max((j for j, w in enumerate(wings_to_run, 1)
+                             if w.wing_name not in unsatisfiable), default=0)
         for i, wing_config in enumerate(wings_to_run, 1):
             if wing_config.wing_name in unsatisfiable:
                 absent = ", ".join(unsatisfiable[wing_config.wing_name])
@@ -912,6 +960,7 @@ class PipelineExecutor:
                 _say(f" [FAIL] {reason}")
                 continue
             
+            execution_id = None
             try:
                 # Build feather path mapping with enhanced path resolution
                 # Primary: feather_config_name → FeatherConfig → output_database
@@ -1020,7 +1069,7 @@ class PipelineExecutor:
                             case_name=self.config.case_name,
                             investigator=self.config.investigator,
                             engine_type=self.config.engine_type,
-                            wing_config=self.config.wing_configs[0].to_dict() if self.config.wing_configs else None,
+                            wing_config=self._stored_wing_config(),
                             pipeline_config=self.config.to_dict(),
                             time_period_start=self.config.time_period_start,
                             time_period_end=self.config.time_period_end,
@@ -1032,9 +1081,20 @@ class PipelineExecutor:
                     self.engine.set_output_directory(self.config.output_directory, execution_id)
                     _say(f"[Pipeline] Streaming enabled with execution_id={execution_id}")
                 
+                # This wing's place on the run's bar, with the steps after
+                # its identities (D152-CEBAR3)
+                self._plan_wing_steps(last_wing=(i == last_runnable))
+
                 # Execute wing
                 result = self.engine.execute_wing(wing, wing_feather_paths)
-                
+                self._wing_matches = getattr(result, 'total_matches', None)
+                if getattr(result, 'failed', False):
+                    # the engine caught its own failure and handed back an
+                    # empty result: a failed wing, not a completed one
+                    self._record_failed_wing(
+                        wing_config, getattr(result, 'failure', None) or "; ".join(result.errors or []),
+                        execution_id)
+
                 # DEBUG: Verify matches before appending
                 _say(f"[Pipeline] DEBUG: Appending result '{result.wing_name}' with {len(result.matches)} matches")
                 
@@ -1053,8 +1113,14 @@ class PipelineExecutor:
                     # Who and what: the people and activities UBA recorded for
                     # each match's program or file around its time. Context,
                     # attached after the matches are written - the score and
-                    # the floor are what the engine made them.
-                    self._attach_behaviour_context(execution_id)
+                    # the floor are what the engine made them. Not for a wing
+                    # the user stopped: its partial matches are saved, and
+                    # opening (or running) the case's UBA analysis for them
+                    # kept Stop from its summary for 2 min 09 s (D152-FREEZE).
+                    if self._stop_requested():
+                        _say("[Pipeline] Behaviour context: not added, the wing was stopped")
+                    else:
+                        self._attach_behaviour_context(execution_id)
 
                 # Progress reported via events, not print
                 
@@ -1066,8 +1132,68 @@ class PipelineExecutor:
             except Exception as e:
                 error_msg = f"Failed to execute wing {wing_config.wing_name}: {str(e)}"
                 self.errors.append(error_msg)
+                self._record_failed_wing(wing_config, str(e) or type(e).__name__, execution_id)
                 if self.verbose:
                     _say(f" [FAIL] Error: {str(e)}")
+
+    def _stored_wing_config(self):
+        """The wing's config as its execution row keeps it, with the wing's
+        place in the run (run_position) when the run window gave one, so a
+        run read back lists its wings in the order they ran even after a
+        Resume ran one of them again (D152-CEBAR3)."""
+        from ..engine.database_persistence import stored_wing_config
+        return stored_wing_config(self.config)
+
+    def _record_failed_wing(self, wing_config, error, execution_id) -> None:
+        """A wing that failed inside the engine: kept with its error, so the
+        summary says so and its results rows are marked FAILED."""
+        self.failed_wings.append({
+            'wing_id': getattr(wing_config, 'wing_id', None) or '',
+            'wing_name': getattr(wing_config, 'wing_name', None) or '',
+            'error': str(error or 'failed'),
+            'execution_id': execution_id,
+        })
+        _say(f" [FAIL] Wing {getattr(wing_config, 'wing_name', '')} failed: {error}")
+
+    def mark_run_failed(self, error) -> int:
+        """The run raised while this executor ran its wing, after the engine
+        had saved (D152-CEBAR3): what the wing saved is FAILED, as for a wing
+        that failed inside the engine - never COMPLETED, never a run that
+        supersedes an earlier one. Returns how many rows were marked."""
+        execution_id = getattr(self, '_execution_id', None)
+        if execution_id is None or not self.config.output_directory:
+            return 0
+        db_file = Path(self.config.output_directory) / "correlation_results.db"
+        if not db_file.exists():
+            return 0
+        from ..engine.database_persistence import mark_wing_results_failed
+        marked = 0
+        for wing in self.config.wing_configs:
+            try:
+                marked += mark_wing_results_failed(str(db_file), [execution_id],
+                                                   getattr(wing, 'wing_id', None) or '',
+                                                   getattr(wing, 'wing_name', None) or '',
+                                                   str(error or 'failed'))
+            except Exception as e:
+                logger.warning(f"Wing {getattr(wing, 'wing_name', '')}: its failure was not recorded: {e}")
+        return marked
+
+    def _mark_failed_wings(self, execution_id: Optional[int]) -> None:
+        """Each failed wing's results rows - in the execution it streamed
+        into and the one the report saved - marked FAILED with its error."""
+        if not self.failed_wings or not self.config.output_directory:
+            return
+        db_file = Path(self.config.output_directory) / "correlation_results.db"
+        if not db_file.exists():
+            return
+        from ..engine.database_persistence import mark_wing_results_failed
+        for failed in self.failed_wings:
+            executions = [e for e in (failed.get('execution_id'), execution_id) if e]
+            try:
+                mark_wing_results_failed(str(db_file), executions, failed['wing_id'],
+                                         failed['wing_name'], failed['error'])
+            except Exception as e:
+                self.warnings.append(f"Wing {failed['wing_name']}: its failure was not recorded: {e}")
     
     def _validate_feather_wing_linkages(self, feather_paths: Dict[str, str]) -> Dict[str, Any]:
         """
@@ -1366,7 +1492,7 @@ class PipelineExecutor:
         wing.version = wing_config.version
         wing.created_date = wing_config.created_date
         wing.wing_category = wing_config.wing_category
-        # Where its rows may come from (14.2); a partitioned run reads it.
+        # Where its rows may come from; a partitioned run reads it.
         wing.host_scope = getattr(wing_config, 'host_scope', None)
         # The Wing's own rules. Dropped here, no production run ever evaluated
         # them: the five advanced Wings' absence / sequence / threshold rules
@@ -1449,10 +1575,14 @@ class PipelineExecutor:
             _say(f"[Pipeline] Could not look up run_group_id for resume: {e}")
             return None
 
-    def _behaviour_index(self):
+    def _behaviour_index(self, cancel=None):
         """The case's UBA events by program and file name, built once per
         run: from the analysis the run already opened (behaviour_cache), else
-        from the case's stored analysis, refreshed when stale."""
+        from the case's stored analysis, refreshed when stale.
+
+        `cancel` (a callable, True once Stop was asked for) reaches the
+        analysis: a Stop while it runs ends it at its next stage, nothing is
+        kept, and the next wing of a later run opens it again."""
         if getattr(self, '_behaviour_index_built', False):
             return self._behaviour_index_value
         self._behaviour_index_built = True
@@ -1468,32 +1598,183 @@ class PipelineExecutor:
                     return None
                 from uba.engine.behavior_engine import BehaviorEngine
                 uba = BehaviorEngine(artifacts)
-                uba.run_or_load()
+                if cancel is not None and _accepts(uba.run_or_load, 'cancel'):
+                    uba.run_or_load(cancel=cancel)
+                else:
+                    uba.run_or_load()
                 if cache is not None:
                     cache.setdefault('uba', uba)
                     cache.setdefault('artifacts_dir', artifacts)
             self._behaviour_index_value = BehaviourIndex.from_uba(uba)
         except Exception as e:
-            self.warnings.append(f"Behaviour context not added: the user behaviour "
-                                 f"analysis could not be opened ({e})")
+            if cancel is not None and _stopped(cancel):
+                # stopped, not broken: asked again (a later wing) it opens anew
+                self._behaviour_index_built = False
+                _say("[Pipeline] Behaviour context: the user behaviour analysis was stopped")
+            else:
+                self.warnings.append(f"Behaviour context not added: the user behaviour "
+                                     f"analysis could not be opened ({e})")
         return self._behaviour_index_value
+
+    def _build_file_links(self) -> None:
+        """The case's file and program links (round CE48-ID) into this run's
+        correlation_results.db, after the Wings: the Identity engine builds
+        them itself (build_file_links, "the correlation agent works the
+        Identity engine"); a Time-Window run gets the same links, so its
+        results open the same map. Non-fatal: a failure is a warning."""
+        if self._cancelled or not self.config.output_directory:
+            return
+        engine_type = engine_registry.normalize_engine_type(self.engine_type)
+        if engine_type not in (engine_registry.IDENTITY_BASED, engine_registry.TIME_WINDOW_SCANNING):
+            return
+        try:
+            from ..engine import file_links
+            artifacts = file_links.artifacts_dir_for(self.config, self.config.output_directory)
+            if not artifacts:
+                return
+            # n of N rows read, on the bar and in the log (D152-CEBAR3): 7.5
+            # minutes of nothing on a timed test case.
+            with self._step('file_links') as step:
+                progress = lambda done, total: step.update(done, total, "rows")
+                build = getattr(self.engine, 'build_file_links', None)
+                if callable(build):
+                    if _accepts(build, 'progress'):
+                        stats = build(artifacts, cancel=lambda: self._cancelled, progress=progress)
+                    else:
+                        stats = build(artifacts, cancel=lambda: self._cancelled)
+                else:
+                    stats = file_links.build_into_output(self.config.output_directory, artifacts,
+                                                         cancel=lambda: self._cancelled,
+                                                         progress=progress)
+            if stats and stats.get('skipped'):
+                _say("[Pipeline] File and program links: the case is unchanged since they were built")
+            elif stats and not stats.get('cancelled'):
+                _say(f"[Pipeline] File and program links: {stats['proven_read']:,} proven, "
+                     f"{stats['runs']:,} run windows, {stats['changes_read']:,} file changes")
+        except Exception as e:
+            self.warnings.append(f"File and program links not built: {e}")
+
+    def _behaviour_possible(self) -> bool:
+        """Whether _behaviour_index has anything to open: the run's opened
+        UBA analysis, or the case's Target_Artifacts folder."""
+        if getattr(self, '_behaviour_index_built', False):
+            return self._behaviour_index_value is not None
+        cache = getattr(self, 'behaviour_cache', None)
+        if cache and cache.get('uba') is not None:
+            return True
+        case_dir = getattr(self.config, 'case_directory', None)
+        return bool(case_dir) and os.path.isdir(os.path.join(case_dir, 'Target_Artifacts'))
+
+    def _stop_requested(self) -> bool:
+        """Whether Stop was asked for: this executor's flag, or its engine's."""
+        if getattr(self, '_cancelled', False):
+            return True
+        is_cancelled = getattr(getattr(self, 'engine', None), 'is_cancelled', None)
+        if callable(is_cancelled):
+            try:
+                return bool(is_cancelled())
+            except Exception:
+                return False
+        return False
 
     def _attach_behaviour_context(self, execution_id: Optional[int]) -> None:
         if not execution_id or not self.config.output_directory:
             return
-        index = self._behaviour_index()
-        if index is None:
+        if self._stop_requested():
+            # a stopped wing keeps its saved matches without it (D152-FREEZE)
+            return
+        if not self._behaviour_possible():
             return
         try:
-            from ..engine.behaviour_context import attach_to_execution
-            db_file = os.path.join(self.config.output_directory, "correlation_results.db")
-            stats = attach_to_execution(db_file, execution_id, index)
-            if stats.get("matches"):
+            # Opening the case's UBA analysis and the matches, n of N (D152-CEBAR3).
+            # Stop reaches both: the analysis ends at its next stage, the
+            # matches at their next 500; what was written stays, and a wing
+            # that had finished its identities stays COMPLETED.
+            with self._step('behaviour') as step:
+                index = self._behaviour_index(cancel=self._stop_requested)
+                if index is None or self._stop_requested():
+                    return
+                from ..engine import behaviour_context
+                attach_to_execution = behaviour_context.attach_to_execution
+                db_file = os.path.join(self.config.output_directory, "correlation_results.db")
+                progress = lambda done, total: step.update(done, total, "matches")
+                if _accepts(attach_to_execution, 'cancel'):
+                    stats = attach_to_execution(db_file, execution_id, index, progress=progress,
+                                                cancel=self._stop_requested)
+                else:
+                    stats = attach_to_execution(db_file, execution_id, index, progress=progress)
+            if stats.get("cancelled"):
+                _say(f"[Pipeline] Behaviour context: stopped after {stats.get('matches', 0):,} matches")
+            elif stats.get("matches"):
                 _say(f"[Pipeline] Behaviour context: {stats['with_context']:,} of "
                      f"{stats['matches']:,} matches have UBA activity for the same "
                      f"program or file")
         except Exception as e:
             self.warnings.append(f"Behaviour context not added: {e}")
+
+    # ------------------------------------------- the run's bar (D152-CEBAR3)
+    def _plan_wing_steps(self, last_wing: bool = True) -> None:
+        """The steps this wing runs after its identities, each given its share
+        of the wing (progress_tracking.plan_wing_steps, sized from what each
+        cost on a measured run); reading and correlating get the rest
+        (wing_core_share). The engine is told where its own steps sit."""
+        from ..engine.progress_tracking import plan_wing_steps
+        steps = []
+        set_plan = getattr(self.engine, 'set_post_step_plan', None)
+        if callable(set_plan):
+            should = getattr(self.engine, '_should_run_identity_semantic_phase', None)
+            try:
+                if callable(should) and should():
+                    steps.append('semantic')
+            except Exception:
+                pass
+            if callable(getattr(self.engine, '_write_wing_rule_annotations', None)):
+                steps.append('rule_hits')
+        if getattr(self.engine, 'SUPPORTS_STREAMING', False) and self.config.output_directory \
+                and self._behaviour_possible():
+            steps.append('behaviour')
+        if last_wing and self._file_links_will_build():
+            steps.append('file_links')
+        core, slots = plan_wing_steps(steps)
+        self.wing_core_share = core
+        self._wing_slots = slots
+        if callable(set_plan):
+            try:
+                set_plan({s: slots[s] for s in ('semantic', 'rule_hits') if s in slots})
+            except Exception as e:
+                logger.debug("post-step plan not set on the engine: %s", e)
+
+    def _file_links_will_build(self) -> bool:
+        """Whether _build_file_links will read the case (not skipped as
+        unchanged), without reading it."""
+        if self._cancelled or not self.config.output_directory:
+            return False
+        engine_type = engine_registry.normalize_engine_type(self.engine_type)
+        if engine_type not in (engine_registry.IDENTITY_BASED, engine_registry.TIME_WINDOW_SCANNING):
+            return False
+        try:
+            from ..engine import file_links
+            artifacts = file_links.artifacts_dir_for(self.config, self.config.output_directory)
+            if not artifacts:
+                return False
+            return file_links.will_build(
+                artifacts, os.path.join(self.config.output_directory, "correlation_results.db"))
+        except Exception:
+            return False
+
+    def _step(self, step: str):
+        """A StepProgress for one of the steps after the identities: its log
+        lines through _say, its phase events to step_listener."""
+        from ..engine.progress_tracking import StepProgress, POST_STEP_LABELS, expected_step_seconds
+        return StepProgress(self._emit_step, POST_STEP_LABELS[step],
+                            slot=(getattr(self, '_wing_slots', None) or {}).get(step),
+                            expected_s=expected_step_seconds(step, getattr(self, '_wing_matches', None)),
+                            log=_say, prefix="[Pipeline]")
+
+    def _emit_step(self, phase) -> None:
+        listener = getattr(self, 'step_listener', None)
+        if listener is not None:
+            listener(phase)
 
     def _reconcile_identity_wing(self, execution_id: Optional[int]) -> None:
         """Merge a finished wing's identities into the per-run identity
@@ -1605,7 +1886,7 @@ class PipelineExecutor:
                         errors=self.errors,
                         warnings=self.warnings,
                         engine_type=self.config.engine_type,
-                        wing_config=self.config.wing_configs[0].to_dict() if self.config.wing_configs else None,
+                        wing_config=self._stored_wing_config(),
                         pipeline_config=self.config.to_dict(),
                         time_period_start=self.config.time_period_start,
                         time_period_end=self.config.time_period_end,

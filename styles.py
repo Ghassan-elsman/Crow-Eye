@@ -39,9 +39,8 @@ def _tab_scroll_buttons_qss():
     """The previous / next buttons a tab bar shows when its tabs do not fit.
 
     They were 24 px slate squares with Qt's own small dark arrows, on a slate
-    ground: hard to find and easy to take for a tab edge (Ghassan, 2026-11-02:
-    "give the navigation buttons between the tabs a better style, shown and
-    different"). Now each is a cyan chevron in its own rounded, teal-edged
+    ground: hard to find and easy to take for a tab edge. Now each
+    is a cyan chevron in its own rounded, teal-edged
     button, set apart from the tabs; it brightens on hover and dims when there
     is nothing more on that side.
     """
@@ -183,6 +182,13 @@ QMessageBox QPushButton:hover, QInputDialog QPushButton:hover {{
 }}
 QMessageBox QPushButton:pressed, QInputDialog QPushButton:pressed {{
     background-color: {Colors.BORDER_ACCENT};
+}}
+/* A disabled button (the new-case prompt's OK, until a name is typed) looks
+   disabled: muted text on the dialog's own background. */
+QMessageBox QPushButton:disabled, QInputDialog QPushButton:disabled {{
+    background-color: {Colors.BG_TABLES};
+    color: {Colors.TEXT_MUTED};
+    border: 3px solid {Colors.BORDER_SUBTLE};
 }}
 QInputDialog QLineEdit, QInputDialog QComboBox, QInputDialog QSpinBox,
 QInputDialog QDoubleSpinBox, QMessageBox QTextEdit {{
@@ -1175,7 +1181,7 @@ QToolTip {{
             font-weight: bold;
         }
         QTabBar::tab:hover:!selected {
-            /* Ghassan, 2026-11-01: the light-grey fill with white text was too bright.
+            /* The light-grey fill with white text was too bright.
                A darker tab with a teal edge previews the cyan of the selected one. */
             background-color: #172437;
             color: #E2E8F0;

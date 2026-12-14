@@ -543,6 +543,8 @@ FEATHER_MAPPINGS: List[Dict] = [
         ('usn_timestamp', 'TEXT'), ('usn_reason', 'TEXT'), ('usn_source_info', 'TEXT'),
         ('usn_file_attributes', 'TEXT'), ('usn_filename', 'TEXT'), ('usn_frn', 'TEXT'),
         ('usn_parent_frn', 'TEXT'), ('usn_security_id', 'INTEGER'),
+        ('usn_journal_id', 'INTEGER'), ('usn_major_version', 'INTEGER'),
+        ('usn_record_length', 'INTEGER'),
         ('has_mft_record', 'INTEGER'), ('has_usn_event', 'INTEGER'),
         ('correlation_confidence', 'TEXT'), ('filename_change_timeline', 'TEXT'),
         ('namespace_evolution', 'TEXT'), ('created_at', 'TEXT')
@@ -560,7 +562,8 @@ FEATHER_MAPPINGS: List[Dict] = [
         ('filename', 'TEXT'), ('executable_name', 'TEXT'), ('hash', 'TEXT'),
         ('run_count', 'INTEGER'), ('last_executed', 'TEXT'), ('run_times', 'TEXT'),
         ('volumes', 'TEXT'), ('directories', 'TEXT'), ('resources', 'TEXT'),
-        ('created_on', 'TEXT'), ('modified_on', 'TEXT'), ('accessed_on', 'TEXT')
+        ('created_on', 'TEXT'), ('modified_on', 'TEXT'), ('accessed_on', 'TEXT'),
+        ('recovered_beyond_valid_length', 'INTEGER')
         ]
     },
     
@@ -691,6 +694,13 @@ FEATHER_MAPPINGS: List[Dict] = [
         'bookkeeping_columns': ['analyzing_date'],
         'artifact_type': 'ShellBags', # Enhanced: specific subtype
         'parent_type': 'Registry',
+        # has_explored: the folder was actually displayed (its BagMRU node
+        # carries a NodeSlot) vs only traversed on the way to a deeper target
+        # (no NodeSlot). Derived so a wing can match on "explored" without
+        # knowing the NodeSlot convention.
+        'derived_columns': [
+            ('has_explored', 'INTEGER', "CASE WHEN node_slot IS NOT NULL THEN 1 ELSE 0 END"),
+        ],
         'fallback_columns': [
         ('file_name', 'TEXT'), ('short_name', 'TEXT'), ('shell_item_type', 'TEXT'),
         ('mru_position', 'TEXT'), ('created_date', 'TEXT'), ('modified_date', 'TEXT'),
@@ -699,6 +709,7 @@ FEATHER_MAPPINGS: List[Dict] = [
         ('share_name', 'TEXT'), ('drive_letter', 'TEXT'), ('mft_record_number', 'INTEGER'),
         ('registry_path', 'TEXT'), ('parent_path', 'TEXT'), ('last_written', 'TEXT'),
         ('time_basis', 'TEXT'), ('node_slot', 'INTEGER'), ('bag_views', 'TEXT'),
+        ('bag_last_written', 'TEXT'), ('archive_format', 'TEXT'),
         ('parsed_at', 'TEXT'), ('user_name', 'TEXT'), ('value_name', 'TEXT')
         ]
     },
@@ -715,7 +726,8 @@ FEATHER_MAPPINGS: List[Dict] = [
         'fallback_columns': [
         ('service_name', 'TEXT'), ('display_name', 'TEXT'), ('description', 'TEXT'),
         ('image_path', 'TEXT'), ('start_type', 'INTEGER'), ('service_type', 'INTEGER'),
-        ('error_control', 'INTEGER'), ('status', 'TEXT'), ('parsed_at', 'TEXT')
+        ('error_control', 'INTEGER'), ('status', 'TEXT'), ('parsed_at', 'TEXT'),
+        ('service_dll', 'TEXT')
         ]
     },
     {
@@ -896,7 +908,8 @@ FEATHER_MAPPINGS: List[Dict] = [
         ('task_path', 'TEXT'), ('task_guid', 'TEXT'), ('command', 'TEXT'),
         ('arguments', 'TEXT'), ('working_dir', 'TEXT'), ('run_context', 'TEXT'),
         ('triggers_index', 'TEXT'), ('task_registered', 'TEXT'), ('last_run', 'TEXT'),
-        ('last_completed', 'TEXT'), ('last_result', 'INTEGER'), ('parsed_at', 'TEXT')
+        ('last_completed', 'TEXT'), ('last_result', 'INTEGER'), ('parsed_at', 'TEXT'),
+        ('handler_clsid', 'TEXT'), ('handler_path', 'TEXT')
         ]
     },
     {
@@ -965,7 +978,7 @@ FEATHER_MAPPINGS: List[Dict] = [
         'artifact_type': 'AppPermissions',
         'parent_type': 'Registry',
         'fallback_columns': [
-        ('capability', 'TEXT'), ('app', 'TEXT'), ('packaged', 'INTEGER'),
+        ('capability', 'TEXT'), ('app', 'TEXT'), ('user_name', 'TEXT'), ('packaged', 'INTEGER'),
         ('permission', 'TEXT'), ('last_used_start', 'TEXT'), ('last_used_stop', 'TEXT'),
         ('key_path', 'TEXT'), ('last_written', 'TEXT'), ('time_basis', 'TEXT'),
         ('parsed_at', 'TEXT')
@@ -1054,9 +1067,13 @@ FEATHER_MAPPINGS: List[Dict] = [
         ('app_name', 'TEXT'), ('actor_sid', 'TEXT'), ('host', 'TEXT'),
         ('user_rule', 'INTEGER'), ('aggregate_count', 'INTEGER'),
         ('details_json', 'TEXT'), ('evidence_json', 'TEXT'),
-        # Who drove it and foreground/background (uba/engine/who_drove.py).
+        # Who drove it (the full edition's) and foreground/background (time in front).
         ('operator', 'TEXT'), ('operator_kind', 'TEXT'), ('operator_basis', 'TEXT'),
-        ('app_state', 'TEXT'), ('app_state_basis', 'TEXT')
+        ('app_state', 'TEXT'), ('app_state_basis', 'TEXT'),
+        # Who it was (round UA): a Windows or an application label
+        # (own_kind), what that label rests on (own_basis) and the row's one
+        # lane (actor: person, ai, computer, apps, undecided)
+        ('own_kind', 'TEXT'), ('own_basis', 'TEXT'), ('actor', 'TEXT')
         ]
     },
     # ========== AI agents (2 Feathers) ==========

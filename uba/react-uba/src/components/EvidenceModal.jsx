@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ACTOR_STYLE, SEVERITY_STYLE, CONFIDENCE_LABEL, actorLabel, displayUser, USER_BASIS_NOTE } from '../styles/tokens.js'
+import { actorStyleOf, SEVERITY_STYLE, CONFIDENCE_LABEL, actorLabel, displayUser, USER_BASIS_NOTE } from '../styles/tokens.js'
 
 const ROLE_LABEL = { primary: 'Direct evidence', corroborating: 'Supporting evidence' }
 
 // eventId: an activity's evidence. rows ({db, table, rowids, title}): rows of
-// one source table, opened from the Who drove it tab - the same modal.
+// one source table, opened from the full edition's drivers tab - the same modal.
 export default function EvidenceModal({ eventId, rows, callBridge, onClose, bridge }) {
   const [data, setData] = useState(null)
   const [offset, setOffset] = useState(0)
@@ -29,7 +29,8 @@ export default function EvidenceModal({ eventId, rows, callBridge, onClose, brid
   }
 
   const ev = data && data.event
-  const actor = ev ? (ACTOR_STYLE[ev.actor_type] || ACTOR_STYLE['']) : null
+  // through the one actor_type normaliser (round UBA-R2, revision 13, L5)
+  const actor = ev ? actorStyleOf(ev.actor_type) : null
   const sev = ev ? (SEVERITY_STYLE[ev.severity] || SEVERITY_STYLE.routine) : null
 
   return (

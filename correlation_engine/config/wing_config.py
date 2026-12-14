@@ -88,9 +88,9 @@ _CATEGORY_ALIASES = {
 }
 
 
-# Where a Wing's rows may come from (Sentinel 14.2): one machine, or any. A
+# Where a Wing's rows may come from: one machine, or any. A
 # case on the desktop is one machine, so the engines there behave the same for
-# both; the fleet's engines (14.4) never pair a same_host Wing's rows across
+# both; Crow-Eye Sentinel's engines never pair a same_host Wing's rows across
 # two machines. Declared by every Wing, never defaulted: a Wing without one is
 # refused by a strict load (the built-in Wings, Sentinel) and cannot be saved
 # from the Wing Creator until one is chosen.
@@ -208,6 +208,8 @@ def category_problems(wing_category, semantic_rules, feathers,
 #   "ordered": true,                 # false = any order
 #   "within_minutes": 60,            # the whole set fits in this span
 #   "max_gap_minutes": 30,           # ordered only, between consecutive steps
+#   "join_on": ["subject_path"],     # optional: every step names the same
+#                                    # program (BEHAVIOUR_JOIN_FIELDS)
 #   "subject": {"scope": "everyone", # everyone | accounts | sids | groups
 #               "accounts": [], "sids": [], "groups": [],
 #               "include_service_accounts": false},
@@ -234,12 +236,26 @@ STEP_OPERATORS = ("equals", "not_equals", "contains", "regex", "wildcard",
 
 # The fields of a behaviour event a step condition may name; ``details.<key>``
 # names one of the event's details. The engine gives every row each of these.
+# The last six (round CE48-1, Signal over noise step 1) are computed when a
+# row is built, never stored: subject_path (the program's path key,
+# the full edition's path_key; None when no path places it),
+# subject_area (the full edition's subject_area: area_of with Downloads and Desktop
+# told apart), lane (the stored actor column, else "undecided"), own_basis
+# and operator (the stored columns, as stored), and quiet (a Windows
+# program's row with nothing to review: lane computer, a basis other than "name only", severity
+# routine or notable, not held and no attack command). A slim store leaves
+# the lane blank, so quiet is false there.
 BEHAVIOUR_EVENT_FIELDS = (
     "rule_id", "activity", "behavior_class", "severity", "confidence",
     "actor_type", "actor_sid", "actor_name", "app_name", "host", "description",
     "ts_start", "ts_end", "session_context", "session_user", "hour_utc",
     "hour_local", "aggregate_count", "event_id",
+    "subject_path", "subject_area", "lane", "own_basis", "operator", "quiet",
 )
+# The fields a Behaviour Wing's ``join_on`` may name: every step's rows must
+# agree on them (the evaluator's join_fields). A row without a value joins
+# nothing.
+BEHAVIOUR_JOIN_FIELDS = ("subject_path",)
 # Feather ids a Behaviour Wing's own semantic_rules may name (the rows the
 # engine hands the evaluator): the person's events, events with no person,
 # or both.
@@ -247,9 +263,66 @@ BEHAVIOUR_FEATHERS = ("person", "machine", "any")
 
 
 def behaviour_fields_of(obj) -> Dict:
-    """A Wing's behaviour fields as one dict (WingConfig, Wing or a dict)."""
+    """A Wing's behaviour fields as one dict (WingConfig, Wing or a dict),
+    with its ``join_on`` when it sets one (a Wing without one gives exactly
+    BEHAVIOUR_FIELDS, as before)."""
     get = obj.get if isinstance(obj, dict) else (lambda k, d=None: getattr(obj, k, d))
-    return {k: get(k) for k in BEHAVIOUR_FIELDS}
+    out = {k: get(k) for k in BEHAVIOUR_FIELDS}
+    join_on = get('join_on')
+    if join_on is not None and join_on != []:
+        out['join_on'] = join_on
+    return out
+
+
+def join_on_problems(join_on) -> List[str]:
+    """Why a Behaviour Wing's ``join_on`` cannot run: at most one line."""
+    if join_on is None or join_on == []:
+        return []
+    if not isinstance(join_on, (list, tuple)) or not all(isinstance(f, str) for f in join_on):
+        return [f"join_on must be a list of field names, such as [\"subject_path\"], "
+                f"not {join_on!r}."]
+    unknown = [f for f in join_on if f not in BEHAVIOUR_JOIN_FIELDS]
+    if unknown:
+        return [f"join_on names {', '.join(repr(f) for f in unknown)}, which no step can be "
+                f"joined on. Use {', '.join(BEHAVIOUR_JOIN_FIELDS)}."]
+    return []
+
+
+# A step flagged "untimed": "present" (round CE48-3) takes rows with no time
+# of their own for presence only (never order); this is its one value.
+STEP_UNTIMED_VALUES = ("present",)
+
+# A signal Wing's alert.signal (round CE48-2): what kind of signal it grades,
+# what one hit names, and the ages (hours) past which it drops one severity.
+# A "chain" (round CE48-3) is a staged chain on one program: it needs no ages.
+SIGNAL_KINDS = ("first_seen", "chain")
+
+
+def signal_problems(signal) -> List[str]:
+    """Why a Behaviour Wing's ``alert.signal`` cannot be read: at most one
+    line, naming "signal". No block is no problem (an ordinary Wing)."""
+    if signal is None:
+        return []
+    if not isinstance(signal, dict):
+        return [f"alert.signal must be an object such as {{\"kind\": \"first_seen\", \"subject\": "
+                f"\"program\", \"decay_hours\": [24, 168, 720]}}, not {signal!r}."]
+    kind = signal.get('kind')
+    if kind not in SIGNAL_KINDS:
+        return [f"alert.signal needs a kind, one of {', '.join(SIGNAL_KINDS)} (it has {kind!r})."]
+    subject = signal.get('subject')
+    if not isinstance(subject, str) or not subject.strip():
+        return ["alert.signal needs a subject: what one hit names, such as \"program\" or \"file\"."]
+    decay = signal.get('decay_hours')
+    if decay is None:
+        return []
+    if not isinstance(decay, (list, tuple)) or not all(
+            isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in decay):
+        return [f"alert.signal decay_hours must be a list of hours (positive numbers), "
+                f"not {decay!r}."]
+    if any(b <= a for a, b in zip(decay, decay[1:])):
+        return [f"alert.signal decay_hours must rise, each band longer than the one before "
+                f"({list(decay)!r})."]
+    return []
 
 
 def _number(value):
@@ -300,6 +373,10 @@ def behaviour_problems(behaviour: Dict, semantic_rules=None) -> List[str]:
         if min_sev is not None and min_sev not in UBA_SEVERITIES:
             problems.append(f"{label}: minimum severity must be one of "
                             f"{', '.join(UBA_SEVERITIES)}.")
+        if 'untimed' in step and not (isinstance(step.get('untimed'), str)
+                                      and step.get('untimed') in STEP_UNTIMED_VALUES):
+            problems.append(f"{label}: untimed must be \"present\" (a row with no time of its "
+                            f"own fills the step for presence only), not {step.get('untimed')!r}.")
         for cond in step.get('conditions') or []:
             if not isinstance(cond, dict) or not cond.get('field_name') \
                     or 'value' not in cond:
@@ -312,6 +389,14 @@ def behaviour_problems(behaviour: Dict, semantic_rules=None) -> List[str]:
                     f"{', '.join(BEHAVIOUR_EVENT_FIELDS)}, or details.<name>.")
             if cond.get('operator', 'equals') not in STEP_OPERATORS:
                 problems.append(f"{label}: unknown operator '{cond.get('operator')}'.")
+    if steps and all(isinstance(s, dict) and 'untimed' in s for s in steps):
+        problems.append("Every step is untimed: at least one step must take rows with a time of "
+                        "their own, or nothing places the set in time.")
+    if any(isinstance(s, dict) and 'untimed' in s for s in steps) and not b.get('join_on'):
+        # an untimed row is bound to the set only by the join (review L3)
+        problems.append("A step flagged untimed needs join_on: a row with no time is tied to the "
+                        "other steps only by naming the same program (\"join_on\": "
+                        "[\"subject_path\"]).")
     within = _number(b.get('within_minutes'))
     if steps and (within is None or within <= 0):
         problems.append("A Behaviour Wing needs a time range: within_minutes must be "
@@ -344,6 +429,9 @@ def behaviour_problems(behaviour: Dict, semantic_rules=None) -> List[str]:
         problems.append("alert must be an object.")
     elif alert.get('severity') is not None and alert.get('severity') not in ALERT_SEVERITIES:
         problems.append(f"alert severity must be one of {', '.join(ALERT_SEVERITIES)}.")
+    if isinstance(alert, dict):
+        problems.extend(signal_problems(alert.get('signal')))
+    problems.extend(join_on_problems(b.get('join_on')))
     for rule in semantic_rules or []:
         rget = rule.get if isinstance(rule, dict) else (lambda k, d=None: getattr(rule, k, d))
         if str(rget('rule_type', 'match') or 'match').lower() == 'match':
@@ -462,7 +550,7 @@ class WingConfig:
 
     # How a match reads, in the author's words: a sentence template filled
     # only from the match's records, with no word of intent (wings.core.
-    # narrative; Sentinel 21.3 renders it through the same check).
+    # narrative; Crow-Eye Sentinel renders it through the same check).
     narrative: str = ""
     
     # Metadata
@@ -506,6 +594,11 @@ class WingConfig:
     max_gap_minutes: Optional[float] = None
     subject: Dict = field(default_factory=dict)
     alert: Dict = field(default_factory=dict)
+    # The fields every step's rows must agree on (BEHAVIOUR_JOIN_FIELDS:
+    # ["subject_path"] = every step names the same program), compiled into
+    # the evaluator's join_fields. Written to dict/JSON only when set, so a
+    # Wing without one keeps its dict and its wing_hash.
+    join_on: List[str] = field(default_factory=list)
 
     # Centralized score configuration manager (not serialized)
     _score_config_manager: Optional[ScoreConfigurationManager] = field(default=None, init=False, repr=False)
@@ -580,6 +673,9 @@ class WingConfig:
         # Only when written, so a Wing without one saves exactly as before.
         if not data.get('narrative'):
             data.pop('narrative', None)
+        # Only when set, so every Wing without one keeps its dict and hash.
+        if data.get('join_on') is None or data.get('join_on') == []:
+            data.pop('join_on', None)
         # Behaviour fields only where they say something: a Time or Identity
         # Wing round-trips with exactly the keys it had before they existed.
         if not self.is_behaviour_wing():
@@ -610,7 +706,7 @@ class WingConfig:
 
         ``strict``: a Wing that declares no host_scope is refused
         (WingScopeError) rather than loaded. Every built-in Wing is loaded
-        strict, and Sentinel and the fleet loader always load strict; the
+        strict, and Crow-Eye Sentinel always loads strict; the
         desktop loads an older user Wing without one, shows "scope not
         declared" and will not save it until one is chosen. A copy of a
         built-in Wing takes the built-in's scope - the same Wing, not a
@@ -738,6 +834,10 @@ class WingConfig:
                     # Likewise its host scope.
                     if not data.get('host_scope') and default_data.get('host_scope'):
                         data['host_scope'] = default_data['host_scope']
+                    # And its join (round CE48-1): a copy saved before the
+                    # shipped Wing was joined must not run unjoined.
+                    if not data.get('join_on') and default_data.get('join_on'):
+                        data['join_on'] = default_data['join_on']
                     break
             except Exception as e:
                 logger.warning(f"[WingConfig] Could not load default semantic rules: {e}")

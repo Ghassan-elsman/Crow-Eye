@@ -37,6 +37,19 @@ except ImportError:
 # Import time formatting utilities
 from utils.time_utils import format_forensic_timestamp, filetime_to_datetime
 
+
+def _source_read():
+    """Crow-Claw's shared reader (crow_claw/core/source_read.py): a live
+    source is read with its last-access time held. Imported on first use:
+    loading this parser does not load Crow-Claw, but the first call does
+    (importing source_read runs the crow_claw.core package, its collector
+    and copy rungs included)."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        from crow_claw.core import source_read
+    return source_read
+
 class Version(enum.IntEnum):
     """Enum representing Windows Prefetch file format versions.
     
@@ -382,6 +395,9 @@ class PrefetchFile:
         self.run_count = 0  # Number of times the program was executed
         self.parsing_error = False
         self.hash_string = None  # v30/v31 specific Hash string (AppId/Package)
+        # 1 when the bytes parsed were read from the file's own clusters past
+        # its NTFS valid data length (valid_length_recovery), not from the copy.
+        self.recovered_beyond_valid_length = 0
         
         # Parsed file and directory references
         self.filenames = []  # List of files accessed during execution
@@ -403,29 +419,27 @@ class PrefetchFile:
         Raises:
             Various exceptions if the file cannot be read or parsed
         """
-        # Forensically capture stat info before opening to preserve access times
+        # The access time as it was before the read: what the row reports.
         try:
-            original_stat = os.stat(file_path)
-            original_atime = original_stat.st_atime_ns
-            original_mtime = original_stat.st_mtime_ns
-            can_restore_times = True
+            original_atime = os.stat(file_path).st_atime_ns
         except OSError:
-            can_restore_times = False
+            original_atime = None
 
-        with open(file_path, 'rb') as f:
+        # Read through the shared reader, which holds the file's last-access
+        # time before the first byte (D152-FIX D1). The old way read through
+        # an ordinary handle and then put the times back with os.utime: a
+        # second write to the evidence's metadata, and a USN record.
+        with _source_read().open_source(file_path) as f:
             raw_bytes = f.read()
-            
+
         instance = cls.from_bytes(raw_bytes, file_path)
-        
-        # Restore MAC times to maintain forensic integrity
-        if can_restore_times:
-            try:
-                os.utime(file_path, ns=(original_atime, original_mtime))
-                # Fix the instance's accessed property which got polluted by f.read()
-                instance.source_accessed_on = datetime.datetime.fromtimestamp(original_atime / 1e9, tz=datetime.timezone.utc)
-            except OSError:
-                pass
-                
+
+        # Report the time read before the read, whether or not the hold was
+        # granted (a refused hold is logged by the reader). Nothing is written.
+        if original_atime is not None:
+            instance.source_accessed_on = datetime.datetime.fromtimestamp(
+                original_atime / 1e9, tz=datetime.timezone.utc)
+
         return instance
     
     @staticmethod
@@ -1034,9 +1048,16 @@ class PrefetchFile:
                     created_on TIMESTAMP,
                     modified_on TIMESTAMP,
                     accessed_on TIMESTAMP,
+                    recovered_beyond_valid_length INTEGER DEFAULT 0,
                     PRIMARY KEY(filename, hash)
                 )
             """)
+            # A case parsed before the column existed gets it, its rows 0: each
+            # was parsed from its copy.
+            cols = {r[1] for r in cursor.execute("PRAGMA table_info(prefetch_data)")}
+            if "recovered_beyond_valid_length" not in cols:
+                cursor.execute("ALTER TABLE prefetch_data ADD COLUMN "
+                               "recovered_beyond_valid_length INTEGER DEFAULT 0")
 
             filename = os.path.basename(self.source_filename) if self.source_filename else "Unknown"
             most_recent = max([t for t in self.last_run_times if t is not None], default=None)
@@ -1155,14 +1176,14 @@ class PrefetchFile:
             """, (filename, self.header.hash))
             if cursor.fetchone()[0] > 0:
                 conn.close()
-                return
+                return False            # the case holds this row already
 
             cursor.execute("""
                 INSERT INTO prefetch_data (
                     filename, executable_name, hash, run_count, last_executed,
                     run_times, volumes, directories, resources,
-                    created_on, modified_on, accessed_on
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_on, modified_on, accessed_on, recovered_beyond_valid_length
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 filename,
                 self.header.executable_filename,
@@ -1177,10 +1198,12 @@ class PrefetchFile:
                 # Format source timestamps cleanly in native UTC format
                 format_forensic_timestamp(self.source_created_on) if self.source_created_on else None,
                 format_forensic_timestamp(self.source_modified_on) if self.source_modified_on else None,
-                format_forensic_timestamp(self.source_accessed_on) if self.source_accessed_on else None
+                format_forensic_timestamp(self.source_accessed_on) if self.source_accessed_on else None,
+                1 if getattr(self, "recovered_beyond_valid_length", 0) else 0
             ))
 
             conn.commit()
+            return True                 # stored
         except sqlite3.DatabaseError as e:
             print(f"Database error: {e}")
         finally:
@@ -1377,6 +1400,58 @@ class PrefetchFile:
         
         return None
 
+RECOVERED_PREFIX = "recovered past its valid data length"
+
+
+def _recovered_beyond_valid_length(file_path, db_path):
+    """Parse the bytes kept for a collected copy that is zeros past the file's
+    valid data length (Artifacts_Collectors/valid_length_recovery.py) and store
+    the row flagged recovered_beyond_valid_length = 1. Returns the line for
+    failed_prefetch_files.txt (the parse status names the file from it), or
+    None when nothing was kept for this copy or the kept bytes do not parse."""
+    try:
+        try:
+            from Artifacts_Collectors import valid_length_recovery as vlr
+        except ImportError:
+            import valid_length_recovery as vlr
+        found = vlr.recovered_for(file_path)
+        if not found:
+            return None
+        data, meta = found
+        name = os.path.basename(file_path)
+        if vlr.prefetch_parses(data, name) is None:
+            return None
+        prefetch = PrefetchFile.from_bytes(data, file_path)
+        prefetch.recovered_beyond_valid_length = 1
+        stored = prefetch.save_to_sqlite(db_path)
+        if stored is None:
+            return None                 # a database error, printed by save_to_sqlite
+        if stored:
+            text = vlr.note_stored(name, meta["size"], meta["valid_length"], meta["sha256"])
+            how = "stored flagged"
+        else:
+            # A second extraction of the same image, or a re-parse: the row is
+            # in the case already - said so, never "stored".
+            text = vlr.note_already(name, meta["size"], meta["valid_length"], meta["sha256"])
+            how = "already in the case, not added again"
+        try:
+            from utils import custody
+            rec = custody.active()
+            if rec is not None:
+                rec.add_source(meta.get("kept_at"), method="in-place read", times={"size": meta["size"]},
+                               hash_source=False, source_sha256=meta["sha256"],
+                               note="Prefetch parse of %s" % text)
+        except Exception:
+            pass
+        print("[Prefetch] %s" % text)
+        return "%s - %s; size %d, valid data length %d, recovered bytes SHA-256 %s" % (
+            RECOVERED_PREFIX, how, meta["size"], meta["valid_length"], meta["sha256"])
+    except Exception as e:
+        print("[Prefetch] %s: the bytes kept past its valid data length were not parsed: %s"
+              % (os.path.basename(file_path), e))
+        return None
+
+
 def process_prefetch_files(case_path: str = None, offline_mode: bool = False, windows_partition: str = "C:", prefetch_dir: str = None):
     """
     Process prefetch files and store results in a SQLite database with case management.
@@ -1451,9 +1526,18 @@ def process_prefetch_files(case_path: str = None, offline_mode: bool = False, wi
                     failed_files.append((filename, "partly parsed - %s" % (
                         getattr(prefetch, "parsing_error_message", "") or "body unreadable")))
             except Exception as e:
-                # The reason used to be thrown away; it is what the analyst
-                # needs to judge whether one skipped file matters.
-                failed_files.append((filename, "%s: %s" % (type(e).__name__, e)))
+                # A copy that is zeros past the file's valid data length: the
+                # bytes the image extraction read from the file's own clusters
+                # past it, when it kept any (valid_length_recovery), stored
+                # flagged. Offline only - a live parse reads the file itself.
+                note = _recovered_beyond_valid_length(file_path, db_path) if offline_mode else None
+                if note:
+                    parsed_files.append(filename)
+                    failed_files.append((filename, note))
+                else:
+                    # The reason used to be thrown away; it is what the analyst
+                    # needs to judge whether one skipped file matters.
+                    failed_files.append((filename, "%s: %s" % (type(e).__name__, e)))
             
             processed_count += 1
             
@@ -1485,9 +1569,12 @@ def process_prefetch_files(case_path: str = None, offline_mode: bool = False, wi
             with open(failed_log_path, 'w', encoding='utf-8') as f:
                 for name, reason in failed_files:
                     f.write("%s\t%s\n" % (name, " ".join(str(reason).split())[:300]))
-            whole = sum(1 for _n, r in failed_files if not r.startswith("partly parsed"))
-            print(f"[Prefetch] {whole} file(s) could not be parsed and "
-                  f"{len(failed_files) - whole} only partly - list saved to {failed_log_path}")
+            recovered = sum(1 for _n, r in failed_files if r.startswith(RECOVERED_PREFIX))
+            whole = sum(1 for _n, r in failed_files
+                        if not r.startswith("partly parsed") and not r.startswith(RECOVERED_PREFIX))
+            print(f"[Prefetch] {whole} file(s) could not be parsed, "
+                  f"{len(failed_files) - whole - recovered} only partly and {recovered} recovered "
+                  f"past the valid data length - list saved to {failed_log_path}")
         
         print(f"\033[92mPrefetch forensic analysis completed! Database saved to: {db_path}\033[0m")
         

@@ -219,7 +219,8 @@ class CustomRule:
         mappings: List[Tuple[str, str, str]] = []
         conn = None
         try:
-            conn = sqlite3.connect(db_path)
+            from utils import evidence_db   # read-only: linking reads the evidence (D152-PERF2)
+            conn = evidence_db.connect(db_path)
             cursor = conn.cursor()
             # SQLite reads a double-quoted name that matches no column as a
             # STRING: a mistyped column linked the literal text "no_such_column"

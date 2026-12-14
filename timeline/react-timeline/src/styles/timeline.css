@@ -50,6 +50,16 @@
   --band-login: rgba(34, 197, 94, 0.25);     /* Transparent Green */
   --band-lock: rgba(245, 158, 11, 0.25);      /* Transparent Amber */
   --band-sleep: rgba(139, 92, 246, 0.25);     /* Transparent Purple */
+  /* Each kind of power cycle its own (power_cycles.py, powerBands.js):
+     asleep in the violet family, off in slate; never red */
+  --band-hibernate: rgba(109, 40, 217, 0.55);    /* Deep violet */
+  --band-hibernate-edge: rgba(167, 139, 250, 0.9);
+  --band-modern-standby: rgba(196, 181, 253, 0.14); /* Pale violet */
+  --band-modern-standby-edge: rgba(196, 181, 253, 0.6);
+  --band-shutdown: rgba(100, 116, 139, 0.45);    /* Slate */
+  --band-fast-startup: rgba(148, 163, 184, 0.55); /* Slate hatch */
+  --band-fast-startup-bg: rgba(100, 116, 139, 0.18);
+  --band-off-edge: rgba(148, 163, 184, 0.7);
 
   /* SRUM bar colors (Gold Standard v3) */
   --srum-fg: #3D9EF5;
@@ -239,25 +249,20 @@ html, body, #root {
 }
 
 /* ── PillBar ── */
+/* Every pill stays in view. At 1920 px the 18 pills are about 2,250 px in one
+   row, and a scrolling bar hid the last ones (Live Processes) off the right
+   edge, so the bar wraps onto a second row instead. One row is still 40 px. */
 .pillbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  height: var(--pillbar-height);
-  padding: 0 16px;
+  min-height: var(--pillbar-height);
+  padding: 6px 16px;
+  box-sizing: border-box;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
-  overflow-x: auto;
-}
-
-.pillbar::-webkit-scrollbar {
-  height: 4px;
-}
-
-.pillbar::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 2px;
 }
 
 .pill {
@@ -863,6 +868,60 @@ html, body, #root {
   font-size: 12px;
 }
 
+/* ── Full-screen loading overlay (App.jsx) ──
+   Always in the page; useLoadingGate decides when it shows, and it fades with
+   opacity instead of mounting and unmounting per request, which blinked.
+   No backdrop-filter: a full-viewport blur() flickers on QtWebEngine's Chromium
+   (QtWebEngine 5.15) under Intel graphics, ANGLE, VMs and RDP. The backing is
+   the page's own navy, nearly opaque, so nothing behind it needs blurring. */
+.tl-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background: rgba(10, 14, 26, 0.94);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.18s ease, visibility 0s linear 0.18s;
+}
+
+.tl-loading.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.18s ease, visibility 0s;
+}
+
+/* A load that failed: plain words and a Retry. Amber, not red - red is kept
+   for what is urgent in the evidence. */
+.load-failed {
+  color: var(--accent-orange);
+  font-size: 14px;
+  text-align: center;
+  max-width: 60ch;
+}
+
+.load-retry {
+  margin-top: 6px;
+  padding: 6px 18px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.load-retry:hover {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+}
+
 /* ── Empty State ── */
 .empty-state {
   display: flex;
@@ -963,9 +1022,8 @@ html, body, #root {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(26, 34, 54, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* Near-opaque, no backdrop blur: see .tl-loading. */
+  background: rgba(26, 34, 54, 0.96);
   border: 1px solid var(--border-default);
   border-radius: 8px;
   color: var(--text-secondary);

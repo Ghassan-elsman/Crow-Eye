@@ -3,7 +3,7 @@
 One implementation, imported by BOTH the live parser and the offline parser, so
 a machine yields the same account list and the same user names whichever way it
 was acquired. That parity is the point: this module deliberately works from hive
-FILES via python-registry rather than from the live API.
+FILES via crow_regf (Crow-Eye's own hive reader) rather than from the live API.
 
 Two rules it exists to enforce:
 
@@ -33,7 +33,8 @@ import tempfile
 logger = logging.getLogger(__name__)
 
 try:
-    from Registry import Registry
+    # Crow-Eye's own hive reader, python-registry's shapes.
+    from Artifacts_Collectors.crow_regf import Registry
     try:
         from Artifacts_Collectors.registry_hive_cache import open_hive as _open_hive
     except ImportError:
@@ -41,7 +42,7 @@ try:
     REGISTRY_AVAILABLE = True
 except ImportError:                                     # pragma: no cover
     REGISTRY_AVAILABLE = False
-    logger.warning("python-registry not available - SAM account data will be skipped")
+    logger.warning("registry hive reader not available - SAM account data will be skipped")
 
 try:
     from Artifacts_Collectors import registry_transaction_log
@@ -119,6 +120,16 @@ WELL_KNOWN_RIDS = {
 PROFILE_LIST = BS.join(["Microsoft", "Windows NT", "CurrentVersion", "ProfileList"])
 
 
+def _is_value(value, name):
+    """Whether a hive value is the one named, in any case, as Windows and the
+    live parser match value names (round UBA-R2, revision 12, ruling 6): a
+    hive storing 'profileimagepath' or 'computername' is the same value."""
+    try:
+        return str(value.name() or "").lower() == name.lower()
+    except Exception:
+        return False
+
+
 def _open(hive_path):
     if not hive_path or not REGISTRY_AVAILABLE or not os.path.exists(hive_path):
         return None
@@ -144,7 +155,7 @@ def get_active_controlset_name(system_hive):
         return "ControlSet001"
     try:
         for v in reg.open("Select").values():
-            if v.name() == "Current":
+            if _is_value(v, "Current"):
                 return "ControlSet%03d" % v.value()
     except Exception as e:
         logger.debug("Select/Current unreadable: %s", e)
@@ -160,7 +171,7 @@ def get_machine_name(system_hive):
     try:
         key = reg.open(BS.join([cs, "Control", "ComputerName", "ComputerName"]))
         for v in key.values():
-            if v.name() == "ComputerName":
+            if _is_value(v, "ComputerName"):
                 return str(v.value())
     except Exception as e:
         logger.debug("ComputerName unreadable: %s", e)
@@ -179,7 +190,7 @@ def get_machine_sid(sam_hive):
     try:
         key = reg.open(BS.join(["SAM", "Domains", "Account"]))
         for v in key.values():
-            if v.name() == "V":
+            if _is_value(v, "V"):
                 data = v.value()
                 if data and len(data) >= 12:
                     a, b, c = struct.unpack("<III", data[-12:])
@@ -285,9 +296,9 @@ def _sam_accounts(sam_hive):
 
         v_data = f_data = None
         for v in key.values():
-            if v.name() == "V":
+            if _is_value(v, "V"):
                 v_data = v.value()
-            elif v.name() == "F":
+            elif _is_value(v, "F"):
                 f_data = v.value()
 
         strings = registry_binary_parser.parse_user_account_v_value(v_data) if v_data else {}
@@ -356,7 +367,7 @@ def _sam_aliases(sam_hive):
                 continue
             c_data = None
             for v in key.values():
-                if v.name() == "C":
+                if _is_value(v, "C"):
                     c_data = v.value()
             if not isinstance(c_data, bytes):
                 continue
@@ -391,7 +402,7 @@ def _profile_list(software_hive):
     for key in pl.subkeys():
         path = ""
         for v in key.values():
-            if v.name() == "ProfileImagePath":
+            if _is_value(v, "ProfileImagePath"):
                 path = str(v.value())
         out[key.name()] = path
     return out
@@ -618,7 +629,7 @@ def machine_wide_label():
 #
 # They get their own names rather than a resolved account name, because these
 # rows sit in the same per-user tables as real user activity and "LocalSystem
-# opened this document" and "Ghassan opened this document" must never look
+# opened this document" and "Alice opened this document" must never look
 # alike. Deliberately distinct from MACHINE_WIDE_LABEL: a value under
 # HKU\S-1-5-18 was set for an account, not for the machine.
 SYSTEM_ACCOUNT_LABELS = {
@@ -1207,8 +1218,11 @@ def live_hive_export(reg_path, hive_name, validate_key, prefix):
             logger.debug("%s export handle close: %s", hive_name, e)
 
         if not REGISTRY_AVAILABLE:
-            raise RuntimeError("python-registry unavailable to validate the export")
-        Registry.Registry(dest).open(BS.join(validate_key))
+            raise RuntimeError("registry hive reader unavailable to validate the export")
+        # Closed straight away: the export is mapped, not read whole, and the
+        # folder it sits in is removed when the caller is done with it.
+        with Registry.Registry(dest) as _check:
+            _check.open(BS.join(validate_key))
 
         logger.info("%s exported to %s (%d bytes)", hive_name, dest,
                      os.path.getsize(dest))
@@ -1222,7 +1236,14 @@ def live_hive_export(reg_path, hive_name, validate_key, prefix):
 
     finally:
         if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+            # remove_tree, not a bare rmtree: a hive the caller read from this
+            # copy is released before the folder goes, so no SAM or SECURITY
+            # export is left behind in the temp folder.
+            try:
+                from Artifacts_Collectors.crow_regf import remove_tree
+                remove_tree(tmpdir)
+            except ImportError:                       # pragma: no cover
+                shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 @contextlib.contextmanager

@@ -448,7 +448,7 @@ class IntelligenceEngine(BaseComponent):
 
         Args:
             value: Raw forensic value (e.g., "S-1-5-21-1001")
-            key: Human-readable context (e.g., "Admin_Ghassan")
+            key: Human-readable context (e.g., "Admin_Example")
             source: Source of mapping (e.g., "Registry", "IOC_File", "Manual")
             commit: Whether to commit immediately (False for bulk operations)
 

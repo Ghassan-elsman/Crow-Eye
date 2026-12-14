@@ -157,7 +157,9 @@ class TimestampIndexer:
         detected_columns = []
         
         try:
-            conn = sqlite3.connect(db_path)
+            # read-only: detecting columns never writes (D152-PERF2)
+            from utils.evidence_db import connect as _evidence_connect
+            conn = _evidence_connect(db_path)
             cursor = conn.cursor()
             
             # Get list of tables
@@ -207,6 +209,13 @@ class TimestampIndexer:
         Returns:
             bool: True if successful, False otherwise
         """
+        # Never on evidence: only a parse writes a database in Target_Artifacts
+        # (round D152-PERF2, review F3). Nothing calls this today.
+        from utils.evidence_db import is_evidence
+        if is_evidence(db_path):
+            logger.warning("Not indexing %s: it is evidence (Target_Artifacts)", os.path.basename(db_path))
+            return False
+
         # Check if already indexed
         db_filename = os.path.basename(db_path)
         if self._is_indexed(db_filename):

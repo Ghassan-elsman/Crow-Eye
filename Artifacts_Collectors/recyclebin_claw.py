@@ -86,6 +86,32 @@ from file_signature_detector import FileSignatureDetector, get_detector
 from time_utils import (get_current_utc, format_forensic_timestamp,
                         get_current_forensic_timestamp, filetime_to_datetime)
 
+
+def _source_read():
+    """Crow-Claw's shared reader (crow_claw/core/source_read.py): a live $I
+    or $R file is read with its last-access time held (D152-FIX D1).
+    Imported on first use: loading this parser does not load Crow-Claw, but
+    the first call does (importing source_read runs the crow_claw.core
+    package, its collector and copy rungs included)."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        from crow_claw.core import source_read
+    return source_read
+
+
+def _is_partial_copy(path):
+    """True for half of a copy a killed collection left behind: only
+    source_read's full marker (`is_partial`, FIX2 rev 2 M-B). `$IXY78ZW.~partial`
+    is the $I file of a deleted `movie.mkv.~partial`: an entry. Never an
+    entry itself (D152-FIX2 L2). A tree without Crow-Claw writes no
+    partial copies: nothing is skipped there."""
+    try:
+        reader = _source_read()
+    except ImportError:
+        return False
+    return reader.is_partial(path)
+
 # Helper function to run PowerShell without showing window
 def run_powershell_hidden(command: str, timeout: int = 30) -> subprocess.CompletedProcess:
     """Run PowerShell command without showing console window.
@@ -427,21 +453,19 @@ class RecycleBinParser:
             return None
     
     def _read_file_with_windows_api(self, file_path: str, max_bytes: int = None) -> Optional[bytes]:
-        """Read file using standard Python file operations.
-        
+        """Read a file through the shared reader, with its last-access time
+        held (source_read.open_source).
+
         Args:
             file_path (str): Path to the file to read
             max_bytes (int, optional): Maximum bytes to read. If None, reads entire file.
-            
+
         Returns:
             Optional[bytes]: File content or None if failed
         """
         try:
-            with open(file_path, 'rb') as f:
-                if max_bytes is None:
-                    return f.read()
-                else:
-                    return f.read(max_bytes)
+            return _source_read().read_source(
+                file_path, -1 if max_bytes is None else max_bytes)
         except Exception as e:
             logger.error(f"File read failed for {os.path.basename(file_path)}: {e}")
             return None
@@ -490,7 +514,8 @@ class RecycleBinParser:
                 try:
                     i_files = glob.glob(os.path.join(user_dir, '$I*'))
                     # Filter out .info files and ensure they are files, not directories
-                    i_files = [f for f in i_files if os.path.isfile(f) and not f.endswith('.info')]
+                    i_files = [f for f in i_files if os.path.isfile(f) and not f.endswith('.info')
+                               and not _is_partial_copy(f)]
                 except Exception as e:
                     print(f"[RecycleBin] Failed to access user directory {user_sid}: {e}")
                     continue
@@ -517,7 +542,8 @@ class RecycleBinParser:
             try:
                 root_i_files = glob.glob(os.path.join(recycle_bin_path, '$I*'))
                 # Filter out .info files and ensure they are files, not directories
-                root_i_files = [f for f in root_i_files if os.path.isfile(f) and not f.endswith('.info')]
+                root_i_files = [f for f in root_i_files if os.path.isfile(f) and not f.endswith('.info')
+                                and not _is_partial_copy(f)]
                 
                 if root_i_files:
                     print(f"[RecycleBin Debug] Found {len(root_i_files)} $I files in root directory (older format)")
@@ -928,8 +954,9 @@ class RecycleBinParser:
             if actual_size != expected_size:
                 return False
             
-            # Check if file is not all zeros (basic corruption check)
-            with open(file_path, 'rb') as f:
+            # Check if file is not all zeros (basic corruption check). The
+            # $R file is read through the shared reader, its access time held.
+            with _source_read().open_source(file_path) as f:
                 # Read first 1KB to check for null bytes
                 sample = f.read(min(1024, actual_size))
                 if len(sample) > 0:

@@ -94,12 +94,16 @@ def test_noise_rows_skipped(artifacts_dir):
     assert eng.stats.get("usn_rows_skipped_noise", 0) >= 1
 
 
-def test_time_change_is_unattributed_and_suspicious(artifacts_dir):
+def test_time_change_is_unattributed_and_notable(artifacts_dir):
+    """Re-owned 2026-12-03 (round UBA-R4, revision 17d; the lead's ruling A10:
+    a clock change is rated notable, never suspicious; was
+    test_time_change_is_unattributed_and_suspicious). The kernel log still
+    names no one."""
     eng = run(artifacts_dir)
     tc = [e for e in all_events(eng) if e["activity"] == "time_changed"]
     assert tc
     assert tc[0]["actor_name"] == ""          # kernel log names no one
-    assert tc[0]["severity"] == "suspicious"
+    assert tc[0]["severity"] == "notable"
 
 
 def test_service_install_corroborated(artifacts_dir):

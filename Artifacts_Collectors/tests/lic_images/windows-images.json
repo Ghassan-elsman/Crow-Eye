@@ -1,0 +1,110 @@
+{
+ "win-dyn.vhdx": {
+  "partitions": [
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+    "mbr_type": null,
+    "number": 1,
+    "offset": 65536,
+    "size": 66977792,
+    "type": "Basic"
+   }
+  ],
+  "sha1": "668639193f85e2eacdc16519fe32535ca9dc9e20",
+  "style": "GPT"
+ },
+ "win-gpt.vhd": {
+  "partitions": [
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+    "mbr_type": null,
+    "number": 1,
+    "offset": 65536,
+    "size": 41943040,
+    "type": "System"
+   },
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+    "mbr_type": null,
+    "number": 2,
+    "offset": 42008576,
+    "size": 33554432,
+    "type": "Basic"
+   },
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+    "mbr_type": null,
+    "number": 3,
+    "offset": 75563008,
+    "size": 8388608,
+    "type": "Unknown"
+   }
+  ],
+  "sha1": "9afeb04914385095a77487c2ed6748e70f42769b",
+  "style": "GPT"
+ },
+ "win-mbr.vhd": {
+  "partitions": [
+   {
+    "active": true,
+    "extended": false,
+    "gpt_type": null,
+    "mbr_type": 7,
+    "number": 1,
+    "offset": 65536,
+    "size": 25165824,
+    "type": "IFS"
+   },
+   {
+    "active": false,
+    "extended": true,
+    "gpt_type": null,
+    "mbr_type": 5,
+    "number": 0,
+    "offset": 25231360,
+    "size": 57606144,
+    "type": "Extended"
+   },
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": null,
+    "mbr_type": 14,
+    "number": 2,
+    "offset": 25296896,
+    "size": 16777216,
+    "type": "XINT13"
+   },
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": null,
+    "mbr_type": 7,
+    "number": 3,
+    "offset": 42139648,
+    "size": 16777216,
+    "type": "IFS"
+   },
+   {
+    "active": false,
+    "extended": false,
+    "gpt_type": null,
+    "mbr_type": 131,
+    "number": 4,
+    "offset": 58982400,
+    "size": 8388608,
+    "type": "Unknown"
+   }
+  ],
+  "sha1": "65537140166273bfacfc78ffb61ff01a400cff4f",
+  "style": "MBR"
+ }
+}

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('react', () => ({ useMemo: (fn) => fn() }));
 
 import { useLinks } from './useLinks';
-import { laneVisibleSources, laneSkipsTimestamp, srumBandStart } from '../utils/laneSources';
+import { laneVisibleSources, laneSkipsTimestamp, srumBandStart, rowKeyOf } from '../utils/laneSources';
 import { getForensicId, getForensicName, getForensicTimestamps } from '../utils/formatters';
 import { heuristicFlatten } from '../utils/dataUtils';
 
@@ -113,5 +113,62 @@ describe('useLinks SRUM band starts', () => {
     const chromeFirst = events.filter(ev => ev.source === SRUM.srum_app[0]);
     expect(chromeFirst.map(ev => ev.timestamp).sort()).toEqual(
       [Date.parse('2026-02-15T09:50:00Z'), Date.parse('2026-02-15T10:00:00Z')].sort());
+  });
+});
+
+// The live process snapshot (D152-TL4). Each process start is its own mark, its
+// id ending in its row (addPoint: getForensicId(...) + rowKeyOf(type, p)). A link
+// end built without the row named a mark that does not exist, so no line was
+// drawn, and three svchost.exe started in one second gave one end between them.
+describe('useLinks live processes', () => {
+  const PROCS = {
+    processes: [
+      { image_name: 'evil.exe', filename: 'evil.exe', process_create_time: '2026-03-05 09:00:00', row_id: 1, id: 1 },
+      { image_name: 'svchost.exe', filename: 'svchost.exe', process_create_time: '2026-03-05 10:00:00', row_id: 2, id: 2 },
+      { image_name: 'svchost.exe', filename: 'svchost.exe', process_create_time: '2026-03-05 10:00:00', row_id: 3, id: 3 },
+    ],
+    prefetch: [
+      { executable_name: 'EVIL.EXE', last_executed: '2026-03-05 09:00:05' },
+      { executable_name: 'SVCHOST.EXE', last_executed: '2026-03-05 10:00:03' },
+    ],
+  };
+  const ACTIVE_PROCS = { processes: true, prefetch: true };
+
+  // The ids the artifacts lane gives its marks, row key included.
+  function markIds(data, active) {
+    const ids = new Set();
+    laneVisibleSources(data, active).forEach(src => {
+      heuristicFlatten(src.items).forEach(p => {
+        getForensicTimestamps(p).forEach(ts => {
+          if (laneSkipsTimestamp(src.type, ts.field)) return;
+          ids.add(getForensicId(src.type, ts.time, ts.field, getForensicName(p)) + rowKeyOf(src.type, p));
+        });
+      });
+    });
+    return ids;
+  }
+
+  const { links } = useLinks(PROCS, ACTIVE_PROCS);
+  const procLinks = links.filter(lk => lk.source.type === 'processes' || lk.target.type === 'processes');
+
+  it('links a process start only by a mark the lane plotted', () => {
+    const plotted = markIds(PROCS, ACTIVE_PROCS);
+    expect(procLinks.length).toBeGreaterThan(0);
+    links.forEach(lk => {
+      expect(plotted.has(lk.source.id)).toBe(true);
+      expect(plotted.has(lk.target.id)).toBe(true);
+    });
+  });
+
+  it('links each same-second svchost on its own', () => {
+    const ends = procLinks.flatMap(lk => [lk.source, lk.target]).filter(e => e.type === 'processes');
+    const svchostRows = new Set(ends.filter(e => e.rawName === 'svchost.exe').map(e => e.source.row_id));
+    expect([...svchostRows].sort()).toEqual([2, 3]);
+    expect(ends.some(e => e.source.row_id === 1)).toBe(true);
+  });
+
+  it('keeps the row out of the link ids of every other family', () => {
+    links.flatMap(lk => [lk.source, lk.target]).filter(e => e.type !== 'processes')
+      .forEach(e => expect(e.id).not.toContain('#'));
   });
 });

@@ -968,6 +968,21 @@ class SemanticRuleEvaluator:
         # needs only their span and count.
         self.keep_witness_rows = False
 
+        # Raise an error inside a Wing's own rule (one that will not parse,
+        # or an advanced rule failing while it is evaluated) instead of
+        # logging it and answering "no match". Off by default; the
+        # Behavioural engine sets it, so a Wing whose rule fails is FAILED
+        # with the reason, never COMPLETED with no hit (round CE48-2, W0).
+        self.raise_rule_errors = False
+        # The step-set rules whose search spent its node budget without a
+        # result (round CE48-3, review H1): a caller says so, never a silent
+        # no-match. The caller clears it.
+        self.search_limit_rules = set()
+        # The join keys whose search budget is spent, kept across one
+        # occurrence loop (final check M-a): None (not kept) unless a caller
+        # sets a set and clears it after the loop.
+        self.spent_join_keys = None
+
     def get_rules_for_context(self, wing_id: Optional[str] = None,
                               pipeline_id: Optional[str] = None,
                               wing_rules: Optional[List[Dict]] = None,
@@ -1011,6 +1026,8 @@ class SemanticRuleEvaluator:
                     rule.wing_id = wing_id
                     rules.append(rule)
                 except Exception as e:
+                    if getattr(self, 'raise_rule_errors', False):
+                        raise
                     logger.warning(f"Failed to parse wing rule: {e}")
 
         if wing_rules_only:
@@ -1905,8 +1922,9 @@ class SemanticRuleEvaluator:
         return dt
 
     def _row_ts(self, row: Dict[str, Any]) -> Optional[datetime]:
-        """Extract a comparable timestamp from a record, trying common fields."""
-        if not isinstance(row, dict):
+        """Extract a comparable timestamp from a record, trying common fields.
+        A record its caller marked ``_untimed`` (round CE48-3) has none."""
+        if not isinstance(row, dict) or row.get('_untimed'):
             return None
         for field_name in self._TS_FIELD_CANDIDATES:
             val = SemanticCondition._smart_field_lookup(row, field_name)
@@ -2182,7 +2200,7 @@ class SemanticRuleEvaluator:
         key = []
         for f in join_fields:
             val = SemanticCondition._smart_field_lookup(row, f)
-            if val is None or str(val) == '':
+            if val is None or str(val).strip() == '':
                 return None
             key.append(str(val).strip().lower())
         return tuple(key)
@@ -2343,6 +2361,8 @@ class SemanticRuleEvaluator:
             return False
         if spec.get('ordered', True) is False:
             return True
+        if any(isinstance(st, dict) and st.get('untimed') for st in spec.get('steps', []) or []):
+            return True          # presence-only steps (round CE48-3)
         if (spec.get('within_minutes') is not None or spec.get('count_field')
                 or spec.get('end_field')):
             return True
@@ -2380,13 +2400,16 @@ class SemanticRuleEvaluator:
                              default_count_field: Optional[str],
                              end_field: Optional[str] = None,
                              within: Optional[timedelta] = None,
-                             prorated: Optional[Dict[int, tuple]] = None):
+                             prorated: Optional[Dict[int, tuple]] = None,
+                             loose: Optional[List[tuple]] = None):
         """(candidates, need) for one step, or None when the step is invalid.
 
         candidates = [(start, feather_id, row, weight, end)] sorted by start;
-        rows with no timestamp cannot be placed and are left out (logged). A
-        record lasting longer than ``within`` gets its average-rate weight
-        and ends at its start (recorded in ``prorated``).
+        rows with no timestamp cannot be placed and are left out (logged),
+        except on a step flagged ``"untimed": "present"``, whose untimed rows
+        go to ``loose`` as (None, feather_id, row, weight, None). A record
+        lasting longer than ``within`` gets its average-rate weight and ends
+        at its start (recorded in ``prorated``).
         """
         try:
             conds = self._step_conditions(st)
@@ -2426,10 +2449,16 @@ class SemanticRuleEvaluator:
                         matched.append((c.feather_id, r))
         cands = []
         untimed = 0
+        # A step flagged "untimed": "present" (round CE48-3) keeps a record
+        # with no time of its own (or one marked _untimed by its caller) in
+        # ``loose``: it fills the step by presence, never by order
+        keep_loose = loose is not None and st.get('untimed') == 'present'
         for fid, r in matched:
             ts = self._row_ts(r)
             if ts is None:
                 untimed += 1
+                if keep_loose:
+                    loose.append((None, fid, r, self._row_weight(r, count_field), None))
                 continue
             weight = self._row_weight(r, count_field)
             end = ts
@@ -2447,7 +2476,7 @@ class SemanticRuleEvaluator:
                     prorated[id(r)] = (full, weight, ts, end)
                 end = ts
             cands.append((ts, fid, r, weight, end))
-        if untimed and not cands:
+        if untimed and not cands and not keep_loose:
             logger.warning(f"Sequence rule '{rule.rule_id}' step {idx + 1} matched records but "
                            f"none carried a recognizable timestamp - cannot place this step.")
         cands.sort(key=lambda x: x[0])
@@ -2482,22 +2511,70 @@ class SemanticRuleEvaluator:
         first = self._first_records(rows)
         step_info = []
         prorated: Dict[int, tuple] = {}
+        loose_of: List[List[tuple]] = []     # per step: its untimed records (CE48-3)
         for idx, st in enumerate(steps):
+            loose: List[tuple] = []
             got = self._step_set_candidates(rule, idx, st if isinstance(st, dict) else {},
                                             rows, first, spec.get('count_field'),
                                             end_field=spec.get('end_field'), within=within,
-                                            prorated=prorated)
+                                            prorated=prorated, loose=loose)
             if got is None:
                 return None
             cands, need = got
-            if sum(c[3] for c in cands) < need:
+            if sum(c[3] for c in cands) + sum(c[3] for c in loose) < need:
                 return None          # this step cannot be met at all
             step_info.append((cands, need))
+            loose_of.append(loose)
 
         n = len(step_info)
         chosen: List[Optional[List[tuple]]] = [None] * n
         used = set()
-        budget = [self._STEP_SET_SEARCH_LIMIT]
+        # The search budget is per join key (round CE48-3, re-review): the
+        # nodes a search spends under one key are charged to that key, so a
+        # busy program cannot spend another program's. With no join_fields
+        # there is one key, None, as before.
+        limit = self._STEP_SET_SEARCH_LIMIT
+        spent: Dict[Any, int] = defaultdict(int)
+        cur = [None]                 # the key the next node is charged to
+        key_of: Dict[int, Any] = {}  # id(record row) -> its join key
+
+        def charge() -> bool:
+            """One node charged to the current key: False once it is spent."""
+            spent[cur[0]] += 1
+            return spent[cur[0]] < limit
+
+        def exhausted() -> bool:
+            return spent.get(cur[0], 0) >= limit
+
+        # a key spent earlier in the caller's occurrence loop stays spent
+        if join_fields and self.spent_join_keys:
+            for k in self.spent_join_keys:
+                spent[k] = limit
+
+        # Each step's records indexed once by join key (round CE48-3, review
+        # H1): under a binding a step looks only at its own key's records, in
+        # time order, so a busy case is not walked once per search node. The
+        # same records in the same order as the full list, so the same match.
+        keyed: List[Dict[Any, List[tuple]]] = []
+        loose_keyed: List[Dict[Any, List[tuple]]] = []
+        for k in range(n):
+            for source, into in ((step_info[k][0], keyed), (loose_of[k], loose_keyed)):
+                index: Dict[Any, List[tuple]] = defaultdict(list)
+                if join_fields:
+                    for c in source:
+                        key = self._seq_join_key(c[2], join_fields)
+                        key_of[id(c[2])] = key
+                        if key is not None:
+                            index[key].append(c)
+                elif source:
+                    index[None] = list(source)
+                into.append(index)
+
+        def step_cands(k, binding):
+            """Step k's timed records a search under ``binding`` may take."""
+            if join_fields and binding is not None:
+                return keyed[k].get(binding, [])
+            return step_info[k][0]
 
         def key_ok(row, binding):
             """(ok, binding') for a record under the join binding."""
@@ -2542,6 +2619,34 @@ class SemanticRuleEvaluator:
                     return group, b
             return None
 
+        def build_loose(k, binding):
+            """The groups of unused untimed records of step k reaching its
+            count: under a binding, the first such group of that key; with
+            none, one group per key (any other group of a key is the same
+            choice). Presence only: no time, so no span or gap applies. Each
+            call is charged to the search budget (review H1): under a binding
+            to that key's; with none, try_loose charges each group to its own."""
+            if binding is not None or not join_fields:
+                if not charge():
+                    return []
+            need = step_info[k][1]
+            if join_fields and binding is not None:
+                keys = [binding] if binding in loose_keyed[k] else []
+            else:
+                keys = list(loose_keyed[k])
+            groups = []
+            for key in keys:
+                group, total = [], 0
+                for item in loose_keyed[k][key]:
+                    if id(item[2]) in used:
+                        continue
+                    group.append(item)
+                    total += item[3]
+                    if total >= need:
+                        groups.append((group, key if join_fields else binding))
+                        break
+            return groups
+
         def take(group):
             for item in group:
                 used.add(id(item[2]))
@@ -2550,13 +2655,36 @@ class SemanticRuleEvaluator:
             for item in group:
                 used.discard(id(item[2]))
 
+        def enter(binding) -> bool:
+            """Set the key charged at this level: True at the top of a joined
+            search (no binding yet), where each record is charged to its own
+            key and a spent key's records are passed over."""
+            if binding is not None:
+                cur[0] = binding
+            return bool(join_fields) and binding is None
+
+        def charge_record(top, row) -> Optional[bool]:
+            """Charge one node: True to go on, False to stop this level, None
+            to pass over this record (its key's budget is spent)."""
+            if top:
+                cur[0] = key_of.get(id(row))
+                if exhausted():
+                    return None
+            if charge():
+                return True
+            return None if top else False
+
         def search_ordered(k, prev_last, chain_first, binding) -> bool:
             if k == n:
                 return True
-            cands, need = step_info[k]
+            need = step_info[k][1]
+            cands = step_cands(k, binding)
+            top = enter(binding)
             for i in range(len(cands)):
-                budget[0] -= 1
-                if budget[0] <= 0:
+                go = charge_record(top, cands[i][2])
+                if go is None:
+                    continue
+                if not go:
                     return False
                 ts_i = cands[i][0]
                 if prev_last is not None:
@@ -2578,16 +2706,41 @@ class SemanticRuleEvaluator:
                     return True
                 release(group)
                 chosen[k] = None
+            if not top and exhausted():
+                return False
+            # A timed record in order is preferred; failing one, a flagged
+            # step takes untimed records by presence: the chain's place in
+            # time stays the timed step's before it (gap and span unchanged)
+            return try_loose(k, binding, lambda b: search_ordered(k + 1, prev_last, chain_first, b))
+
+        def try_loose(k, binding, rest) -> bool:
+            top = enter(binding)
+            for group, new_binding in build_loose(k, binding):
+                go = charge_record(top, group[0][2])
+                if go is None:
+                    continue
+                if not go:
+                    return False
+                take(group)
+                chosen[k] = group
+                if rest(new_binding):
+                    return True
+                release(group)
+                chosen[k] = None
             return False
 
         def search_unordered(order, pos, lo, hi, binding) -> bool:
             if pos == len(order):
                 return True
             k = order[pos]
-            cands, need = step_info[k]
+            need = step_info[k][1]
+            cands = step_cands(k, binding)
+            top = enter(binding)
             for i in range(len(cands)):
-                budget[0] -= 1
-                if budget[0] <= 0:
+                go = charge_record(top, cands[i][2])
+                if go is None:
+                    continue
+                if not go:
                     return False
                 ts_i = cands[i][0]
                 if ts_i < lo:
@@ -2604,7 +2757,9 @@ class SemanticRuleEvaluator:
                     return True
                 release(group)
                 chosen[k] = None
-            return False
+            if not top and exhausted():
+                return False
+            return try_loose(k, binding, lambda b: search_unordered(order, pos + 1, lo, hi, b))
 
         found = False
         if ordered:
@@ -2616,9 +2771,10 @@ class SemanticRuleEvaluator:
                 # Every step must be able to reach its count inside the span.
                 in_span = []
                 feasible = True
-                for cands, need in step_info:
+                for k, (cands, need) in enumerate(step_info):
                     total = sum(c[3] for c in cands
                                 if c[0] >= t0 and (hi is None or c[4] <= hi))
+                    total += sum(c[3] for c in loose_of[k])     # presence only
                     if total < need:
                         feasible = False
                         break
@@ -2630,14 +2786,26 @@ class SemanticRuleEvaluator:
                 if search_unordered(order, 0, t0, hi, None):
                     found = True
                     break
-                if budget[0] <= 0:
+                if not join_fields and spent.get(None, 0) >= limit:
                     break
                 if within is None:
                     break            # one span covers everything
-        if budget[0] <= 0 and not found:
-            logger.warning(f"Sequence rule '{rule.rule_id}': search stopped after "
-                           f"{self._STEP_SET_SEARCH_LIMIT:,} steps without a result; "
-                           f"treated as not matched.")
+        spent_keys = [k for k, used_n in spent.items() if used_n >= limit]
+        # A joined search says a spent key even when another key matched:
+        # that key's chain was not looked at to the end (final check M-a)
+        if spent_keys and (join_fields or not found):
+            # warned once per key and occurrence loop (last check L-1): a key
+            # seeded as spent by an earlier search of the loop is not again
+            fresh = [k for k in spent_keys if k not in (self.spent_join_keys or ())]
+            if fresh:
+                logger.warning(f"Sequence rule '{rule.rule_id}': search stopped after "
+                               f"{limit:,} steps without a result (for {len(fresh)} join "
+                               f"key(s)); treated as not matched.")
+            # said to the caller, never a silent no-match (review H1)
+            self.search_limit_rules.add(rule.rule_id)
+            if join_fields and self.spent_join_keys is not None:
+                # the caller's occurrence loop leaves them out from now on
+                self.spent_join_keys.update(k for k in spent_keys if k is not None)
         if not found:
             return None
 
@@ -2656,6 +2824,8 @@ class SemanticRuleEvaluator:
             text = f"step {i + 1}: {described}"
             if need > 1:
                 text += f" (at least {need})"
+            if chosen[i] and all(c[0] is None for c in chosen[i]):
+                text += " (present, time not recorded)"
             cond_strs.append(text)
         if len(steps) > 1:
             cond_strs.append("in this order" if ordered else "in any order")
@@ -2687,6 +2857,8 @@ class SemanticRuleEvaluator:
             if rule.rule_type == 'sequence':
                 return self._evaluate_sequence_rule(identity_data, rule)
         except Exception as e:
+            if getattr(self, 'raise_rule_errors', False):
+                raise
             logger.error(
                 f"Error evaluating advanced rule '{rule.rule_id}' "
                 f"(type={rule.rule_type}): {e}", exc_info=True)

@@ -41,6 +41,23 @@ import subprocess
 # Configure logging
 logger = logging.getLogger(__name__)
 
+
+def _source_read():
+    """Crow-Claw's shared reader (Artifacts_Collectors/crow_claw/core/
+    source_read.py), or None in a tree without Crow-Claw. Imported on first
+    use: the first call loads the crow_claw.core package."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:
+        try:
+            from crow_claw.core import source_read
+        except ImportError:
+            logger.warning("Crow-Claw's source_read is not available: file "
+                           "signatures are read without holding the files' "
+                           "access time")
+            return None
+    return source_read
+
 # Comprehensive file signature database for forensic analysis
 FILE_SIGNATURES = {
     # Microsoft Office and document formats
@@ -549,29 +566,34 @@ class FileSignatureDetector:
             # Read more data for better detection (up to 512 bytes for complex signatures)
             read_size = min(512, file_size)
             file_data = None
-            
-            # Try multiple methods to read the file
-            # Method 1: Try Windows API method
-            try:
-                file_data = self._read_file_with_windows_api(file_path, max_bytes=read_size)
-            except Exception as e:
-                logger.debug(f"Windows API read failed: {e}")
-            
-            # Method 2: Fallback to standard Python file reading
-            if not file_data:
+
+            # The header is read through Crow-Claw's shared reader, with the
+            # file's last-access time held: a $R is evidence, and a PowerShell
+            # ReadAllBytes (the whole file) or a plain open() of it stamped
+            # its access time (D152-FIX2, the Recycle Bin gap). CreateFileW
+            # takes a path with '$' as it is, which the PowerShell route was
+            # there for. A file the helper cannot open is not read another
+            # way: every other way is a plain handle on the evidence.
+            reader = _source_read()
+            if reader is not None:
+                try:
+                    file_data = reader.read_source(file_path, read_size)
+                except OSError as e:
+                    logger.debug("Read through the shared reader failed for %s: %s",
+                                 os.path.basename(file_path), type(e).__name__)
+            else:
+                # A tree without Crow-Claw: the plain reads, as before.
                 try:
                     with open(file_path, 'rb') as f:
                         file_data = f.read(read_size)
                 except Exception as e:
                     logger.debug(f"Standard file read failed: {e}")
-            
-            # Method 3: Try PowerShell method as last resort
-            if not file_data:
-                try:
-                    file_data = self._read_file_with_powershell(file_path, max_bytes=read_size)
-                except Exception as e:
-                    logger.debug(f"PowerShell read failed: {e}")
-            
+                if not file_data:
+                    try:
+                        file_data = self._read_file_with_powershell(file_path, max_bytes=read_size)
+                    except Exception as e:
+                        logger.debug(f"PowerShell read failed: {e}")
+
             if not file_data:
                 return "Cannot read file", ""
             
@@ -723,25 +745,6 @@ class FileSignatureDetector:
             
         except Exception as e:
             logger.warning(f"Failed to initialize Windows API: {e}")
-    
-    def _read_file_with_windows_api(self, file_path: str, max_bytes: int = None) -> Optional[bytes]:
-        """
-        Read file using Windows API to handle special characters in paths.
-        
-        Args:
-            file_path (str): Path to the file to read
-            max_bytes (int, optional): Maximum bytes to read. If None, reads entire file.
-            
-        Returns:
-            Optional[bytes]: File content or None if failed
-        """
-        try:
-            # Use PowerShell as fallback since Windows API is complex with $ characters
-            return self._read_file_with_powershell(file_path, max_bytes)
-                
-        except Exception as e:
-            logger.error(f"Windows API read failed for {os.path.basename(file_path)}: {e}")
-            return None
     
     def _read_file_with_powershell(self, file_path: str, max_bytes: int = None) -> Optional[bytes]:
         """

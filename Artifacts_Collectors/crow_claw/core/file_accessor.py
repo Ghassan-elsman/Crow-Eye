@@ -15,6 +15,7 @@ from .access_strategy import FileAccessStrategy
 from .access_result import AccessResult
 from .lock_detection import classify_error_as_transient, get_lock_info
 from .error_classifier import ErrorClassifier, ErrorAction
+from .source_read import error_words as _error_words, scrub_paths as _scrub_paths
 
 
 # Windows error codes for transient errors
@@ -246,9 +247,12 @@ class FileAccessor:
                                     "being used by another process" in error_lower or \
                                     "lock violation" in error_lower
                         
+                        # A rung words an exception by its class (D152-FIX2
+                        # M1): "PermissionError: Access is denied (WinError 5)".
                         is_access_denied = "winerror 5" in error_lower or \
                                           "access is denied" in error_lower or \
-                                          "permission denied" in error_lower
+                                          "permission denied" in error_lower or \
+                                          "permissionerror" in error_lower
                         
                         if is_locked or is_access_denied:
                             locked_file_detected = True
@@ -267,7 +271,7 @@ class FileAccessor:
                         
                 except Exception as e:
                     # Handle unexpected exceptions during strategy execution
-                    error_msg = f"Unexpected error in {strategy_name}: {str(e)}"
+                    error_msg = f"Unexpected error in {strategy_name}: {_error_words(e)}"
                     self._report_progress(f"[FILE_ACCESSOR] EXCEPTION: {error_msg}")
                     attempts.append(AccessResult(
                         success=False,
@@ -359,13 +363,15 @@ class FileAccessor:
             ErrorClassification object
         """
         # Try to reconstruct an exception from the error message
-        # This is a best-effort approach for error messages
-        if "permission denied" in error_msg.lower():
+        # This is a best-effort approach for error messages. A rung names
+        # the exception's class (source_read.error_words).
+        lower = error_msg.lower()
+        if "permission denied" in lower or "permissionerror" in lower:
             return self.error_classifier.classify_error(
                 PermissionError(error_msg),
                 context
             )
-        elif "file not found" in error_msg.lower():
+        elif "file not found" in lower or "filenotfounderror" in lower:
             return self.error_classifier.classify_error(
                 FileNotFoundError(error_msg),
                 context
@@ -401,8 +407,11 @@ class FileAccessor:
         Returns:
             Actionable error message with specific guidance
         """
-        # Build a detailed error message
-        error_parts = [f"Failed to collect '{file_path}'"]
+        # Build a detailed error message. It names no path: the collector
+        # stores it behind its own "Failed to collect <source>: " prefix, in
+        # the errors and the custody record, and the source's path is already
+        # there (D152-FIX2 M1). Every rung's own error names none either.
+        error_parts = ["Every access method failed"]
         
         # Add information about what was tried
         if attempts:
@@ -418,7 +427,8 @@ class FileAccessor:
         if last_error:
             error_lower = last_error.lower()
             
-            if "permission denied" in error_lower or "access denied" in error_lower:
+            if "permission denied" in error_lower or "access denied" in error_lower or \
+                    "permissionerror" in error_lower:
                 if not self.is_admin:
                     error_parts.append("ACTION REQUIRED: Run Crow-Claw as Administrator to access this file")
                 else:
@@ -446,7 +456,8 @@ class FileAccessor:
                 elif not self.is_admin:
                     error_parts.append("TIP: Running as Administrator enables VSS access for locked files")
             
-            elif "file not found" in error_lower or "path not found" in error_lower:
+            elif "file not found" in error_lower or "path not found" in error_lower or \
+                    "filenotfounderror" in error_lower:
                 error_parts.append("ACTION REQUIRED: Verify the file path exists on this system")
                 error_parts.append(f"This artifact may not be present on this Windows version")
             
@@ -486,7 +497,9 @@ class FileAccessor:
             success=False,
             source_path=file_path,
             dest_path=dest_path,
-            error=error_message,
+            # A classifier's message quotes str() of the exception; no path
+            # leaves the ladder in the error (D152-FIX2 M1).
+            error=_scrub_paths(error_message),
             attempts=attempts,
             status="failed"
         )

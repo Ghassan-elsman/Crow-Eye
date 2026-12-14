@@ -31,6 +31,8 @@ ADMIN_NEEDS = {
     "browser": ("partial", "other users' browser profiles need elevation"),
     "recyclebin": ("partial", "other users' Recycle Bin folders need elevation"),
     "ai_agents": ("partial", "other users' AI agent session records need elevation"),
+    "processes": ("partial", "other users' and system processes' command lines, tokens and "
+                             "modules need elevation"),
 }
 
 ENV_NO_SELF_ELEVATE = "CROWEYE_NO_SELF_ELEVATE"

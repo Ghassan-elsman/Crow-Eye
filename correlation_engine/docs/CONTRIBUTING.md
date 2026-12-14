@@ -643,7 +643,7 @@ Fixes #123
 
 - **GitHub Issues**: Bug reports, feature requests
 - **Pull Requests**: Code contributions
-- **Email**: ghassanelsman@gmail.com for direct contact
+- **Email**: contribution@Crow-Eye.com for direct contact
 
 ### Getting Help
 
@@ -709,7 +709,7 @@ Thank you for contributing to Crow-Eye Correlation Engine!
 ## Contact
 
 **Project Maintainer**: Ghassan Elsman  
-**Email**: ghassanelsman@gmail.com  
+**Email**: contribution@Crow-Eye.com  
 **Website**: [https://crow-eye.com/](https://crow-eye.com/)
 
 ---

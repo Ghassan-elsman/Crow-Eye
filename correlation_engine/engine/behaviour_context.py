@@ -1,7 +1,7 @@
 """
 Behaviour context for the Time and Identity engines.
 
-UBA turns artifact rows into behaviour events - "Ghass ran X", "files were
+UBA turns artifact rows into behaviour events - "analyst ran X", "files were
 copied into Documents", "a USB storage drive was connected" - each with the
 person it belongs to and the artifact rows it rests on. Two things follow for
 the engines that correlate the artifacts themselves:
@@ -10,7 +10,7 @@ the engines that correlate the artifacts themselves:
   artifact row, so a Prefetch row and the program_run event UBA made from it
   are one fact, not two. A feather of the Behaviour type is therefore CONTEXT:
   it never counts toward a Wing's corroboration floor and never moves the
-  weighted score (Ghassan, 2026-10-31).
+  weighted score.
 * What it adds is who and what: for each match, the people and activities UBA
   recorded for the same program or file around the same time. That is the
   match's ``behaviour_context``, attached after the engine has written its
@@ -177,14 +177,18 @@ class BehaviourIndex:
                     found[ev["event_id"]] = ev
         if not found:
             return None
+        from uba.engine.models import ACTOR_SYSTEM, ACTOR_USER, actor_type_key
         people = Counter()
         names = {}
         acts: Dict[str, Dict[str, Any]] = {}
         for ev in found.values():
             # A person is a user account or a system account. UBA names the
             # PROGRAM as the actor of an event no account is recorded for
-            # (a Prefetch run: actor_type "Application"), which is not a who.
-            if ev["actor_type"] in ("User", "System") and (ev["sid"] or ev["name"]):
+            # (a Prefetch run: an Application row), which is not a who. The
+            # kind is read through the one normaliser (round UBA-R2, revision
+            # 14, F8): ' user ' is a User, 'system' + U+001C is nobody.
+            kind = actor_type_key(ev["actor_type"])
+            if kind in (ACTOR_USER, ACTOR_SYSTEM) and (ev["sid"] or ev["name"]):
                 who = ev["sid"] or ev["name"]
             else:
                 who = "(no account recorded)"
@@ -211,6 +215,20 @@ class BehaviourIndex:
 
 
 # ------------------------------------------------------ attach to the results --
+def _report(progress, done, total) -> None:
+    try:
+        progress(done, total)
+    except Exception:                    # progress never breaks the attach
+        pass
+
+
+def _asked(cancel) -> bool:
+    try:
+        return bool(cancel())
+    except Exception:                    # a broken check never stops the attach
+        return False
+
+
 def ensure_column(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(matches)")}
     if "behaviour_context" not in cols:
@@ -219,9 +237,14 @@ def ensure_column(conn: sqlite3.Connection) -> None:
 
 def attach_to_execution(db_path: str, execution_id: int, index: "BehaviourIndex",
                         result_ids: Optional[Iterable[int]] = None,
-                        margin_minutes: int = DEFAULT_MARGIN_MINUTES) -> Dict[str, int]:
+                        margin_minutes: int = DEFAULT_MARGIN_MINUTES,
+                        progress=None, cancel=None) -> Dict[str, int]:
     """Write each match's behaviour context. Matches of ``result_ids`` (one
-    Wing's results) or of the whole execution. Returns counts."""
+    Wing's results) or of the whole execution. Returns counts.
+    ``progress(done, total)`` hears the matches done, every 500 and at the
+    end (the run's bar, D152-CEBAR3). ``cancel()``, asked every 500 matches,
+    stops it there: the contexts found so far are written, and the counts
+    say ``cancelled`` (D152-FREEZE)."""
     stats = {"matches": 0, "with_context": 0}
     if index is None or not db_path or not os.path.exists(db_path):
         return stats
@@ -238,14 +261,23 @@ def attach_to_execution(db_path: str, execution_id: int, index: "BehaviourIndex"
             "SELECT match_id, matched_application, matched_file_path, timestamp, "
             "anchor_start_time, anchor_end_time FROM matches WHERE " + where, params).fetchall()
         updates = []
+        total = len(rows)
         for match_id, app, path, ts, a_start, a_end in rows:
             stats["matches"] += 1
             ctx = index.context(app, path, a_start or ts, a_end or a_start or ts, margin_minutes)
             if ctx:
                 stats["with_context"] += 1
                 updates.append((json.dumps(ctx, sort_keys=True), match_id))
+            if stats["matches"] % 500 == 0:
+                if progress is not None:
+                    _report(progress, stats["matches"], total)
+                if cancel is not None and _asked(cancel):
+                    stats["cancelled"] = True
+                    break
         conn.executemany("UPDATE matches SET behaviour_context = ? WHERE match_id = ?", updates)
         conn.commit()
+        if progress is not None and not stats.get("cancelled"):
+            _report(progress, total, total)
     finally:
         conn.close()
     return stats

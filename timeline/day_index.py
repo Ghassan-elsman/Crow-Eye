@@ -11,9 +11,9 @@ then a lookup: 0.03 s for the same 67,092 rows.
 
 The map lives beside the case, ``<case>/Timeline/day_index.db``, the way the
 UBA keeps ``<case>/UBA/uba_events.db``: nothing is written into the parsers'
-databases. It is stamped with the source database's size and mtime (and its
-WAL's), and a stamp that no longer matches is never read: a re-parse that
-changes the table rebuilds it.
+databases. It is stamped with the source database's signature
+(utils/case_cache.db_signature), and a stamp that no longer matches is never
+read: a re-parse that changes the table rebuilds it.
 
 Days are whole UTC days numbered from 1970-01-01. A window that is part of a
 day gets that day's rows, and the caller keeps the ones whose times fall in
@@ -60,19 +60,18 @@ def day_number(text):
 def _uri(path, mode=None):
     """A SQLite URI for a file path: percent-encoded, so a space or a '#' in
     a case folder's name cannot cut the path short."""
-    from urllib.request import pathname2url
-    uri = "file:" + pathname2url(os.path.abspath(path))
+    from utils.evidence_db import file_uri    # a network share too (D152-PERF2 F1)
+    uri = file_uri(path)
     return uri + ("?mode=%s" % mode if mode else "")
 
 
 def _sig(path):
-    # Size only. A re-parse grows the source database; merely opening and
-    # reading the case bumps mtime and the -wal file (a loader checkpoints the
-    # WAL on close), which used to rebuild the day index on every open.
-    try:
-        return [os.stat(path).st_size]
-    except OSError:
-        return [0]
+    # utils/case_cache.db_signature: every committed write changes it (one
+    # that fits in an existing page too, in the -wal or checkpointed); a read
+    # does not. Size alone served the old map after a same-size re-parse;
+    # mtime and the -wal's mtime moved on every read.
+    from utils.case_cache import db_signature
+    return db_signature(path) or [0]
 
 
 def _stamp(source_db, table, columns):
@@ -141,7 +140,12 @@ def build(artifacts_dir, source_db, table, columns):
                       "cache_size=-200000"):
                 conn.execute("PRAGMA " + p)
             conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-            conn.execute("ATTACH DATABASE ? AS src", (_uri(source_db, "ro"),))
+            # the source read-only and, in WAL mode with nothing in its -wal and
+            # no parse running, immutable: no -wal or -shm made beside the
+            # evidence (D152-PERF2). A write during the scan is caught by the
+            # stamp, taken before it (below): the map is not used, and rebuilt
+            from utils import evidence_db
+            conn.execute("ATTACH DATABASE ? AS src", (evidence_db.immutable_uri(source_db),))
             cases = " ".join('WHEN %d THEN "%s"' % (i + 1, c) for i, c in enumerate(columns))
             picks = ",".join("(%d)" % (i + 1) for i in range(len(columns)))
             conn.execute("DROP TABLE IF EXISTS temp.raw")
@@ -175,7 +179,8 @@ def build_in_background(artifacts_dir, source_db, table, columns):
     if tag in _BUILDING or ready(artifacts_dir, source_db, table, columns):
         return False
     try:
-        conn = sqlite3.connect(_uri(source_db, "ro"), uri=True)
+        from utils import evidence_db
+        conn = evidence_db.connect(source_db)          # read-only (D152-PERF2)
         try:
             top = conn.execute('SELECT MAX(rowid) FROM "%s"' % table).fetchone()[0] or 0
         finally:

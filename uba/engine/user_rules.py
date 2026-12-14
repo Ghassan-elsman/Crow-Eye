@@ -33,7 +33,7 @@ A rule as stored::
                  "actor": {"mode": "hive_owner", "column": ""},
                  "app": "executable_name"},
      "aggregation": {"mode": "none"},
-     "author": {"created_by": "human", "name": "Ghass"},
+     "author": {"created_by": "human", "name": "analyst"},
      "created_utc": "2026-10-26 18:00:00", "updated_utc": "...", "version": 1}
 
 Validation lives in ``rule_loader.validate_user_rule``; the checks that need
@@ -124,12 +124,14 @@ def read_file(path: Optional[str] = None) -> dict:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError) as e:
-        logger.error("UBA: your behaviour rules file %s cannot be read: %s", path, e)
+        # the error's type only, never the file's path (it lies under the
+        # analyst's profile) nor the error's text (round UBA-R3, revision 9, L3)
+        logger.error("UBA: your behaviour rules file cannot be read (%s)", type(e).__name__)
         return {"version": FILE_VERSION, "rules": [], "error": str(e)}
     if isinstance(data, list):              # a bare list (an export) is accepted
         data = {"version": FILE_VERSION, "rules": data}
     if not isinstance(data, dict) or not isinstance(data.get("rules", []), list):
-        logger.error("UBA: your behaviour rules file %s has no 'rules' list", path)
+        logger.error("UBA: your behaviour rules file has no 'rules' list")
         return {"version": FILE_VERSION, "rules": [], "error": "no 'rules' list"}
     data.setdefault("version", FILE_VERSION)
     data["rules"] = [r for r in data.get("rules") or [] if isinstance(r, dict)]
@@ -156,7 +158,7 @@ def _write_file(data: dict, path: Optional[str] = None) -> bool:
         os.replace(tmp, path)
         return True
     except OSError as e:
-        logger.error("UBA: your behaviour rules could not be saved to %s: %s", path, e)
+        logger.error("UBA: your behaviour rules could not be saved (%s)", type(e).__name__)
         return False
 
 

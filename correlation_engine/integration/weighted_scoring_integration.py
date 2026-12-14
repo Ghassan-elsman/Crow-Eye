@@ -188,7 +188,10 @@ class WeightedScoringIntegration(IScoringIntegration):
                 
                 # Replace case_id placeholder
                 storage_path = storage_path_template.format(case_id=case_id)
-                case_config_path = Path(storage_path)
+                # Under the configs folder, never the working folder.
+                from ..config.config_manager import resolve_case_storage_path
+                case_config_path = resolve_case_storage_path(
+                    storage_path, getattr(self.config_manager, "config_dir", None))
                 
                 if case_config_path.exists():
                     # Load case-specific configuration
@@ -729,7 +732,10 @@ class WeightedScoringIntegration(IScoringIntegration):
                 
                 # Replace case_id placeholder
                 storage_path = storage_path_template.format(case_id=case_id)
-                case_config_path = Path(storage_path)
+                # Under the configs folder, never the working folder.
+                from ..config.config_manager import resolve_case_storage_path
+                case_config_path = resolve_case_storage_path(
+                    storage_path, getattr(self.config_manager, "config_dir", None))
                 
                 # Ensure directory exists
                 case_config_path.parent.mkdir(parents=True, exist_ok=True)

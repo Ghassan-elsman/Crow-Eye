@@ -36,7 +36,10 @@ Severity is ONE palette, UBA's (routine / notable / suspicious / critical):
 a hit is coloured by its ``uba_severity`` when stored, else its correlation
 severity mapped (info -> routine, low / medium -> notable, high ->
 suspicious, critical -> critical). Red means urgent only; "not evaluated" and
-"no data" are grey.
+"no data" are grey. A signal Wing's hit (round CE48-4) stores its signal
+grade - its correlation severity mapped - as its ``uba_severity``, so it is
+coloured as the Signals tab colours its alert, and its detail row reads
+"Severity (signal grade)", not "UBA severity".
 
 Headless parts (load_behaviour_runs, hit_order, display_severity and the
 initial-filter builders) need no QApplication, so they are tested directly.
@@ -283,6 +286,15 @@ OUTCOME_TONE = {"hits": "accent", "none": "neutral", "partial": "neutral",
                 "not_evaluated": "neutral", "failed": "warn", "cancelled": "neutral"}
 
 
+def _superseded_execution(db, execution_id) -> bool:
+    """True when every results row of the execution is SUPERSEDED."""
+    try:
+        rows = db._rows_as_dicts("SELECT status FROM results WHERE execution_id = ?", (execution_id,))
+    except Exception:
+        return False
+    return bool(rows) and all(str(r.get("status") or "").upper() == "SUPERSEDED" for r in rows)
+
+
 def load_behaviour_runs(database_path: str, execution_ids) -> Dict[str, Any]:
     """Everything the view shows, read once. A live run gives each Wing its
     own execution, sharing a run_group_id: every Behavioural execution of
@@ -313,6 +325,9 @@ def load_behaviour_runs(database_path: str, execution_ids) -> Dict[str, Any]:
                     if sib["execution_id"] not in ids:
                         ids.append(sib["execution_id"])
         ids.sort()
+        # A stopped Wing's partial run that a Resume ran again from its start
+        # (its results SUPERSEDED) is not shown beside the run that replaced it
+        ids = [eid for eid in ids if not _superseded_execution(db, eid)]
         model["execution_ids"] = ids
         people: Dict[str, Dict[str, Any]] = {}
         for eid in ids:
@@ -363,6 +378,18 @@ def load_behaviour_runs(database_path: str, execution_ids) -> Dict[str, Any]:
                     "not_evaluated": info.get("not_evaluated") or {},
                     "notes": [str(n) for n in (info.get("notes") or []) if n],
                 })
+        # A signal Wing's hit (round CE48-4) is shown in its signal grade,
+        # which the engine stores as its uba_severity: the hits an alert
+        # rests on, and an earlier run's hits of a Wing that raised alerts
+        # whose stored grade is the alert's own severity mapped.
+        signal_hit_ids, signal_wings = set(), set()
+        for a in db.get_signal_alerts():
+            signal_hit_ids.update(int(i) for i in a.get("hit_ids") or [] if i is not None)
+            signal_wings.update(a.get("wing_ids") or [])
+        for h in model["hits"]:
+            h["_signal"] = h.get("hit_id") in signal_hit_ids or (
+                h.get("wing_id") in signal_wings
+                and h.get("uba_severity") == CORRELATION_TO_UBA.get(h.get("severity")))
         # A hit's person is always listed, even with no actor row for it.
         for h in model["hits"]:
             sid = h.get("actor_sid") or ""
@@ -396,6 +423,7 @@ _STAMP_WORDS = {
     "rules_count": "the UBA rules changed", "engine_code": "the UBA engine was updated",
     "disabled_hash": "UBA rules were switched on or off",
     "user_rules_hash": "your behaviour rules changed", "format": "the store format changed",
+    "work_kinds_hash": "the work kinds changed",
     "no store": "there is no stored analysis",
 }
 
@@ -1085,7 +1113,8 @@ class BehaviourResultsView(QWidget):
         item.setTextAlignment(2, Qt.AlignCenter)
         item.setToolTip(0, "Steps %s. %s" % (ORDER_TEXT[h["_order"]], h.get("note") or ""))
         item.setToolTip(1, step_summary(h))
-        item.setToolTip(2, "UBA severity %s; Wing alert %s (correlation scale)" % (
+        item.setToolTip(2, "%s %s; Wing alert %s (correlation scale)" % (
+            "Signal grade" if h.get("_signal") else "UBA severity",
             h.get("uba_severity") or "(none)", h.get("severity") or "(none)"))
         return item
 
@@ -1354,7 +1383,10 @@ class BehaviourResultsView(QWidget):
             ("Rule id / type", "%s  /  %s" % (h.get("rule") or "-", h.get("rule_type") or "-")),
             ("Steps", ORDER_TEXT[h["_order"]] + (", " + _within(h) if _within(h) else "")),
             ("Severity (Wing alert, correlation scale)", h.get("severity") or "-"),
-            ("UBA severity", h.get("uba_severity") or "-"),
+            # a signal hit's stored grade is the signal's, not its rows' UBA
+            # severity (round CE48-4, review L-a)
+            ("Severity (signal grade)" if h.get("_signal") else "UBA severity",
+             h.get("uba_severity") or "-"),
             ("ATT&CK technique", tech),
             ("ATT&CK tactic", tactic),
             ("First (UTC)", h.get("first_ts") or "-"),

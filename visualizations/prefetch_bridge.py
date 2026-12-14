@@ -25,6 +25,8 @@ from visualizations.insights import (insight as _insight,
                                        subject as _subject)
 import time
 import sqlite3
+
+from utils import evidence_db
 import logging
 from typing import List, Dict, Optional
 
@@ -128,7 +130,8 @@ class PrefetchBridge(AsyncBridge):
             return []
         for attempt in range(3):
             try:
-                conn = sqlite3.connect(p)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                conn = evidence_db.connect(p)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute(sql, params)

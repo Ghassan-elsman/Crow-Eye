@@ -367,6 +367,17 @@ def preflight_image(paths: Sequence[str]) -> ImagePreflight:
                     image=image))
             if "image_no_stored_hash" in integrity["problems"]:
                 issues.append(make_issue("image_no_stored_hash", image=image))
+            if "missing_segments" in integrity["problems"] and \
+                    not any(i.code == "missing_segments" for i in issues):
+                issues.append(make_issue(
+                    "missing_segments", "No segment of %s ends the set: its last segment(s) are "
+                    "missing." % image, image=image))
+            if "image_corrupted" in integrity["problems"]:
+                bad = integrity.get("corrupt_chunks") or {}
+                what = ("%d chunk(s) fail their checksum (first: %s)" % (
+                    len(bad), next(iter(bad.values()))) if bad else
+                    "; ".join(integrity.get("damaged_segments") or []) or "damaged segments")
+                issues.append(make_issue("image_corrupted", what, image=image))
         except Exception as exc:
             logger.debug("integrity check skipped: %s", exc)
     return ImagePreflight(paths, sniff, seg, total, issues, integrity)

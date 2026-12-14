@@ -193,7 +193,7 @@ def _full(vol, rec, seq, fn, path, *, reason=None, t=None, un=None, parent=None,
 
 
 class TestMftUsnBridgeRealShape(unittest.TestCase):
-    """Shaped like the 7.10.2026 case the dashboard was rebuilt against."""
+    """Shaped like the large test case the dashboard was rebuilt against."""
 
     @classmethod
     def setUpClass(cls):

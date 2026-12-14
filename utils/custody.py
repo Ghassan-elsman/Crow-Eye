@@ -42,6 +42,7 @@ import datetime as _dt
 import getpass
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -55,6 +56,7 @@ _LOCK = threading.RLock()
 _ACTIVE = None            # the most recently opened run (see active())
 _OPEN = {}                # run_id -> open CustodyRecord, this process
 _THREAD = threading.local()
+_LOGGER = logging.getLogger(__name__)
 
 CHUNK = 1024 * 1024
 
@@ -78,12 +80,123 @@ def _utc_from_epoch(ts):
         return None
 
 
+def _source_read():
+    """Crow-Claw's shared reader (Artifacts_Collectors/crow_claw/core/
+    source_read.py), or None when neither import name loads. Imported on first
+    use: the first call loads the crow_claw.core package."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:
+        try:
+            from crow_claw.core import source_read
+        except ImportError:
+            return None
+    return source_read
+
+
+# Files already warned about reading plainly (below): once per file per
+# process, bounded, so a broken build does not bury the log.
+_PLAIN_SAID = {}
+_PLAIN_SAID_MAX = 4096
+
+
+def _open_for_hash(path):
+    """`path` opened through Crow-Claw's shared reader
+    (Artifacts_Collectors/crow_claw/core/source_read.py), its last-access
+    time held: hashing a live source for the inventory or `add_source` must
+    not stamp the evidence (D152-FIX D1). Imported on first use. Only a tree
+    that does not carry Crow-Claw at all reads it plainly - and never
+    silently (D152-FIX2 L4): the log says the access time is not held, and
+    so does the record open at the time."""
+    reader = _source_read()
+    if reader is not None:
+        _hook_hold_refused(reader)
+        return reader.open_source(path)
+    name = os.fsdecode(os.fspath(path))
+    with _LOCK:
+        first = name not in _PLAIN_SAID
+        if first:
+            if len(_PLAIN_SAID) >= _PLAIN_SAID_MAX:
+                _PLAIN_SAID.clear()
+            _PLAIN_SAID[name] = True
+    if first:
+        _LOGGER.warning("Crow-Claw's read helper (crow_claw source_read) could not be "
+                        "imported: %s is hashed through a plain handle, without holding "
+                        "its last-access time", name)
+    _note_hold_refused(name, "Crow-Claw's read helper (source_read) is not in this build")
+    return open(path, "rb")
+
+
+def _note_hold_refused(path, why):
+    """The record open at this moment notes a file whose last-access time
+    could not be held, in every run that reads it (D152-FIX2 L5): source_read
+    logs it once per process, which said nothing to a second collection in the
+    same session. Once per file per run. Never raises."""
+    try:
+        rec = active()
+        if rec is not None:
+            rec.warn("Last-access time could not be held for %s (%s): reading it may "
+                     "have updated it." % (path, why))
+    except Exception:
+        pass
+
+
+def _note_read_only_medium(volume, path=None):
+    """The record open at this moment notes a read-only (write-protected,
+    write-blocked) medium: ONE note for the volume in the run, and none for
+    each file (FIX2 rev 2 L-c). Its last-access times cannot change, so the
+    held open being refused there lost nothing. Never raises."""
+    try:
+        rec = active()
+        if rec is not None:
+            rec.warn("The evidence medium %s is read-only (write-protected or "
+                     "write-blocked): last-access times on it cannot change, so "
+                     "reading its files did not change them. Noted once for the "
+                     "volume in this run." % volume)
+    except Exception:
+        pass
+
+
+def _hook_hold_refused(reader):
+    """Register _note_hold_refused (and, for a read-only medium,
+    _note_read_only_medium) with a source_read module (each import name is
+    its own module object; adding it twice adds it once). Crow-Claw run on
+    its own has no custody and no hook: it only logs."""
+    try:
+        reader.add_hold_refused_hook(_note_hold_refused)
+    except Exception:
+        pass
+    try:
+        reader.add_read_only_hook(_note_read_only_medium)
+    except Exception:
+        pass
+
+
+def _hook_loaded_readers():
+    """The hook on the source_read this tree imports and on any other import
+    name of it already loaded, when a run opens: the run's reads are noted
+    whichever name its readers used. Never raises: a run is not refused for
+    it."""
+    try:
+        reader = _source_read()
+    except Exception:
+        reader = None
+    if reader is not None:
+        _hook_hold_refused(reader)
+    for name in ("Artifacts_Collectors.crow_claw.core.source_read",
+                 "crow_claw.core.source_read"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            _hook_hold_refused(mod)
+
+
 def sha256_file(path):
-    """(hex digest, bytes read), or (None, error text) when it cannot be read."""
+    """(hex digest, bytes read), or (None, error text) when it cannot be read.
+    Read through the shared reader, so the file's last-access time is kept."""
     h = hashlib.sha256()
     n = 0
     try:
-        with open(path, "rb") as fh:
+        with _open_for_hash(path) as fh:
             for chunk in iter(lambda: fh.read(CHUNK), b""):
                 h.update(chunk)
                 n += len(chunk)
@@ -142,10 +255,13 @@ def _os_build():
     return info
 
 
-_LIBRARIES = ("python-registry", "dissect.target", "dissect.regf", "dissect.ntfs",
-              "dissect.esedb", "dissect.evtx", "python-evtx", "pywin32", "PyQt5",
-              "libesedb-python", "pyesedb", "pyscca", "LnkParse3", "zstandard", "pyewf",
-              "libewf-python", "pytsk3")
+# Registry hives are read by crow_regf, Crow-Eye's own reader:
+# it ships inside the engine, so its version is the engine's.
+_LIBRARIES = ("dissect.esedb", "python-evtx", "pywin32", "PyQt5",
+              "libesedb-python", "pyesedb", "pyscca", "LnkParse3", "zstandard",
+              # the image chain's readers
+              "libewf-python", "libvhdi-python", "libvmdk-python", "libvsgpt-python",
+              "libfsntfs-python", "libfsfat-python", "libfsext-python", "pycdlib")
 
 
 def _environment():
@@ -347,14 +463,15 @@ class CustodyRecord:
     def add_source(self, source, copy=None, method="standard", times=None,
                    source_sha256=None, read_from=None, shadow_copy_id=None,
                    shadow_copy_created_utc=None, note=None, hash_source=True,
-                   copy_sha256=None):
+                   copy_sha256=None, extra=None):
         """Record one source file and, when it was copied, verify the copy.
 
         ``times`` should be ``file_times(source)`` taken BEFORE the copy; when
         it is not given it is read now. ``read_from`` is where the bytes really
         came from (the shadow-copy path for VSS); the source hash is taken from
         there when it is a stream, because the live file is the one that was
-        locked.
+        locked. ``extra``: further fields of the entry (e.g. the image volume an
+        image extraction read it from), written with it.
         """
         entry = {
             "source": source,
@@ -362,6 +479,9 @@ class CustodyRecord:
             "times": times if times is not None else file_times(source),
             "recorded_utc": _utc_now(),
         }
+        for k, v in (extra or {}).items():
+            if v is not None and k not in entry:
+                entry[k] = v
         if read_from and read_from != source:
             entry["read_from"] = read_from
         if shadow_copy_id:
@@ -558,10 +678,31 @@ class CustodyRecord:
         self._append("shadow_copies", {k: v for k, v in item.items() if v is not None})
 
     def warn(self, message):
+        """Note `message` once in the run. Looked up in a set kept beside the
+        list (FIX2 rev 2 L-c): a run that notes thousands of files must not
+        compare each note with every earlier one."""
         with self._lock:
-            if message in self.data["warnings"]:
-                return
-        self._append("warnings", message)
+            warnings = self.data["warnings"]
+            seen = getattr(self, "_warned", None)
+            if seen is None or seen[0] is not warnings or seen[1] != len(warnings):
+                # Built (again) from the list itself: one appended to directly,
+                # or replaced, is still read right.
+                kept = set()
+                for item in warnings:
+                    try:
+                        kept.add(item)
+                    except TypeError:
+                        pass
+                seen = self._warned = [warnings, len(warnings), kept]
+            try:
+                if message in seen[2]:
+                    return
+                seen[2].add(message)
+            except TypeError:                 # not hashable: compared as before
+                if message in warnings:
+                    return
+            self._append("warnings", message)
+            seen[1] = len(warnings)
 
     # --- the journal: one JSON line per entry, flushed as it is made -----------
     # A live parse runs in several processes. Each writes its entries to its own
@@ -1054,6 +1195,53 @@ def read_ledger(case_dir):
     return out
 
 
+# The kinds of run that read the computer they run on: a live parse (Parse
+# All, or one artifact: "live parse - <artifact>") and a Crow-Claw live
+# collection. Their "run started" lines say which computer a case's evidence
+# came from. "case opened", "settings changed" and offline or image runs are
+# written by whichever computer opened the case and say nothing about it.
+LIVE_RUN_KINDS = ("live parse", "crow-claw live collection")
+
+
+def is_live_run_kind(kind):
+    k = str(kind or "").strip().lower()
+    return k in LIVE_RUN_KINDS or k.startswith("live parse - ")
+
+
+def live_run_hosts(case_dir):
+    """The computers the case's live runs ran on, from the ledger's "run
+    started" lines: [] when the ledger records no live run. A live run whose
+    line holds no host is listed as "" (it cannot be shown to be this
+    computer). One entry per computer, compared without regard to case."""
+    hosts = {}
+    for e in read_ledger(case_dir):
+        if e.get("event") != "run started":
+            continue
+        if not is_live_run_kind((e.get("fields") or {}).get("kind")):
+            continue
+        host = str(e.get("host") or "").strip()
+        hosts.setdefault(host.lower(), host)
+    return sorted(hosts.values(), key=str.lower)
+
+
+def collected_on_this_computer(case_dir):
+    """True when the case records live runs and every one ran on this
+    computer (socket.gethostname(), without regard to case): only then may
+    this computer's own disk be read into the case as its evidence.
+
+    False when the ledger fails its own check (verify_ledger): a hand-edited
+    host, a damaged line or a run record that is gone says nothing a reader
+    can trust about where the case was collected."""
+    try:
+        if not verify_ledger(case_dir)["ok"]:
+            return False
+    except Exception:
+        return False
+    hosts = live_run_hosts(case_dir)
+    here = socket.gethostname().lower()
+    return bool(hosts) and all(h and h.lower() == here for h in hosts)
+
+
 def verify_ledger(case_dir):
     """Walk the chain and cross-check the run records against it.
 
@@ -1262,6 +1450,7 @@ def begin(case_dir, kind, options=None, output_dir=None, run_id=None, journal=Fa
     """
     global _ACTIVE
     install_process_hook()
+    _hook_loaded_readers()
     rec = CustodyRecord(case_dir, kind, options=options, output_dir=output_dir,
                         run_id=run_id, journal=journal)
     entry = ledger(rec.case_dir, "run started", run_id=rec.run_id, kind=kind,
@@ -1285,6 +1474,7 @@ def begin_fragment(case_dir, run_id, role="worker"):
     """In a worker process: report into the run ``run_id`` through a journal."""
     global _ACTIVE
     install_process_hook()
+    _hook_loaded_readers()
     frag = CustodyFragment(case_dir, run_id, role=role)
     with _LOCK:
         first = not _OPEN

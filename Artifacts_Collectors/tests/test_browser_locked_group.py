@@ -1,4 +1,4 @@
-"""Reading a browser database the browser is using (Sentinel 10.13, P1 and P3).
+"""Reading a browser database the browser is using.
 
 What a careless copy gets wrong:
 - the database is taken by a plain copy and its WAL a moment later by the
@@ -72,18 +72,21 @@ def test_a_sidecar_that_refuses_the_plain_copy_moves_the_whole_group(tmp_path, m
     src = str(tmp_path / "Login Data")
     keep = _wal_db(src)
     real_copy2 = shutil.copy2
+    real_plain = bc._shared_read_copy
     locked_rungs = []
 
-    def copy2(a, b, *k, **kw):
+    # The plain rung copies through the shared reader (D152-FIX D1):
+    # `_shared_read_copy` is its one call, so it is what refuses the WAL.
+    def plain(a, b):
         if str(a).endswith("-wal"):
             raise PermissionError(32, "in use")
-        return real_copy2(a, b, *k, **kw)
+        return real_plain(a, b)
 
     def locked(a, b):
         locked_rungs.append(os.path.basename(a))
         real_copy2(a, b)
         return True
-    monkeypatch.setattr(bc.shutil, "copy2", copy2)
+    monkeypatch.setattr(bc, "_shared_read_copy", plain)
     monkeypatch.setattr(bc, "_copy_locked", locked)
     try:
         dst = bc._copy_sqlite_with_sidecars(src, str(tmp_path))

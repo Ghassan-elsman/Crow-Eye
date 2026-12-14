@@ -7,11 +7,14 @@
 # - Compare data as JSON for DeviceCensus/UnknownSubkeys and text for other fields.
 # Original author: Maxim Suhanov
 
+import contextlib
 import ctypes
 import os
 from platform import system, version
 import sys
-from Registry import Registry
+# Crow-Eye's own hive reader, through its python-registry-shaped
+# adapter. It names the default value "" (winreg's name); see _match_key.
+from Artifacts_Collectors.crow_regf import Registry, remove_tree
 import sqlite3
 import hashlib
 import shutil
@@ -149,37 +152,86 @@ _DATE_ISO = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})"
 #
 # The other five date columns have nothing outside this window, so it costs
 # no real data. The raw string is kept either way.
+#
+# The upper end is the EVIDENCE's own time plus a year, never the clock of the
+# machine doing the parse: the entry key's LastWriteTime (when Windows wrote
+# the entry), the hive's own last-write time, or the EARLIER of the two when
+# both are usable - a key cannot be written after its hive, so a key time
+# beyond the hive's (damaged, or timestomped to 2600) must not lift the bound
+# and let a randomised stamp through as a date. A clock-based bound gave the
+# same hive different rows on different days - a randomised stamp a year and
+# a bit ahead was NULL one week and a date the next.
+#
+# A hive whose transaction logs were replayed is the exception: the replay
+# brings in keys written after the primary's base block, and does not move
+# the base block's Last Written field (a log entry carries no time), so that
+# field is stale. There a usable key time bounds its entry alone. Every bound
+# stops at the fixed ceiling below, so a key time in 2600 never lets a
+# randomised stamp through.
 _PLAUSIBLE_FROM = datetime(1990, 1, 1)
 _PLAUSIBLE_UNTIL_YEARS = 1
+# AmCache.hve did not exist before Windows 8 (2012). An evidence time before
+# this is a damaged or zeroed one (a zero FILETIME reads as 1601), not when
+# the entry was written.
+_AMCACHE_FROM = datetime(2012, 1, 1)
+# The last second a PE header's 32-bit TimeDateStamp can hold: the bound when
+# the evidence gives no usable time at all (a direct call, or an entry and
+# hive with no readable last-write), and the far-future cap on every other
+# bound. Fixed, so it too gives the same rows any day.
+_PLAUSIBLE_CEILING = datetime(2038, 1, 19, 3, 14, 7)
 
 
-_PLAUSIBLE_UNTIL = None
+def _usable_evidence_time(when):
+    """`when` (naive UTC) if it can anchor the bound, else None.
+
+    A zero FILETIME reads as 1601 and a damaged one can read as anything;
+    a time from before AmCache existed says nothing about when the evidence
+    was written.
+    """
+    if when is None or when < _AMCACHE_FROM:
+        return None
+    return when
 
 
-def _plausible_upper_bound():
-    """Now plus a year, computed once. NAIVE UTC, like every other timestamp
-    in the engine - a single tz-aware datetime compared against naive ones
+def _earliest_evidence_time(key_time, hive_time):
+    """The entry's evidence time: the earlier of its key's time and the
+    hive's own when both are usable, else whichever is (naive UTC, or None)."""
+    usable = [t for t in (_usable_evidence_time(key_time),
+                          _usable_evidence_time(hive_time)) if t is not None]
+    return min(usable) if usable else None
+
+
+def _plausible_upper_bound(evidence_time=None):
+    """The latest plausible date for evidence written at `evidence_time`.
+
+    `evidence_time` plus a year, never past the fixed ceiling; the ceiling
+    when there is no evidence time. NAIVE UTC, like every other timestamp in
+    the engine - a single tz-aware datetime compared against naive ones
     raises, and it is the kind of thing that empties a whole feather."""
-    global _PLAUSIBLE_UNTIL
-    if _PLAUSIBLE_UNTIL is None:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        _PLAUSIBLE_UNTIL = now.replace(year=now.year + _PLAUSIBLE_UNTIL_YEARS)
-    return _PLAUSIBLE_UNTIL
+    anchor = _usable_evidence_time(evidence_time)
+    if anchor is None:
+        return _PLAUSIBLE_CEILING
+    try:
+        bound = anchor.replace(year=anchor.year + _PLAUSIBLE_UNTIL_YEARS)
+    except ValueError:                        # 29 February + a year
+        bound = anchor.replace(year=anchor.year + _PLAUSIBLE_UNTIL_YEARS, day=28)
+    return min(bound, _PLAUSIBLE_CEILING)
 
 
-def _is_plausible(when):
+def _is_plausible(when, evidence_time=None):
     if when is None:
         return False
-    return _PLAUSIBLE_FROM <= when <= _plausible_upper_bound()
+    return _PLAUSIBLE_FROM <= when <= _plausible_upper_bound(evidence_time)
 
 
-def _parse_amcache_date(text):
+def _parse_amcache_date(text, evidence_time=None):
     """One of AmCache's text dates as a naive UTC datetime, or None.
 
     Returns None rather than guessing. `link_date` holds version strings on
     some rows - "2.3.8.0", "1.0.9188" - because the hive itself puts them
     there, and a normaliser that raised on those would take the whole parse
-    down with it.
+    down with it. `evidence_time` is when the entry was written (see
+    _plausible_upper_bound).
     """
     if text is None:
         return None
@@ -193,7 +245,7 @@ def _parse_amcache_date(text):
         hh, mm, ss = (int(m.group(4) or 0), int(m.group(5) or 0),
                       int(m.group(6) or 0))
         try:
-            return _plausible_or_none(datetime(y, mo, d, hh, mm, ss))
+            return _plausible_or_none(datetime(y, mo, d, hh, mm, ss), evidence_time)
         except ValueError:
             return None
 
@@ -213,16 +265,46 @@ def _parse_amcache_date(text):
     else:
         month, day = a, b                     # ambiguous; Windows writes MM/DD
     try:
-        return _plausible_or_none(datetime(y, month, day, hh, mm, ss))
+        return _plausible_or_none(datetime(y, month, day, hh, mm, ss), evidence_time)
     except ValueError:
         return None
 
 
-def _plausible_or_none(when):
-    return when if _is_plausible(when) else None
+def _hive_written_time(registry):
+    """The hive's own last-write time as naive UTC, or None.
+
+    The base block's Last Written field (offset 0x0C), else the root key's
+    LastWriteTime. Both come from the hive, so the same file always gives the
+    same answer. A live parse reads the NtSaveKeyEx snapshot, whose base block
+    is stamped when the snapshot was taken: on a live parse an entry with no
+    usable key time is bounded by the snapshot's save time plus a year (the
+    collection moment, which no entry in it can postdate).
+    """
+    candidates = []
+    try:
+        raw = int.from_bytes(bytes(registry.hive.buffer[0x0C:0x14]), "little")
+        if raw:
+            candidates.append(filetime_to_datetime(raw))
+    except Exception:
+        pass
+    try:
+        candidates.append(registry.root().timestamp())
+    except Exception:
+        pass
+    for when in candidates:
+        if when is not None and when.tzinfo is not None:
+            when = when.astimezone(timezone.utc).replace(tzinfo=None)
+        when = _usable_evidence_time(when)
+        if when is not None:
+            return when
+    return None
 
 
-def _parse_amcache_epoch(text):
+def _plausible_or_none(when, evidence_time=None):
+    return when if _is_plausible(when, evidence_time) else None
+
+
+def _parse_amcache_epoch(text, evidence_time=None):
     """Seconds since 1970 as a naive UTC datetime, or None if implausible."""
     if text is None:
         return None
@@ -235,16 +317,17 @@ def _parse_amcache_epoch(text):
     if not (631152000 <= seconds <= 2147483647):
         return None
     try:
-        return _plausible_or_none(datetime(1970, 1, 1) + timedelta(seconds=seconds))
+        return _plausible_or_none(datetime(1970, 1, 1) + timedelta(seconds=seconds),
+                                  evidence_time)
     except (OverflowError, OSError, ValueError):
         return None
 
 
 # Written out literally in AMCACHE_SCHEMAS below rather than referenced,
-# because Sentinel's extract-schema.js reads that dict as source text and
+# because a schema reader reads that dict as source text and
 # only understands a literal list - a name referenced there is a table it
 # never sees, and the CI gate stays green while ten tables go missing from
-# the fleet schema. Kept here as the definition the code compares against.
+# the schema it builds. Kept here as the definition the code compares against.
 NAME_VALUE_COLUMNS = ["entry", "name", "value", "key_last_write", "parsed_at"]
 
 # Subkeys stored one row per registry value rather than one row per entry.
@@ -766,16 +849,22 @@ class AmcacheParser:
         # When Windows last compacted the hive (the carve pass reads it);
         # recorded in AmcacheHiveState beside the route.
         self._reorganized_at = ""
+        # The hive's own last-write time (naive UTC), read when it is opened:
+        # what bounds an entry's dates when the entry key has no usable time.
+        self._hive_written = None
+        # True when the hive read had its transaction logs replayed: its base
+        # block's Last Written field then predates the replayed keys.
+        self._hive_replayed = False
         print("Loading Amcache.hve file...")
         sys.stdout.flush()  # Allow UI to process events
         
-        # For offline mode, use python-registry directly (no admin privileges needed)
+        # For offline mode, open the file with crow_regf (no admin privileges needed)
         # For live mode, use RegistryHivesLive (requires admin privileges)
         # Kept so the carve pass can get at the hive as a FILE; the live
         # path holds an open handle, which the allocator walk cannot read.
         self.hive_source = file_path
         if offline_mode:
-            self.handle = file_path  # python-registry can open file path directly
+            self.handle = file_path  # crow_regf opens the file path directly
             self.offline_mode = True
         else:
             self.handle = RegistryHivesLive().open_apphive_by_file(file_path)
@@ -790,7 +879,9 @@ class AmcacheParser:
 
     def _init_database(self):
         """Create normalized database tables based on AMCACHE_SCHEMAS if they don't exist."""
-        with sqlite3.connect(self.normalized_db_path) as conn:
+        # closing(): a connection used as a context manager commits but
+        # stays open, which kept amcache.db locked after the parse returned.
+        with contextlib.closing(sqlite3.connect(self.normalized_db_path)) as conn:
             cursor = conn.cursor()
             for table_name, fields in AMCACHE_SCHEMAS.items():
                 field_defs = ["id TEXT"]  # id not PRIMARY KEY to allow duplicates
@@ -875,8 +966,14 @@ class AmcacheParser:
 
         Returns the value, or None when the entry simply does not carry it.
         """
-        if field == "default_value" and "(default)" in data_json:
-            return data_json["(default)"]
+        if field == "default_value":
+            # The key's default value. crow_regf names it "" as winreg does;
+            # the reader before it named it "(default)", and rows stored then
+            # (UnknownSubkeys.data) still carry that name. Without the ""
+            # lookup the column came out NULL for every entry that has one.
+            for name in ("", "(default)"):
+                if name in data_json:
+                    return data_json[name]
 
         candidates = [
             field,
@@ -904,12 +1001,20 @@ class AmcacheParser:
         checked on the row as it will be STORED. The previous check compared
         the hive's value names (ProgramId) with the table's column names
         (program_id), never matched, and a second parse doubled every table.
+
+        The `<column>_utc` companions are left out of that fallback: they are
+        Crow-Eye's reading of a raw value already in the identity, and a
+        reading that changes (an empty one becoming a date) is not a new
+        version of the entry.
         """
         conn = self._connection()
         if key_last_write:
             return row_exists(conn, table_name, {"id": entry_id, "key_last_write": key_last_write})
+        derived = {c + "_utc" for c in (tuple(AMCACHE_DATE_COLUMNS.get(table_name, ()))
+                                        + tuple(AMCACHE_EPOCH_COLUMNS.get(table_name, ())))}
         ident = {"id": entry_id}
-        ident.update({f: values[f] for f in present if f not in ("parsed_at",)})
+        ident.update({f: values[f] for f in present
+                      if f not in ("parsed_at",) and f not in derived})
         return row_exists(conn, table_name, ident)
 
     def _check_entry_exists(self, table_name: str, entry_id: str,
@@ -940,6 +1045,26 @@ class AmcacheParser:
             if all(new_data.get(k) == existing.get(k) for k in new_data):
                 return True
         return False
+
+    def _evidence_time(self, key_last_write):
+        """When this entry was written: the earlier of its key's LastWriteTime
+        (as mapper formats it) and the hive's own last-write time, whichever
+        are usable; None when neither is.
+
+        In a replayed hive the base block's time is stale (see above), so a
+        usable key time stands alone; an entry with none still falls back to
+        the hive's time, the only evidence time it has."""
+        key_time = None
+        if key_last_write:
+            try:
+                key_time = datetime.strptime(str(key_last_write)[:19], "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                key_time = None
+        if getattr(self, "_hive_replayed", False):
+            usable = _usable_evidence_time(key_time)
+            if usable is not None:
+                return usable
+        return _earliest_evidence_time(key_time, getattr(self, "_hive_written", None))
 
     def _normalize_and_insert(self, table_name: str, entry_id: str,
                               data_json: Dict[str, Any],
@@ -994,12 +1119,14 @@ class AmcacheParser:
                 values[field] = str(v) if v is not None else None
 
         # ---- normalised timestamps, beside the raw string, never over it
+        # Bounded by when the evidence was written, never by today's clock.
+        evidence_time = self._evidence_time(key_last_write)
         for col in AMCACHE_DATE_COLUMNS.get(table_name, ()):
-            when = _parse_amcache_date(values.get(col))
+            when = _parse_amcache_date(values.get(col), evidence_time)
             values[col + "_utc"] = (format_forensic_timestamp(when)
                                     if when else None)
         for col in AMCACHE_EPOCH_COLUMNS.get(table_name, ()):
-            when = _parse_amcache_epoch(values.get(col))
+            when = _parse_amcache_epoch(values.get(col), evidence_time)
             values[col + "_utc"] = (format_forensic_timestamp(when)
                                     if when else None)
 
@@ -1395,7 +1522,7 @@ class AmcacheParser:
     def display_normalized_data(self):
         """Display normalized database contents in a tabular format."""
         print("[Amcache] Displaying normalized data...")
-        with sqlite3.connect(self.normalized_db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.normalized_db_path)) as conn:
             cursor = conn.cursor()
             tables = [table for table in AMCACHE_SCHEMAS.keys()]
             print("\n[Amcache] === NORMALIZED DATABASE TABLES ===\n")
@@ -1464,10 +1591,82 @@ class AmcacheParser:
         # the kernel currently holds it, which already includes everything the
         # logs would have applied.
         source = None
-        if isinstance(self.handle, (str, bytes, os.PathLike)):
-            source = self.handle
-            self.handle = registry_transaction_log.hive_for_reading(self.handle)
-        r = Registry.Registry(self.handle)
+        snapshot_dir = None
+        r = None
+        try:
+            if isinstance(self.handle, (str, bytes, os.PathLike)):
+                source = self.handle
+                self.handle = registry_transaction_log.hive_for_reading(self.handle)
+                r = Registry.Registry(self.handle)
+                # Replayed here, or by crow_regf itself when it opened the file.
+                recovery = registry_transaction_log.recovery_result_for(source)
+                self._hive_replayed = bool(
+                    (recovery is not None and recovery.recovered)
+                    or getattr(r.hive, "replayed", False))
+            else:
+                # crow_regf maps a FILE; the live route holds the NtSaveKeyEx
+                # export as an open handle. Its bytes go to a private file
+                # first, removed when the parse ends - also when the snapshot
+                # cannot be opened. Nothing to replay: the snapshot is the
+                # hive as the kernel holds it.
+                snapshot, snapshot_dir = self._snapshot_to_file()
+                # The export's own file is delete-on-close (written beside the
+                # working folder by RegistryHivesLive): closed now that its
+                # bytes are copied, so it does not sit there until exit.
+                try:
+                    self.handle.close()
+                except Exception:
+                    pass
+                r = Registry.Registry(snapshot, replay=False)
+            self._parse_open(r, search_key)
+        except BaseException:
+            # The error surfaces as it is; the database is not left open.
+            try:
+                self._close_connection()
+            except Exception:
+                pass
+            raise
+        finally:
+            if r is not None:
+                try:
+                    r.close()
+                except Exception:
+                    pass
+            if snapshot_dir:
+                remove_tree(snapshot_dir)
+        self.classify_program_association()
+        self.carve_deleted_entries()
+        self.record_hive_state(source)
+        self._close_connection()
+        if self.verify_hashes:
+            print("[Amcache] FileId re-hashed against disk on %d file(s); "
+                  "%d no longer match what AmCache recorded"
+                  % (self._hashes_checked, self._hashes_mismatched))
+        print("\n[Amcache] Processing complete.")
+
+    def _snapshot_to_file(self):
+        """(path, folder): the live export's bytes written to a private file."""
+        folder = tempfile.mkdtemp(prefix="amcache_live_")
+        path = os.path.join(folder, "Amcache.hve")
+        try:
+            self.handle.seek(0, 0)
+            with open(path, "wb") as out:
+                while True:
+                    chunk = self.handle.read(4 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    if self.handle.tell() >= getattr(self.handle, "max_size", float("inf")):
+                        break
+            self.handle.seek(0, 0)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return path, folder
+
+    def _parse_open(self, r, search_key):
+        """The walk over an opened hive (parse() opens and closes it)."""
+        self._hive_written = _hive_written_time(r)
         # Yield to UI before opening root
         sys.stdout.flush()
         root = r.open("Root")
@@ -1542,15 +1741,6 @@ class AmcacheParser:
                 # Allow UI to process events between batches
                 sys.stdout.flush()
             print()  # Newline after progress bar
-        self.classify_program_association()
-        self.carve_deleted_entries()
-        self.record_hive_state(source)
-        self._close_connection()
-        if self.verify_hashes:
-            print("[Amcache] FileId re-hashed against disk on %d file(s); "
-                  "%d no longer match what AmCache recorded"
-                  % (self._hashes_checked, self._hashes_mismatched))
-        print("\n[Amcache] Processing complete.")
 
     def mapper(self, key: Registry.RegistryKey, subkey_name: str) -> None:
         """Map registry key values to normalized database entries."""
@@ -1753,7 +1943,9 @@ def amcache_parser(case_path=None, offline_mode=False, windows_partition="C:"):
         import sqlite3
         total_records = 0
         try:
-            with sqlite3.connect(db_path) as conn:
+            # Closed, not only left to the context manager (which commits and
+            # keeps it open): amcache.db must be free once the parse returns.
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
                 cursor = conn.cursor()
                 # Get all table names
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")

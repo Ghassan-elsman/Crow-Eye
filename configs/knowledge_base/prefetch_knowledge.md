@@ -30,6 +30,10 @@ Crow-eye uses `Prefetch_claw.py` to parse Prefetch files.
 - `run_count`: Number of times executed
 - `file_path`: Full path to executable
 - `timestamp`: Parse time (NOT event time)
+- `recovered_beyond_valid_length`: 1 when the row was parsed from bytes recovered past the file's
+  NTFS valid data length (image extraction: the copy is zeros there and fails to parse, the .pf's
+  own clusters still hold it); 0 otherwise. Say so when citing such a row - the custody record
+  holds the SHA-256 of the recovered bytes.
 
 ## Database Schema
 Table: `prefetch_data`

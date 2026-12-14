@@ -17,6 +17,7 @@ from .anchor_choice import choose_anchor
 from .correlation_result import CorrelationResult, CorrelationMatch
 from .weighted_scoring import WeightedScoringEngine
 from .progress_tracking import ProgressTracker, ProgressListener, ProgressEvent, ProgressEventType, CorrelationProgressReporter, CorrelationStallMonitor, CorrelationStallException, OperationCancelledException
+from .progress_tracking import WINDOW_PROGRESS_THROTTLE_S
 from sys import intern
 from ..integration.semantic_mapping_integration import SemanticMappingIntegration, SemanticMappingStats
 from ..integration.weighted_scoring_integration import WeightedScoringIntegration
@@ -51,8 +52,74 @@ def _feathers_of_match(feather_records_json):
 # Rows read per batch while a feather streams (memory stays flat, cancel and
 # progress get a chance between batches).
 _FETCH_BATCH = 5000
+
+# The run's progress bar (D152-CEBAR). The log keeps its own cadence (a line
+# every 2 s while a feather loads, every 1 s while identities correlate); the
+# bar is told more often: every _BAR_EVERY_S, or every read batch when a batch
+# takes longer. ProgressTracker passes at most one WINDOW_PROGRESS event per
+# WINDOW_PROGRESS_THROTTLE_S (250 ms) and drops the rest, so this is set just
+# over it - none is made only to be dropped - and the bar hears about the run
+# about every 0.27 s. The phase's last N/N always passes.
+_BAR_EVERY_S = WINDOW_PROGRESS_THROTTLE_S + 0.02
+# How one wing's work is split on the bar: reading the feathers (shared between
+# them by file size - their row counts are only known as each is opened, and
+# counting them up front would read every feather twice), then correlating the
+# identities they hold. A fixed estimate, measured on the synthetic bar harness
+# (scratch, D152-CEBAR): reading took ~20% of an identity wing's time (10 s of
+# 49 s), correlating the rest.
+_LOAD_SHARE = 0.2
+# A big first read is most of its wing (D152-CEBAR4: 5.6M MFT/USN rows took
+# 7-8 min of the wing and moved the bar 1%): above _LOAD_SHARE_FROM bytes
+# of feather not read before, the reading share grows towards
+# _LOAD_SHARE_MAX, half way there 512 MB further on.
+_LOAD_SHARE_FROM = 64 * 1024 * 1024
+_LOAD_SHARE_MAX = 0.8
+_LOAD_SHARE_HALF = 512 * 1024 * 1024
+
+
+def _load_share_for(fresh_bytes):
+    """The share of a wing its reading takes, for `fresh_bytes` of feather
+    not read before: _LOAD_SHARE up to _LOAD_SHARE_FROM, then towards
+    _LOAD_SHARE_MAX."""
+    over = max(0.0, float(fresh_bytes) - _LOAD_SHARE_FROM)
+    return _LOAD_SHARE + (_LOAD_SHARE_MAX - _LOAD_SHARE) * over / (over + _LOAD_SHARE_HALF)
 # Keys the engine adds to a record; never part of a row's content.
 _INTERNAL_KEYS = ('_feather_id', '_table', '_sub_variant_key')
+
+# How often the long phases look at Stop, by the clock (D152-FREEZE). The
+# identities were checked every 15,000: at the 15-60 identities a second of a
+# 5.8M-row case that was minutes, and the window's Stop waited 53 s for the
+# engine to notice.
+_CANCEL_CHECK_S = 0.5
+# Rows merged into the identity index between two looks at the clock.
+_MERGE_CHECK_ROWS = 4096
+
+
+class _IdentityStopped(Exception):
+    """Stop arrived while one identity's anchors were being built: the
+    identity is left out and the wing pauses before it."""
+
+
+def _drain(container):
+    """Empty a large dict or list a piece at a time. Emptied in one call the
+    whole of it is freed in one go while the GIL is held - on a 5.8M-row case
+    that held the window still for seconds (D152-FREEZE); a Python loop lets
+    the window thread in between the pieces."""
+    if not container:
+        return
+    pop = container.popitem if isinstance(container, dict) else container.pop
+    while container:
+        pop()
+
+
+def _drain_owned(extracted, owned):
+    """_drain a feather's extracted rows once the wing has merged them - only
+    when `owned`: _extract_feather_identities read them for this wing and
+    the run's feather cache does not hold them (no cache, a put refused for
+    its size, or evicted at once). A list the cache serves or keeps is the
+    next wing's too, and is never emptied here."""
+    if owned and isinstance(extracted, list):
+        _drain(extracted)
 
 
 class _RowFetcher:
@@ -355,6 +422,17 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         self._output_dir = output_dir
         self._execution_id = execution_id
         logger.info(f"[Identity Engine] Streaming mode enabled: output_dir={output_dir}, execution_id={execution_id}")
+
+    def build_file_links(self, artifacts_dir: Optional[str] = None, rules=None, cancel=None,
+                         progress=None):
+        """The case's file and program links (round CE48-ID) into this run's
+        correlation_results.db: proven links stored with their link_kind,
+        the run windows and changes nearby links are computed from
+        (engine/file_links.py). The pipeline calls it after the Wings, when
+        the case's Target_Artifacts folder is known. A re-run adds only new
+        rows. `progress(done, total)` hears the rows read (D152-CEBAR3)."""
+        from .file_links import build_for_engine
+        return build_for_engine(self, artifacts_dir, rules=rules, cancel=cancel, progress=progress)
     
     @property
     def metadata(self) -> EngineMetadata:
@@ -435,7 +513,15 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
             for wing_idx, wing_config in enumerate(wing_configs, 1):
                 wing_name = getattr(wing_config, 'wing_name', 'Unknown')
                 logger.info(f"[Identity Engine] Wing {wing_idx}/{len(wing_configs)}: {wing_name}")
-                wing_matches, wing_identity_count, wing_feather_stats = self._process_wing(wing_config, 0, 1)
+                try:
+                    wing_matches, wing_identity_count, wing_feather_stats = self._process_wing(wing_config, 0, 1)
+                except BaseException:
+                    # a wing that fails inside the engine lets go of its
+                    # feathers and its results connection now, not at the
+                    # next garbage collection: a feather left open could
+                    # not be re-parsed ("open in another program")
+                    self._release_wing_handles()
+                    raise
 
                 # Tag every match with the wing that produced it so attribution
                 # survives even when multiple wings run in one execute() call
@@ -731,16 +817,21 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
             # Requirements: 10.1, 10.2, 10.3
             # This applies identity-level semantic mappings in a dedicated final analysis phase
             logger.info(f"[Identity Engine] Starting Identity Semantic Phase...")
-            logger.info(f"[Identity Engine] DEBUG: About to call _execute_identity_semantic_phase")
-            self.last_results = self._execute_identity_semantic_phase(
-                self.last_results, 
-                wing_configs
-            )
-            logger.info(f"[Identity Engine] DEBUG: _execute_identity_semantic_phase returned")
+            logger.debug(f"[Identity Engine] DEBUG: About to call _execute_identity_semantic_phase")
+            # Each of the two steps has its share of the wing on the run's bar
+            # when the pipeline planned it (D152-CEBAR3): 66 s and 10 s on the
+            # timed test case, with the bar standing at 97%.
+            with self._post_step('semantic', total_match_count):
+                self.last_results = self._execute_identity_semantic_phase(
+                    self.last_results,
+                    wing_configs
+                )
+            logger.debug(f"[Identity Engine] DEBUG: _execute_identity_semantic_phase returned")
             logger.info(f"[Identity Engine] Identity Semantic Phase completed")
             # After the SQL phase, which replaces semantic_data on the matches
             # global rules hit: put the Wing-rule annotations back.
-            self._write_wing_rule_annotations(streaming_enabled, feather_metadata)
+            with self._post_step('rule_hits', total_match_count):
+                self._write_wing_rule_annotations(streaming_enabled, feather_metadata)
             # The phase may hand back another result object; the statistics
             # built above must stay on whatever the pipeline saves next, or its
             # final save_result writes the row back without them.
@@ -823,6 +914,23 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                         total_matches=0,
                         execution_duration_seconds=(datetime.now() - start_time).total_seconds()
                     )
+                    # The wing's streamed row is this result's (D152-CEBAR3):
+                    # unstamped, the pipeline's save INSERTed a second row for
+                    # the stopped wing, and the stopped run listed it twice
+                    # (execution 28 of the 12.12.2026 case: results 28 and 29).
+                    # Stamped, the save UPDATEs that row with this result's
+                    # counts - so they are the matches the row really holds.
+                    self._stamp_streamed_result_id(
+                        empty_result,
+                        self._output_dir is not None and self._execution_id is not None)
+                    streamed = getattr(empty_result, '_result_id', 0) or 0
+                    if streamed > 0:
+                        empty_result.total_matches = self._streamed_match_count(streamed)
+                        # A Stop before the identities (while the wing loads
+                        # its feathers) leaves the row at its default,
+                        # COMPLETED: the wing was stopped, so it reads PAUSED,
+                        # as a Stop in the identities saves it
+                        self._mark_streamed_paused(streamed)
                     return {
                         'result': empty_result,
                         'engine_type': 'identity_based',
@@ -1045,7 +1153,22 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
             error_result.matches = []
             error_result.total_matches = 0
             error_result.execution_duration_seconds = 0.0
-            error_result.errors = [f"Wing execution failed: {str(e)}"]
+            error_result.errors = [f"Wing execution failed: {str(e) or type(e).__name__}"]
+            # A failed wing, never a completed one (D152-CEBAR3): the pipeline
+            # marks its results row FAILED. The row it streamed into is this
+            # result's, holding the matches it wrote before the failure - the
+            # save updates it instead of adding an empty second row.
+            error_result.failed = True
+            error_result.failure = str(e) or type(e).__name__
+            try:
+                self._stamp_streamed_result_id(
+                    error_result,
+                    self._output_dir is not None and self._execution_id is not None)
+                streamed = getattr(error_result, '_result_id', 0) or 0
+                if streamed > 0:
+                    error_result.total_matches = self._streamed_match_count(streamed)
+            except Exception as stamp_error:
+                logger.info(f"[Identity Engine] The failed wing's streamed row was not found: {stamp_error}")
             
             return error_result
 
@@ -1074,6 +1197,42 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                 f"[Identity Engine] {len(streamed_ids)} result rows streamed in one "
                 f"execute() call; leaving _result_id unset so no row is claimed wrongly"
             )
+
+    def _streamed_match_count(self, result_id: int) -> int:
+        """The matches a stopped wing streamed into its results row, 0 when
+        they cannot be counted."""
+        try:
+            import sqlite3
+            from pathlib import Path
+            db = Path(self._output_dir) / "correlation_results.db"
+            con = sqlite3.connect(str(db), timeout=30)
+            try:
+                row = con.execute("SELECT COUNT(*) FROM matches WHERE result_id = ?",
+                                  (int(result_id),)).fetchone()
+                return int(row[0] or 0) if row else 0
+            finally:
+                con.close()
+        except Exception as e:
+            logger.debug(f"[Identity Engine] streamed matches not counted: {e}")
+            return 0
+
+    def _mark_streamed_paused(self, result_id: int) -> None:
+        """A stopped wing's streamed results row that still reads COMPLETED
+        (the column's default) is marked PAUSED."""
+        try:
+            import sqlite3
+            from pathlib import Path
+            db = Path(self._output_dir) / "correlation_results.db"
+            con = sqlite3.connect(str(db), timeout=30)
+            try:
+                con.execute("UPDATE results SET status = 'PAUSED' WHERE result_id = ? "
+                            "AND COALESCE(NULLIF(status, ''), 'COMPLETED') = 'COMPLETED'",
+                            (int(result_id),))
+                con.commit()
+            finally:
+                con.close()
+        except Exception as e:
+            logger.warning(f"[Identity Engine] the stopped wing's row was not marked PAUSED: {e}")
 
     def set_feather_cache(self, cache) -> None:
         """Share one run's feather work across the wings of that run.
@@ -1337,6 +1496,7 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         # Calculate filtered count (records that didn't produce identities)
         stats['filtered'] = stats['total'] - stats['extracted']
 
+        stored = False
         if cache is not None and cache_key is not None:
             try:
                 cache.note_load()
@@ -1344,33 +1504,147 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                 # the shared strings are interned. Sized here: walking 3.8M
                 # rows to measure them cost as much as reading them.
                 cache.put(cache_key, (extracted, stats), size_bytes=len(extracted) * 200)
+                # a put refused for its size, or evicted at once, is not held
+                stored = cache_key in cache
             except Exception as e:
                 logger.warning(f"[Identity Engine] Could not cache {feather_id}: {e}")
+                try:
+                    stored = cache_key in cache
+                except Exception:
+                    stored = True        # unknown: never this wing's to empty
+        if not stored:
+            # Read for this wing alone: the wing may empty it once merged
+            # (_owned_extract; a cache hit above never sets it).
+            self._owned_extract = extracted
 
         return extracted, self._copy_stats(stats)
 
     def _loading_progress(self, feather_id, done, total):
-        """'Loading feather X: n / N rows' - every 2 s while a feather reads."""
+        """'Loading feather X: n / N rows' in the log every 2 s while a feather
+        reads; the bar hears about it every _BAR_EVERY_S."""
         import time as _time
         now = _time.monotonic()
-        if done < total and now - getattr(self, '_last_load_progress', 0.0) < 2.0:
+        log_due = done >= total or now - getattr(self, '_last_load_progress', 0.0) >= 2.0
+        if not log_due and now - getattr(self, '_last_load_bar', 0.0) < _BAR_EVERY_S:
             return
-        self._last_load_progress = now
-        self._emit_phase_progress(f"Loading {feather_id}", done, total, unit="rows")
+        self._last_load_bar = now
+        if log_due:
+            self._last_load_progress = now
+        self._emit_phase_progress(f"Loading {feather_id}", done, total, unit="rows", log=log_due,
+                                  wing_fraction=self._wing_fraction_loading(feather_id, done, total))
 
-    def _emit_phase_progress(self, label, done, total, unit="items"):
-        """A phase the analyst can see: the log line (print reaches the
-        Execution log) and an event the progress bar and status line read."""
-        pct = (done / total * 100.0) if total else 0.0
-        print(f"[Identity Engine] {label}: {done:,}/{total:,} {unit} ({pct:.0f}%)")
+    def _plan_wing_progress(self, feather_paths):
+        """Where each feather's read sits on this wing's bar: {feather_id:
+        (start, share)}, sharing _LOAD_SHARE by file size (rows on disk).
+
+        A feather an earlier wing of the run already read comes from the run's
+        cache at once: it gets no share, and the wing's reading share shrinks
+        with it - a wing that reads nothing new is all correlating. (Without
+        this, wings 2 and 3 of a run opened with a 7% jump.)"""
+        import os as _os
+        sizes = {}
+        for fid, path in feather_paths.items():
+            try:
+                sizes[fid] = max(1, _os.path.getsize(path))
+            except (OSError, TypeError):
+                sizes[fid] = 1
+        cached = self._feathers_in_run_cache(feather_paths)
+        whole = float(sum(sizes.values())) or 1.0
+        fresh = float(sum(s for fid, s in sizes.items() if fid not in cached))
+        load_share = _load_share_for(fresh) * fresh / whole
+        plan, start = {}, 0.0
+        for fid in feather_paths:
+            share = 0.0 if fid in cached or not fresh else load_share * sizes[fid] / fresh
+            plan[fid] = (start, share)
+            start += share
+        self._wing_progress_plan = plan
+        self._wing_load_share = load_share
+        return plan
+
+    def _feathers_in_run_cache(self, feather_paths):
+        """The feathers of this wing the run's feather cache already holds
+        (looked up without counting a hit or a miss)."""
+        cache = getattr(self, '_feather_cache', None)
+        if cache is None:
+            return set()
+        held = set()
+        for fid, path in feather_paths.items():
+            try:
+                key = cache.key(path, self._filter_signature(),
+                                kind="identity_records:%s" % fid)
+                if key in cache:
+                    held.add(fid)
+            except Exception:
+                pass
+        return held
+
+    def _wing_fraction_loading(self, feather_id, done, total):
+        """How far through this wing the read of `feather_id` has got (0-1), or
+        None outside a planned wing (direct calls, tests)."""
+        slot = (getattr(self, '_wing_progress_plan', None) or {}).get(feather_id)
+        if slot is None:
+            return None
+        start, share = slot
+        return start + share * (min(max(done / total, 0.0), 1.0) if total else 0.0)
+
+    def _wing_fraction_correlating(self, done, total):
+        load = getattr(self, '_wing_load_share', _LOAD_SHARE)
+        return load + (1.0 - load) * (min(max(done / total, 0.0), 1.0) if total else 1.0)
+
+    def set_post_step_plan(self, slots):
+        """Where the steps after the identities sit on the wing's bar: {step:
+        (start, share)} from progress_tracking.plan_wing_steps, set by the
+        pipeline before each wing (D152-CEBAR3). Empty: the steps run as
+        before, telling the log only what they always did."""
+        self._post_step_plan = dict(slots or {})
+
+    def _post_step(self, step, matches=None):
+        """A StepProgress for `step` when the pipeline planned it, else a
+        context that does nothing."""
+        plan = getattr(self, '_post_step_plan', None) or {}
+        if step not in plan:
+            import contextlib
+            return contextlib.nullcontext()
+        from .progress_tracking import StepProgress, POST_STEP_LABELS, expected_step_seconds
+        return StepProgress(self._emit_step_phase, POST_STEP_LABELS[step], slot=plan[step],
+                            expected_s=expected_step_seconds(step, matches),
+                            log=print, prefix="[Identity Engine]")
+
+    def _emit_step_phase(self, phase):
+        """A post-identity step's phase event (StepProgress) to the bar."""
         try:
             event = ProgressEvent(
                 event_type=ProgressEventType.WINDOW_PROGRESS,
                 timestamp=datetime.now(),
                 overall_progress=self.progress_tracker._create_overall_progress(),
+                message=str(phase.get('label', '')),
+                additional_data={'phase_progress': dict(phase)},
+            )
+            self.progress_tracker._emit_event(event)
+        except Exception as e:
+            logger.debug(f"[Identity Engine] step progress not emitted: {e}")
+
+    def _emit_phase_progress(self, label, done, total, unit="items", log=True, wing_fraction=None):
+        """A phase the analyst can see: the log line (print reaches the
+        Execution log) and an event the progress bar and status line read.
+
+        log=False tells the bar only - its updates come more often than the
+        log's lines. wing_fraction is how far through the whole wing this
+        point is (0-1), so the bar shows the wing rather than restarting for
+        every feather and phase."""
+        if log:
+            pct = (done / total * 100.0) if total else 0.0
+            print(f"[Identity Engine] {label}: {done:,}/{total:,} {unit} ({pct:.0f}%)")
+        try:
+            phase = {'label': label, 'done': int(done), 'total': int(total), 'unit': unit}
+            if wing_fraction is not None:
+                phase['wing_fraction'] = float(wing_fraction)
+            event = ProgressEvent(
+                event_type=ProgressEventType.WINDOW_PROGRESS,
+                timestamp=datetime.now(),
+                overall_progress=self.progress_tracker._create_overall_progress(),
                 message=label,
-                additional_data={'phase_progress': {
-                    'label': label, 'done': int(done), 'total': int(total), 'unit': unit}},
+                additional_data={'phase_progress': phase},
             )
             self.progress_tracker._emit_event(event)
         except Exception as e:
@@ -1402,7 +1676,62 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         }
         return copied
 
+    def _release_wing_handles(self) -> None:
+        """Close what a wing that failed left open: the feather connections
+        of its row fetcher and its streaming writer (D152-CEBAR3)."""
+        fetcher = getattr(self, '_row_fetcher', None)
+        if fetcher is not None:
+            try:
+                fetcher.close()
+            except Exception:
+                pass
+        writer, self._open_writer = getattr(self, '_open_writer', None), None
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                try:
+                    writer.conn.close()
+                except Exception:
+                    pass
+
     def _process_wing(self, wing_config: Any, processed_identities_offset: int, total_identities_global: int) -> Tuple[List[CorrelationMatch], int, Dict[str, Dict]]:
+        """One wing, with Python's cyclic garbage collector off while it runs.
+
+        A wing builds an index of every identity it reads - 5.8M references
+        on a large case - and the collector's full passes walked all of it
+        while holding the GIL: the window stood still for a second and more
+        at a time while the feathers loaded (D152-FREEZE; every stall over
+        100 ms on the synthetic harness was one of those passes). The index
+        holds no reference cycles - it is freed by reference counting - so
+        the collector is off for the wing and back to what it was afterwards,
+        whether the wing finishes, is stopped or fails.
+        """
+        import gc
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            return self._process_wing_core(wing_config, processed_identities_offset,
+                                           total_identities_global)
+        finally:
+            if was_enabled:
+                gc.enable()
+
+    def _stop_due(self) -> bool:
+        """True when Stop was asked for. Looks no more often than every
+        _CANCEL_CHECK_S, so it can sit inside a loop."""
+        import time as _time
+        now = _time.monotonic()
+        if now - getattr(self, '_last_stop_poll', 0.0) < _CANCEL_CHECK_S:
+            return False
+        self._last_stop_poll = now
+        tracker = getattr(self, 'progress_tracker', None)
+        try:
+            return bool(tracker is not None and tracker.is_cancelled())
+        except Exception:
+            return False
+
+    def _process_wing_core(self, wing_config: Any, processed_identities_offset: int, total_identities_global: int) -> Tuple[List[CorrelationMatch], int, Dict[str, Dict]]:
         """
         Process a single wing configuration with identity-specific progress tracking.
         Supports streaming mode for incremental database writes.
@@ -1432,6 +1761,7 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
             from .database_persistence import StreamingMatchWriter
             db_path = Path(self._output_dir) / "correlation_results.db"
             streaming_writer = StreamingMatchWriter(str(db_path), batch_size=1000)
+            self._open_writer = streaming_writer         # closed if the wing fails
             
             # Create result record in database
             result_id = streaming_writer.create_result(
@@ -1499,22 +1829,37 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         feather_stats = {} # feather_id -> {total, extracted, identities}
         identity_feathers = {} # identity_key -> set of feather_ids
         variant_index = {} # (identity_key, variant_key) -> sub-identity dict
-        
+
+        # Where each feather's read sits on this wing's progress bar.
+        self._plan_wing_progress(feather_paths)
+
         feather_count = 0
         for feather_id, db_path in feather_paths.items():
             feather_count += 1
+            extracted = None
+            extracted_owned = False
             try:
                 # The expensive half - read, filter, extract - now lives in
                 # _extract_feather_identities(), which a run-scoped cache can
                 # serve to every wing that names this feather. What stays here
                 # is the merge into THIS wing's identity index, which is
                 # per-wing by definition and cheap.
+                self._owned_extract = None
                 extracted, stats = self._extract_feather_identities(feather_id, db_path)
+                # Emptied after the merge only when read for this wing alone
+                # and not held by the run's feather cache (_drain_owned).
+                extracted_owned = self._owned_extract is extracted
+                self._owned_extract = None
                 feather_stats[feather_id] = stats
 
                 feather_records = 0
 
                 for (identity_key, record_variant_key, has_name, info, ref) in extracted:
+
+                    # Stop is looked at while millions of rows are merged
+                    # too (D152-FREEZE): this loop never looked.
+                    if not (feather_records % _MERGE_CHECK_ROWS) and self._stop_due():
+                        self.progress_tracker.check_cancellation()
 
                     if identity_key not in identity_index:
                         # Create new identity entry with sub-identity tracking.
@@ -1567,6 +1912,9 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                     feather_records += 1
                     total_records += 1
 
+                _drain_owned(extracted, extracted_owned)
+                extracted = None
+
                 # Requirement 5.2: Log extraction completion with identity count
                 unique_identities = len(feather_stats[feather_id]['identities'])
                 logger.info(f"[Identity Engine] [OK] Extracted {unique_identities} unique identities from {feather_id}")
@@ -1607,6 +1955,13 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
             except OperationCancelledException:
                 if streaming_writer:
                     streaming_writer.close()
+                # Stopped while loading: what was read goes a piece at a time
+                # here, not in one go when the exception lets the frame go.
+                _drain_owned(extracted, extracted_owned)
+                extracted = None
+                _drain(identity_index)
+                _drain(identity_feathers)
+                _drain(variant_index)
                 raise
             except Exception as e:
                 # Requirement 5.5: Log errors processing feather
@@ -1685,9 +2040,9 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         logger.info(f"\n[Identity Engine] Correlating {len(identity_index):,} identities...")
         
         min_matches = 1 # identities of one record still form anchors; the floor below filters them
-        # The Wing's corroboration floor (Ghassan, 2026-10-31: Identity honours
+        # The Wing's corroboration floor (Identity honours
         # minimum_matches as Time does). Identity emitted every anchor, so
-        # 75,274 of 76,369 matches on the 16-2-2026 case named one feather
+        # 75,274 of 76,369 matches on an example case named one feather
         # and correlated nothing.
         feather_floor = self._feather_floor(wing_config)
         from .behaviour_context import context_feather_ids, corroborating_count
@@ -1759,7 +2114,20 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         logger.info(f"[Identity Engine] PERFORMANCE: Stall check every {stall_check_interval:,} identities")
         
         processed_count = 0
-        cancellation_check_interval = 15000 if total_identities > 100000 else 10000 # Less frequent checks for large datasets
+        # An identity whose rows span fewer corroborating feathers than the
+        # floor cannot make an anchor that reaches it - an anchor holds some
+        # of the identity's rows - so its rows are not read and no match is
+        # built (D152-FREEZE: 618,173 of 618,394 identities on a test case,
+        # mft_usn names no logon could share, each read back row by row only
+        # to be dropped; 15-60 identities a second). Its anchors are still
+        # counted, from the times its references carry, by the clustering
+        # the built anchors use: the match ids (the counter) and the "not
+        # emitted" count are what they were. Never in review mode, never
+        # with a floor of 1 or 0: every anchor is emitted there.
+        skip_below_floor = feather_floor > 1 and not self.low_confidence_review_mode
+        # Stop is looked at by the clock (_CANCEL_CHECK_S), not every 15,000
+        # identities, and always before the first.
+        last_cancel_check = None
         # Full rows are read back by rowid only when a match is built.
         self._row_fetcher = _RowFetcher(feather_paths)
         # The Wing's own semantic rules (match per anchor, advanced per
@@ -1771,46 +2139,67 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
         self._wing_rule_passes.append(rule_pass)
         import time as _time
         last_phase_emit = 0.0
-        
-        for identity_key, identity_data in identity_index.items():
-            # Check for cancellation less frequently for better performance
-            if processed_count % cancellation_check_interval == 0:
+        last_bar_emit = 0.0
+
+        def pause_here(identity_key):
+            """The Stop, saved: the matches so far, the results row PAUSED
+            with how far the identities got."""
+            logger.info(f"[Identity Engine] Correlation paused by user")
+            # Update progress to show paused state
+            progress_reporter.processed_items = processed_count
+            logger.info(f"[Identity Correlation] PAUSED: {processed_count:,}/{total_identities:,} identities processed ({processed_count/total_identities*100:.1f}%)")
+
+            # Save partial results to database for resume capability
+            if streaming_enabled and streaming_writer:
+                logger.info(f"[Identity Engine] Saving {match_count:,} partial matches to database...")
+                streaming_writer.flush()
+
+                # Update result record with partial counts and paused status
+                streaming_writer.update_result_counts(
+                    result_id=result_id,
+                    total_matches=match_count,
+                    feathers_processed=len(feathers_with_records),
+                    total_records_scanned=total_records,
+                    status="PAUSED",
+                    progress_info={
+                        'identities_processed': processed_count,
+                        'total_identities': total_identities,
+                        'percentage_complete': processed_count/total_identities*100,
+                        'last_identity_key': identity_key,
+                        'pause_timestamp': datetime.now().isoformat()
+                    }
+                )
+
+                streaming_writer.close()
+                logger.info(f"[Identity Engine] [OK] Partial results saved - can resume later")
+
+            self._row_fetcher.close()
+            # What is left of the index goes a piece at a time (_drain).
+            _drain(identity_index)
+            _drain(identity_feathers)
+            _drain(variant_index)
+            # Return partial results for immediate display
+            return matches, processed_count, feather_stats
+
+        # The identities in the order they were found, each taken out of the
+        # index as it is handled, so the index is freed as the loop goes
+        # instead of all at once when the wing returns (D152-FREEZE: 150 ms
+        # of a still window for 50k identities, seconds on a large case).
+        identity_order = list(identity_index)
+        for identity_key in identity_order:
+            identity_data = identity_index.pop(identity_key)
+            identity_feathers.pop(identity_key, None)
+            for sub in identity_data.get('sub_identities') or ():
+                variant_index.pop((identity_key, sub.get('variant_key')), None)
+
+            now = _time.monotonic()
+            if last_cancel_check is None or now - last_cancel_check >= _CANCEL_CHECK_S:
+                last_cancel_check = now
                 try:
                     self.progress_tracker.check_cancellation()
-                except Exception as e:
-                    logger.info(f"[Identity Engine] Correlation paused by user")
-                    # Update progress to show paused state
-                    progress_reporter.processed_items = processed_count
-                    logger.info(f"[Identity Correlation] PAUSED: {processed_count:,}/{total_identities:,} identities processed ({processed_count/total_identities*100:.1f}%)")
-                    
-                    # Save partial results to database for resume capability
-                    if streaming_enabled and streaming_writer:
-                        logger.info(f"[Identity Engine] Saving {match_count:,} partial matches to database...")
-                        streaming_writer.flush()
-                        
-                        # Update result record with partial counts and paused status
-                        streaming_writer.update_result_counts(
-                            result_id=result_id,
-                            total_matches=match_count,
-                            feathers_processed=len(feathers_with_records),
-                            total_records_scanned=total_records,
-                            status="PAUSED",
-                            progress_info={
-                                'identities_processed': processed_count,
-                                'total_identities': total_identities,
-                                'percentage_complete': processed_count/total_identities*100,
-                                'last_identity_key': identity_key,
-                                'pause_timestamp': datetime.now().isoformat()
-                            }
-                        )
-                        
-                        streaming_writer.close()
-                        logger.info(f"[Identity Engine] [OK] Partial results saved - can resume later")
-                    
-                    self._row_fetcher.close()
-                    # Return partial results for immediate display
-                    return matches, processed_count, feather_stats
-            
+                except Exception:
+                    return pause_here(identity_key)
+
             # Task 9.2: Check for stall periodically (not every iteration for performance)
             # Requirements: 5.2, 5.3, 5.4
             if processed_count % stall_check_interval == 0:
@@ -1821,12 +2210,12 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                         f"Correlation stalled: No progress for {diagnostics['time_since_last_progress']:.1f} seconds. "
                         f"Last operation: {diagnostics['last_successful_operation']}"
                     )
-            
+
             records = identity_data['records']
 
             # Get unique feathers for this identity
             feather_ids = list(set(r[0] for r in records))
-            
+
             # Count by category
             if len(records) == 1:
                 single_record_identities += 1
@@ -1834,28 +2223,41 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                 single_feather_identities += 1
             else:
                 multi_feather_identities += 1
-            
+
             # Create anchors for this identity using temporal clustering
             in_target = (not wing_targets.active or
                          wing_targets.identity_matches(identity_data.get('name'), identity_data.get('path')))
-            if len(records) >= min_matches and in_target:
+            below_floor = skip_below_floor and (
+                sum(1 for fid in feather_ids if fid not in _context_ids) < feather_floor)
+            if len(records) >= min_matches and in_target and below_floor:
+                # Every anchor would be dropped by the floor below: counted,
+                # not built (see skip_below_floor).
+                anchor_count = len(self._cluster_anchor_refs(records, time_window_minutes))
+                match_counter += anchor_count
+                below_floor_dropped += anchor_count
+            elif len(records) >= min_matches and in_target:
                 # Log hash processing for first few identities or periodically
                 if self.debug_mode and (processed_count < 5 or processed_count % 1000 == 0):
                     logger.info(f"[Identity Engine] Processing identity {processed_count}: {len(records)} records, {len(feather_ids)} feathers")
                     logger.info(f"[Identity Engine] Identity key: {identity_key[:50]}...")
                     logger.info(f"[Identity Engine] About to create temporal anchors (will trigger hash calculations)")
-                
-                identity_anchors = self._create_temporal_anchors(
-                    records, 
-                    identity_data, 
-                    time_window_minutes,
-                    feather_paths,
-                    match_counter_start=match_counter
-                )
-                
+
+                try:
+                    identity_anchors = self._create_temporal_anchors(
+                        records,
+                        identity_data,
+                        time_window_minutes,
+                        feather_paths,
+                        match_counter_start=match_counter
+                    )
+                except _IdentityStopped:
+                    # Stop inside an identity of many anchors: it is left
+                    # out, and the wing pauses before it.
+                    return pause_here(identity_key)
+
                 if self.debug_mode and (processed_count < 5 or processed_count % 1000 == 0):
                     logger.info(f"[Identity Engine] Created {len(identity_anchors)} anchors for identity {processed_count}")
-                
+
                 # Increment match counter for next identity
                 match_counter += len(identity_anchors)
 
@@ -1872,7 +2274,7 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
 
                 if rule_pass.enabled:
                     rule_pass.annotate(identity_data, records, identity_anchors)
-                
+
                 # Handle streaming vs in-memory
                 if streaming_enabled and streaming_writer:
                     # Task 1.1: Apply scoring to each match before writing to database
@@ -1887,28 +2289,39 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                     # Store in memory (old behavior)
                     matches.extend(identity_anchors)
                     match_count += len(identity_anchors)
-                
+
                 total_anchors += len(identity_anchors)
-            
+
             # Task 8.2: Update progress (will auto-report at 1%, 2%, 3%, etc.)
             # Requirements: 4.2, 4.3, 4.4
             processed_count += 1
             progress_reporter.update(items_processed=1)
             now = _time.monotonic()
-            if now - last_phase_emit >= 1.0 or processed_count == total_identities:
-                last_phase_emit = now
-                self._emit_phase_progress("Correlating identities", processed_count,
-                                          total_identities, unit="identities")
-            
+            log_due = now - last_phase_emit >= 1.0 or processed_count == total_identities
+            if log_due or now - last_bar_emit >= _BAR_EVERY_S:
+                # The log line every second; the bar more often, so it walks.
+                last_bar_emit = now
+                if log_due:
+                    last_phase_emit = now
+                self._emit_phase_progress(
+                    "Correlating identities", processed_count, total_identities,
+                    unit="identities", log=log_due,
+                    wing_fraction=self._wing_fraction_correlating(processed_count, total_identities))
+
             # Task 9.2: Update stall monitor periodically (every 10000 identities for performance)
             # Requirements: 5.2, 5.4
             if processed_count % stall_check_interval == 0:
                 stall_monitor.update_progress(
-                    processed_count, 
+                    processed_count,
                     current_stage="identity_processing",
                     last_operation=f"processed_identity_{processed_count}"
                 )
-        
+        # Each identity was taken out as it was handled; the order list and
+        # the per-variant index go the same way.
+        _drain(identity_order)
+        _drain(identity_feathers)
+        _drain(variant_index)
+
         # Task 8.2: Report final progress (100%)
         # Requirements: 4.1, 4.5
         progress_reporter.force_report()
@@ -1992,29 +2405,22 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
 
         return matches, total_identities, feather_stats
     
-    def _create_temporal_anchors(self, records: List[Dict[str, Any]], identity_data: Dict[str, Any],
-                                time_window_minutes: int, feather_paths: Dict[str, str],
-                                match_counter_start: int = 0) -> List[CorrelationMatch]:
-        """
-        Create temporal anchors by clustering records into time windows.
-        
-        Args:
-            records: List of records for this identity
-            identity_data: Identity metadata (name, path, hash)
-            time_window_minutes: Time window size for clustering
-            feather_paths: Dictionary of feather paths
-            
-        Returns:
-            List of CorrelationMatch objects (one per anchor)
-        """
-        # Times parse with parse_anchor_time (standard library only), so the
-        # anchors do not depend on whether dateutil is installed (E8).
-        
-        # Step 1: Extract timestamps and sort records. A reference carries
-        # its first timestamp (read when the feather streamed).
+    def _cluster_anchor_refs(self, records: List[Any], time_window_minutes: int) -> List[Tuple[List[Any], str, str]]:
+        """An identity's records grouped into its temporal anchors, in the
+        order the anchors are made: (records, start time, end time) per
+        anchor, the records without a time last as one more anchor ("", "").
+
+        The one clustering of the Identity engine: the anchors that are built
+        (_create_temporal_anchors) and the anchors only counted for an
+        identity below the floor (_process_wing) both come from here, so the
+        count can never differ from what building would have made.
+
+        A record's time is the first timestamp its reference carries (read
+        when the feather streamed); times parse with parse_anchor_time
+        (standard library only), so the anchors do not depend on whether
+        dateutil is installed (E8)."""
         records_with_timestamps = []
         records_without_timestamps = []
-
         for record in records:
             timestamp = record[3]
             if timestamp:
@@ -2024,14 +2430,13 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
 
         # Sort records by timestamp
         records_with_timestamps.sort(key=lambda x: x[0])
-        
-        # Step 2: Cluster records into temporal anchors based on time proximity
-        anchors = []
+
+        # Cluster records into temporal anchors based on time proximity. The
+        # anchor end is parsed once and carried forward.
+        groups = []
         current_anchor_records = []
         current_anchor_start = None
         current_anchor_end = None
-        # The anchor end parsed once and carried forward (each record's time
-        # was parsed twice before: its own and the anchor end's again).
         dt_anchor_end = None
         dt_anchor_end_ok = False
 
@@ -2042,80 +2447,73 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                 # Start first anchor
                 current_anchor_records = [record]
                 current_anchor_start = timestamp
-                current_anchor_end = timestamp
-                dt_anchor_end, dt_anchor_end_ok = dt_current, dt_current_ok
             else:
-                # Check if record is within time window of current anchor
-                # Parse timestamps and calculate time difference
                 should_create_new_anchor = False
-                
                 try:
                     if not (dt_current_ok and dt_anchor_end_ok):
                         raise ValueError("unparsable timestamp")
-
-                    # Calculate time difference in minutes
+                    # If the time difference exceeds the window, a new anchor
                     time_diff = (dt_current - dt_anchor_end).total_seconds() / 60
-
-                    # If time difference exceeds window, create new anchor
                     if abs(time_diff) > time_window_minutes:
                         should_create_new_anchor = True
                 except Exception:
                     # An unparsable time stays in the current anchor.
                     pass
-                
+
                 if should_create_new_anchor:
-                    # Create anchor from current records
-                    anchor_match = self._create_anchor_match(
-                        current_anchor_records,
-                        identity_data,
-                        current_anchor_start,
-                        current_anchor_end,
-                        feather_paths,
-                        match_counter=match_counter_start + len(anchors)
-                    )
-                    if anchor_match:
-                        anchors.append(anchor_match)
-                    
-                    # Start new anchor
+                    groups.append((current_anchor_records, current_anchor_start, current_anchor_end))
                     current_anchor_records = [record]
                     current_anchor_start = timestamp
-                    current_anchor_end = timestamp
-                    dt_anchor_end, dt_anchor_end_ok = dt_current, dt_current_ok
                 else:
-                    # Add to current anchor
                     current_anchor_records.append(record)
-                    current_anchor_end = timestamp
-                    dt_anchor_end, dt_anchor_end_ok = dt_current, dt_current_ok
-        
-        # Add last anchor
+            current_anchor_end = timestamp
+            dt_anchor_end, dt_anchor_end_ok = dt_current, dt_current_ok
+
         if current_anchor_records:
-            anchor_match = self._create_anchor_match(
-                current_anchor_records,
-                identity_data,
-                current_anchor_start,
-                current_anchor_end,
-                feather_paths,
-                match_counter=match_counter_start + len(anchors)
-            )
-            if anchor_match:
-                anchors.append(anchor_match)
-        
-        # Step 3: Handle records without timestamps (create separate anchor).
-        # It has no time: it was stamped with the moment the engine ran, which
-        # put undated evidence on the timeline at the analysis and made two
-        # runs of the same case disagree.
+            groups.append((current_anchor_records, current_anchor_start, current_anchor_end))
+
+        # Records without timestamps make a separate anchor. It has no time:
+        # it was stamped with the moment the engine ran, which put undated
+        # evidence on the timeline at the analysis and made two runs of the
+        # same case disagree.
         if records_without_timestamps:
+            groups.append((records_without_timestamps, "", ""))
+        return groups
+
+    def _create_temporal_anchors(self, records: List[Dict[str, Any]], identity_data: Dict[str, Any],
+                                time_window_minutes: int, feather_paths: Dict[str, str],
+                                match_counter_start: int = 0) -> List[CorrelationMatch]:
+        """
+        Create temporal anchors by clustering records into time windows.
+
+        Args:
+            records: List of records for this identity
+            identity_data: Identity metadata (name, path, hash)
+            time_window_minutes: Time window size for clustering
+            feather_paths: Dictionary of feather paths
+
+        Returns:
+            List of CorrelationMatch objects (one per anchor)
+
+        Raises _IdentityStopped when Stop arrives between two anchors of an
+        identity (looked at every _CANCEL_CHECK_S): an identity of thousands
+        of anchors was otherwise built to its end first.
+        """
+        anchors = []
+        for index, (group, start, end) in enumerate(
+                self._cluster_anchor_refs(records, time_window_minutes)):
+            if index and self._stop_due():
+                raise _IdentityStopped()
             anchor_match = self._create_anchor_match(
-                records_without_timestamps,
+                group,
                 identity_data,
-                "",
-                "",
+                start,
+                end,
                 feather_paths,
                 match_counter=match_counter_start + len(anchors)
             )
             if anchor_match:
                 anchors.append(anchor_match)
-        
         return anchors
     
     def _create_anchor_match(self, records: List[Dict[str, Any]], identity_data: Dict[str, Any],
@@ -3734,7 +4132,13 @@ class IdentityBasedEngineAdapter(BaseCorrelationEngine):
                             'total_windows': event.overall_progress.total_windows,
                             'matches_found': event.overall_progress.matches_found,
                             'completion_percentage': event.overall_progress.completion_percentage,
-                            'message': event.message
+                            'message': event.message,
+                            # The phase ("Loading prefetch", "Correlating
+                            # identities") and how far through the wing it
+                            # is. Dropping it left the run's bar at 0 for the
+                            # whole run (D152-CEBAR).
+                            'phase_progress': (getattr(event, 'additional_data', None)
+                                               or {}).get('phase_progress'),
                         }
                     })()
                     self.callback(legacy_event)

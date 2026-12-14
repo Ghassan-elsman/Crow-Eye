@@ -38,6 +38,8 @@
   padding: 2px 7px; border-radius: var(--radius-full);
   color: var(--color-text-muted); background: color-mix(in srgb, var(--color-text-muted) 16%, transparent);
 }
+/* The investigator's change on its way (people blue), readable on the header. */
+.nm-saving { color: #4f8eff; background: color-mix(in srgb, #4f8eff 12%, transparent); }
 .nm-header-right { display: flex; align-items: center; gap: 12px; }
 .nm-zoom {
   display: flex; align-items: center; gap: 2px;
@@ -52,14 +54,35 @@
   transition: background .15s, color .15s;
 }
 .nm-icon-btn:hover { background: var(--color-bg-overlay); color: var(--color-text-primary); }
-.nm-actor {
-  display: flex; align-items: center; gap: 6px; cursor: pointer;
-  padding: 6px 12px; border-radius: var(--radius-full); font-size: 12px; font-weight: 500;
-  border: 3px solid var(--color-border-muted); background: var(--color-bg-elevated);
-  color: var(--color-text-primary); transition: all .15s;
+/* The window is always the investigator (people blue). */
+.nm-who {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 4px;
+  font-size: 11px; color: #4f8eff;
 }
-.nm-actor.eye { border-color: var(--color-border-accent); color: var(--color-accent-bright); }
-.nm-actor.investigator { border-color: rgba(34,211,238,0.4); color: var(--color-cyan); }
+.nm-offline { text-transform: none; letter-spacing: 0; font-size: 11px; color: var(--color-text-secondary); }
+
+/* A change the backend refused or never received: said in words (amber, not red -
+   nothing is lost, the board shows the backend's version). */
+.nm-notice, .nm-integrity {
+  display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-size: 12.5px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.nm-notice { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 10%, transparent); }
+.nm-notice span { flex: 1; color: var(--color-text-primary); }
+/* A map or audit log changed outside the map is tampering: urgent, so red. */
+.nm-integrity { color: var(--color-error); background: color-mix(in srgb, var(--color-error) 10%, transparent); }
+.nm-integrity span { color: var(--color-text-primary); }
+/* A caution (a read not yet verified, a change waiting to be written): amber. */
+.nm-integrity-warn {
+  display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-size: 12.5px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+}
+.nm-integrity-warn span { color: var(--color-text-primary); }
+.nm-confirm { width: min(460px, 94vw); }
+.nm-confirm p { font-size: 13px; color: var(--color-text-secondary); margin: 0 0 12px; }
+.nm-loading p { color: var(--color-text-secondary); }
+.nm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ---------- TOOLBAR ---------- */
 .nm-toolbar {
@@ -155,9 +178,27 @@
   text-transform: uppercase; letter-spacing: 0.4px; padding: 3px 8px; border-radius: var(--radius-full);
 }
 .nm-card-meta { display: flex; align-items: center; gap: 8px; }
-.nm-author { font-size: 9.5px; font-weight: 600; letter-spacing: 0.5px; }
-.nm-author.eye { color: var(--color-accent-bright); }
-.nm-author.inv { color: var(--color-cyan); }
+.nm-author { display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.5px; }
+.nm-author.eye { color: #22d3ee; }
+.nm-author.inv { color: #4f8eff; }
+.nm-author.sys { color: var(--color-text-muted); }
+/* The evidence rule's own rows: not a person, a rule. */
+.nm-author.rule { color: var(--color-text-secondary); }
+
+/* The evidence rule's flag on a proven claim or verdict with no grounding: amber
+   (needs a look), never red (red is for what is urgent). */
+.nm-grounding {
+  display: flex; align-items: center; gap: 5px; margin: 6px 0 4px;
+  font-size: 11px; font-weight: 600; color: var(--color-warning);
+}
+.nm-grounding span { color: var(--color-warning); }
+/* The icon keeps its size beside a long flag. */
+.nm-grounding svg, .nm-grounding-full svg { flex-shrink: 0; }
+.nm-grounding-full {
+  align-items: flex-start; font-weight: 500; font-size: 12px; line-height: 1.45;
+  padding: 7px 9px; border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+}
 .nm-chevron { background: none; border: none; cursor: pointer; color: var(--color-text-muted); padding: 0; display: grid; place-items: center; transition: transform .18s, color .15s; }
 .nm-chevron:hover { color: var(--color-text-primary); }
 .nm-card-title { font-size: 14.5px; font-weight: 500; line-height: 1.35; margin-bottom: 5px; }
@@ -207,6 +248,11 @@
 .nm-verdict:hover { box-shadow: var(--shadow-lg), inset 0 0 30px -18px var(--st); }
 .nm-verdict.sel { box-shadow: 0 0 0 1px var(--st), var(--shadow-lg); }
 .nm-verdict.pulse { animation: nm-pulse 1s ease; }
+.nm-global.pulse { animation: nm-pulse 1s ease; }
+/* Keyboard focus on a card. */
+.nm-card:focus-visible, .nm-verdict:focus-visible, .nm-global:focus-visible, .nm-ev:focus-visible {
+  outline: 2px solid var(--color-accent); outline-offset: 2px;
+}
 .nm-verdict-kicker { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--st); margin-bottom: 8px; }
 
 /* ── Global cards — floating, unconnected observations (left zone) ── */
@@ -270,9 +316,9 @@
 .nm-notes { display: flex; flex-direction: column; gap: 7px; }
 .nm-nonote { font-size: 12px; color: var(--color-text-muted); font-style: italic; }
 .nm-note { font-size: 12px; line-height: 1.5; background: var(--color-bg-elevated); border-radius: var(--radius-sm); padding: 7px 9px; border-left: 2px solid var(--color-info); }
-.nm-note-by { font-size: 10px; font-weight: 600; margin-right: 6px; }
-.nm-note-by.eye { color: var(--color-accent-bright); }
-.nm-note-by.investigator { color: var(--color-cyan); }
+.nm-note-by { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; margin-right: 6px; }
+.nm-note-by.eye { color: #22d3ee; }
+.nm-note-by.investigator { color: #4f8eff; }
 .nm-note-by.system { color: var(--color-text-muted); }
 .nm-note-add { display: flex; gap: 6px; margin-top: 8px; }
 .nm-note-add .nm-input { flex: 1; }
@@ -478,4 +524,8 @@
 @media (prefers-reduced-motion: reduce) {
   .nm * { animation: none !important; transition: none !important; }
   .nm-wire-flow { animation: none !important; }
+  /* The changed card still says it changed: a still ring instead of the pulse. */
+  .nm-card.pulse, .nm-verdict.pulse, .nm-global.pulse, .nm-ev.pulse {
+    outline: 2px solid var(--st, var(--color-cyan)); outline-offset: 3px;
+  }
 }

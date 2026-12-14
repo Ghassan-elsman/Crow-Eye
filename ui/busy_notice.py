@@ -22,6 +22,7 @@ import time
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import busy_guard
+from utils.qt_exit import on_quit
 
 # Busy sections that are not "the data is not in the GUI yet": the tables are
 # loaded and usable while these run.
@@ -168,6 +169,25 @@ class BusyNotice(QtCore.QObject):
         self._tick.timeout.connect(self._refresh)
         QtWidgets.QApplication.instance().installEventFilter(self)
         busy_guard.add_listener(self._on_busy_changed)
+        # A Python application event filter must be gone before Python shuts
+        # down, or the teardown of every widget runs through it at exit
+        # (utils.qt_exit).
+        on_quit(self.uninstall)
+
+    @QtCore.pyqtSlot()
+    def uninstall(self):
+        """Take the application event filter, the busy listener and the timer away."""
+        app = QtWidgets.QApplication.instance()
+        try:
+            if app is not None:
+                app.removeEventFilter(self)
+        except RuntimeError:
+            pass                                    # this object is already gone
+        busy_guard.remove_listener(self._on_busy_changed)
+        try:
+            self._tick.stop()
+        except RuntimeError:
+            pass
 
     # A press is delivered to the widget and then to each parent that ignores
     # it; the application filter sees every hop, so one click is one notice.
@@ -307,6 +327,22 @@ class BlockingWindowNotice(QtCore.QAbstractNativeEventFilter):
             QtWidgets.QApplication.instance().installNativeEventFilter(self)
             self._installed = True
         except Exception:
+            return
+        # Every Windows message passes through this Python filter: it must be
+        # gone before Python shuts down, or the messages of the windows torn
+        # down at exit run into a half-finalised Python (utils.qt_exit).
+        on_quit(self.uninstall)
+
+    def uninstall(self):
+        """Take the native event filter away (on quit, and at interpreter exit)."""
+        if not self._installed:
+            return
+        self._installed = False
+        app = QtWidgets.QApplication.instance()
+        try:
+            if app is not None:
+                app.removeNativeEventFilter(self)
+        except RuntimeError:
             pass
 
     def nativeEventFilter(self, event_type, message):

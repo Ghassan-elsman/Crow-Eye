@@ -32,6 +32,8 @@ import logging
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import QEvent, Qt
 
+from utils.qt_exit import on_quit
+
 logger = logging.getLogger(__name__)
 
 # Cells longer than this are cut in the tooltip too (a Prefetch file list
@@ -240,6 +242,13 @@ class InvestigatorTools(QtCore.QObject):
         app = QtWidgets.QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
+            # A Python event filter on the whole application must be gone
+            # before the interpreter shuts down: Qt sends the events of every
+            # widget it tears down at exit through it, into a half-finalised
+            # Python, and the process ended in an access violation on its way
+            # out. Removed when the application quits and, for a run that
+            # never enters the event loop, at interpreter exit (utils.qt_exit).
+            on_quit(self.uninstall)
         self._build_status_bar()
         for keys, slot in (("Ctrl+K", self.go_to_tab), ("Ctrl+F", self.focus_filter),
                            ("Ctrl+T", self.open_timeline), ("Ctrl+/", self.show_shortcuts),
@@ -262,6 +271,25 @@ class InvestigatorTools(QtCore.QObject):
         self._poll.timeout.connect(self.refresh_status)
         self._poll.start()
         return self
+
+    @QtCore.pyqtSlot()
+    def uninstall(self):
+        """Take the application event filter, the focus hook and the timers away."""
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            for undo in (lambda: app.removeEventFilter(self),
+                         lambda: app.focusChanged.disconnect(self._focus_changed)):
+                try:
+                    undo()
+                except (RuntimeError, TypeError):
+                    pass    # already gone, or never connected
+        for name in ("_poll", "_tick", "_filter_timer"):
+            timer = getattr(self, name, None)
+            try:
+                if timer is not None:
+                    timer.stop()
+            except RuntimeError:
+                pass        # deleted with this object
 
     @QtCore.pyqtSlot("QWidget*", "QWidget*")
     def _focus_changed(self, _old, _new):
@@ -387,8 +415,8 @@ class InvestigatorTools(QtCore.QObject):
         if not os.path.isfile(path):
             return None
         try:
-            from urllib.request import pathname2url
-            conn = sqlite3.connect("file:%s?mode=ro" % pathname2url(path), uri=True)
+            from utils import evidence_db   # read-only, a network share too (D152-PERF2)
+            conn = evidence_db.connect(path)
             try:
                 cur = conn.execute('SELECT * FROM "%s" WHERE rowid = ?' % table, (int(rowid),))
                 row = cur.fetchone()

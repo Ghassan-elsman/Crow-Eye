@@ -6,7 +6,8 @@ enabling investigators to query databases conversationally, create semantic rule
 and receive forensic guidance while maintaining strict security controls.
 """
 
-__version__ = "0.12.6"
+# No __version__ of its own: the Eye ships inside Crow-Eye and is the
+# app's version (Crow Eye.py __version__). Its own "0.12.6" was stale.
 __author__ = "Crow-eye Forensics"
 
 # Package initialization
@@ -21,7 +22,6 @@ MODELS_DIR = PACKAGE_ROOT / "models"
 TESTS_DIR = PACKAGE_ROOT / "tests"
 
 __all__ = [
-    "__version__",
     "__author__",
     "PACKAGE_ROOT",
     "SERVICES_DIR",

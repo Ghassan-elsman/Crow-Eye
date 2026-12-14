@@ -2,7 +2,8 @@
 Forensic Image Collection Wrapper
 
 This module provides wrapper classes that extend the Offline Importer's
-collection engine to natively support forensic image files via dissect.
+collection engine to natively support forensic image files (disk_streams, partition_tables,
+file_systems: libyal readers and Crow-Eye's own code).
 This avoids modifying the core Offline Importer files.
 """
 
@@ -61,13 +62,16 @@ except ImportError:  # pragma: no cover - standalone
 try:
     if __package__ or "." in __name__:
         from .image_parser import ImageParser
-        from .file_system_accessor import FileSystemAccessor
+        from .file_system_accessor import FileSystemAccessor, partition_table_of
+        from .file_systems import open_filesystem
     else:
         from image_parser import ImageParser
-        from file_system_accessor import FileSystemAccessor
+        from file_system_accessor import FileSystemAccessor, partition_table_of
+        from file_systems import open_filesystem
 except (ImportError, ValueError):
     from image_parser import ImageParser
-    from file_system_accessor import FileSystemAccessor
+    from file_system_accessor import FileSystemAccessor, partition_table_of
+    from file_systems import open_filesystem
 
 class ImageArtifactCollector(ArtifactCollector):
     """
@@ -119,13 +123,19 @@ class ImageArtifactCollector(ArtifactCollector):
         # The shadow copies of the partition being scanned are the fallback
         # for a file the volume itself cannot give back. They are read by
         # Crow-Eye's own VSS reader, per partition and only when first needed
-        # (_shadow_accessors). This used to ask dissect.target for a `vss`
-        # plugin, which it does not have: the lookup raised, and the fallback
-        # never had a copy to read.
+        # (_shadow_accessors). Each copy's file system opens through the same
+        # reader as the partition's own (file_systems.open_filesystem).
         self._vss_accessors = []
         self._vss_volume = None
 
         collected_artifacts = []
+
+        # What the case holds already, read BEFORE this run writes anything:
+        # loaded at the first duplicate check, an item's own new copy was in
+        # it and became "the existing file" (a second extraction copied
+        # SYSTEM_1 again).
+        if self.calculate_hashes and not self.scan_only:
+            self._ensure_hashes_loaded()
 
         # Phase 1: Partition Metadata Parity (Task 3)
         self._generate_partition_metadata(img_info, primary_path)
@@ -173,14 +183,15 @@ class ImageArtifactCollector(ArtifactCollector):
                     # Tree-preserving artifacts (browser profiles) are copied
                     # with their path intact and reported once per user.
                     if getattr(art_def, "preserve_tree", False):
-                        collected_artifacts.extend(
-                            self._collect_preserved_tree(accessor, art_def, partition_num))
+                        for item in self._collect_preserved_tree(accessor, art_def, partition_num):
+                            item.partition = partition_num
+                            collected_artifacts.append(item)
                         continue
 
                     for win_path in art_def.get_all_paths():
                         if self._cancelled: break
 
-                        # Convert Windows path to dissect root-relative path
+                        # Convert Windows path to a volume root-relative path
                         import re
                         # Strip \\.\C: or C: or {PARTITION}: or \\.\{PARTITION}
                         p = re.sub(r'^(\\\\\.\\)?([a-zA-Z]:|\{PARTITION\}):?', '', win_path)
@@ -199,8 +210,13 @@ class ImageArtifactCollector(ArtifactCollector):
                             # We pass the artifact type name directly to ensure compatibility with Offline Importer
                             artifact_info = self._process_image_entry_by_path(accessor, match, artifact_type_name)
                             if artifact_info:
+                                # Which partition it came from: two partitions
+                                # share paths ($MFT, $Secure:$SDS), and the scan
+                                # index tells their items apart by it.
+                                artifact_info.partition = partition_num
                                 collected_artifacts.append(artifact_info)
                                 self._report_progress(f"Found: {os.path.basename(match)}", len(collected_artifacts), 0)
+            self._image_session_issues(img_info, partitions_info, selected_partitions)
         finally:
             # Always ensure resources are closed properly to avoid locked files
             accessor.close()
@@ -224,8 +240,54 @@ class ImageArtifactCollector(ArtifactCollector):
             artifacts=collected_artifacts
         )
 
+    def _image_session_issues(self, img_info, partitions_info, selected):
+        """The image's own problems, as session issues (Sentinel's image child passes them on):
+        a selected partition that cannot be read whole (image_incomplete / missing_segments),
+        bytes the image declares but does not hold, and corrupt chunks met while reading
+        (image_corrupted)."""
+        added = set()
+
+        def add(code, detail, **ctx):
+            if (code, detail) in added:
+                return
+            added.add((code, detail))
+            issue = make_issue(code, detail, **ctx)
+            if issue is not None:
+                self.session_issues.append(issue)
+
+        for p in partitions_info or []:
+            if p.partition_number in selected and getattr(p, "incomplete", None):
+                add(getattr(p, "incomplete_code", None) or "image_incomplete",
+                    "Partition %s: %s" % (p.partition_number, p.incomplete),
+                    partition=p.partition_number)
+        codes = {c for c, _d in added}
+        for _s, _e, code, why in getattr(img_info, "unreadable", None) or []:
+            if code not in codes:
+                add(code, why)
+        if getattr(img_info, "kind", None) == "ewf":
+            chunks = getattr(img_info, "chunks", None)
+            if chunks is None:
+                add("image_chunks_unchecked", "; ".join(getattr(img_info, "notes", None) or [])
+                    or "The image's chunk checksums were not checked.")
+            else:
+                # the limit as the stream's own module has it now (a caller may lower it)
+                limit = getattr(sys.modules.get(type(img_info).__module__), "VERIFY_ALL_LIMIT",
+                                2 * 1024 ** 3)
+                unread = chunks.chunk_count - len(chunks.verified) - len(chunks.corrupt)
+                if getattr(img_info, "size", 0) > limit and unread > 0:
+                    add("image_chunks_unchecked",
+                        "%s is larger than the %d bytes up to which every chunk is checked before "
+                        "the parse: the %d chunk(s) read were checked, the other %d were not "
+                        "checked." % (getattr(img_info, "name", "The image"), limit,
+                                      len(chunks.verified), unread))
+        bad = dict(getattr(img_info, "corrupt_chunks", None) or {})
+        if bad:
+            add("image_corrupted", "%d chunk(s) of the image fail their checksum; nothing in "
+                "them was used: %s" % (len(bad), "; ".join(bad[k] for k in sorted(bad)[:5])))
+
     def _expand_dissect_wildcards(self, accessor: FileSystemAccessor, pattern: str) -> List[str]:
-        """Manually expand wildcards for dissect paths with case-insensitivity and ** recursion."""
+        """Expand wildcards in a volume path, case-insensitively, with ** recursion. (The name
+        is the one it had when the volume was dissect's; callers and tests know it by it.)"""
         parts = pattern.lstrip('/').split('/')
         current_paths = ['/']
 
@@ -331,7 +393,7 @@ class ImageArtifactCollector(ArtifactCollector):
 
     @staticmethod
     def _win_to_dissect(win_path: str) -> str:
-        """``{PARTITION}\\Users\\*\\X`` -> ``/Users/*/X`` (dissect root-relative)."""
+        """``{PARTITION}\\Users\\*\\X`` -> ``/Users/*/X`` (volume root-relative)."""
         import re
         p = re.sub(r'^(\\\\\.\\)?([a-zA-Z]:|\{PARTITION\}):?', '', win_path)
         p = p.replace('\\', '/')
@@ -462,6 +524,7 @@ class ImageArtifactCollector(ArtifactCollector):
                 if keep_file is not None and not keep_file(current):
                     continue
                 dest = os.path.join(vol_root, *current.strip('/').split('/'))
+                existed = os.path.exists(dest)
                 try:
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
                     if os.path.exists(dest):
@@ -483,6 +546,13 @@ class ImageArtifactCollector(ArtifactCollector):
                     files += 1
                 except Exception as exc:
                     failed += 1
+                    # read_file_streaming removes its own partial copy; a copy an earlier run
+                    # left short is not kept either
+                    if os.path.exists(dest) and not existed:
+                        try:
+                            os.remove(dest)
+                        except OSError:
+                            pass
                     logger.warning(f"Tree file not extracted: {current}: {exc}")
                 continue
             try:
@@ -511,13 +581,56 @@ class ImageArtifactCollector(ArtifactCollector):
         says so rather than claiming an independent verification.
         """
         info = self._process_image_entry_impl(accessor, entry, entry_path, forced_artifact_type)
+        self._record_custody(info, entry_path)
+        # A new copy, or the copy already in the case this one duplicates (an
+        # old case extracted again gets its flagged row back).
+        if info is not None and info.artifact_type == "Prefetch" \
+                and info.collection_status in ("success", "skipped_duplicate") \
+                and info.destination_path and os.path.isfile(info.destination_path) \
+                and not self.scan_only:
+            self._prefetch_beyond_valid_length(accessor, entry_path, info)
+        return info
+
+    def _image_duplicate(self, file_hash, destination_path, entry_path, artifact_type):
+        """The skipped_duplicate result when the case already holds this item:
+        the same bytes (SHA-256), in the same category folder, read from the
+        same volume (image + partition: _volume_tag). A copy the case made
+        before volumes were recorded counts for any volume, and is then taken as
+        this volume's. Otherwise the new copy is registered and None returned."""
+        volume = self._volume_tag(getattr(self, "_current_partition", ""))
+        existing = self._is_duplicate(file_hash, destination_path=destination_path, volume=volume)
+        if existing:
+            if os.path.exists(destination_path):
+                try:
+                    os.remove(destination_path)
+                except OSError:
+                    pass
+            self._register_hash(file_hash, existing, volume)
+            return CollectedArtifactInfo(
+                source_path=f"image:{entry_path}",
+                destination_path=existing,
+                artifact_type=artifact_type,
+                file_size=os.path.getsize(existing) if os.path.exists(existing) else 0,
+                file_hash=file_hash,
+                collection_status="skipped_duplicate",
+                error_message=f"Duplicate of {existing}",
+                timestamp=datetime.now())
+        self._register_hash(file_hash, destination_path, volume)
+        return None
+
+    def _record_custody(self, info, entry_path):
+        """One item of the run in its chain-of-custody record, with the image
+        volume it was read from (volume_identity pairs a journal / $SDS with
+        the $MFT of the same volume by it)."""
         try:
             from utils import custody
             rec = custody.active()
             if rec is not None and info is not None:
+                volume = self._volume_tag(getattr(self, "_current_partition", ""))
                 if info.collection_status == "failed":
                     rec.add_failure(info.source_path, info.error_message or "not extracted",
-                                    method="image extraction", artifact_type=info.artifact_type)
+                                    method="image extraction", artifact_type=info.artifact_type,
+                                    image_volume=volume)
                 else:
                     entry_rec = rec.add_source(
                         info.source_path, method="image extraction",
@@ -526,7 +639,9 @@ class ImageArtifactCollector(ArtifactCollector):
                         note="; ".join(x for x in (
                             info.artifact_type,
                             "duplicate - not kept" if info.collection_status == "skipped_duplicate" else None)
-                            if x))
+                            if x),
+                        extra={"image_volume": volume,
+                               "copy_path": info.destination_path or None})
                     if info.destination_path:
                         entry_rec["copy"] = info.destination_path
                     if info.file_hash:
@@ -534,7 +649,25 @@ class ImageArtifactCollector(ArtifactCollector):
                                                    "taken as they were written to the copy")
         except Exception as e:
             logger.debug("custody entry for %s not recorded: %s", entry_path, e)
-        return info
+
+    def _prefetch_beyond_valid_length(self, accessor, entry_path, info):
+        """A Prefetch file whose valid data length (NTFS initialized size) is
+        short of its size is zeros past it in the copy - what the volume says,
+        and the copy stays so. When that copy does not parse, the file's own
+        clusters from the valid data length up to its size are read (read-only,
+        never past its size, never another file's clusters) and, if they parse
+        as a Prefetch file, kept outside the collected evidence for the
+        Prefetch parser, which stores the row flagged
+        (prefetch_data.recovered_beyond_valid_length = 1). Prefetch only: the
+        stale clusters of a hive, an event log or the SRUM database are other
+        files' data. Never raises."""
+        try:
+            from Artifacts_Collectors import valid_length_recovery as vlr
+            vlr.recover_prefetch(accessor, entry_path, info.destination_path, self.case_root,
+                                 source=info.source_path)
+        except Exception as e:
+            logger.warning("%s: the bytes past its valid data length were not checked: %s",
+                           entry_path, e)
 
     def _process_image_entry_impl(self, accessor: FileSystemAccessor, entry, entry_path: str, forced_artifact_type: Optional[str]) -> Optional[CollectedArtifactInfo]:
         """Process a single file entry from a forensic image."""
@@ -648,6 +781,16 @@ class ImageArtifactCollector(ArtifactCollector):
             logger.error(f"Primary extraction failed for {entry_path}: {e}. Trying VSS fallback...")
             success = self._try_vss_fallback(entry_path, destination_path, is_dir)
             if not success:
+                # The readers raise on a read that comes back short or touches a corrupt E01
+                # chunk (a truncated or zero-filled copy never passes as the
+                # file), so this is where a file the volume cannot give back lands. The
+                # partial copy is not kept for a parser.
+                if not is_dir and os.path.isfile(destination_path) \
+                        and os.path.getsize(destination_path) < max(file_size, 1):
+                    try:
+                        os.remove(destination_path)
+                    except OSError:
+                        pass
                 return CollectedArtifactInfo(
                     source_path=f"image:{entry_path}",
                     destination_path=destination_path,
@@ -655,7 +798,7 @@ class ImageArtifactCollector(ArtifactCollector):
                     file_size=0,
                     file_hash="",
                     collection_status="failed",
-                    error_message=str(e),
+                    error_message="%s; no shadow copy holds the file" % e,
                     timestamp=datetime.now()
                 )
 
@@ -669,30 +812,9 @@ class ImageArtifactCollector(ArtifactCollector):
             file_hash = streamed.hexdigest() if streamed is not None \
                 else self._calculate_file_hash(destination_path)
             if file_hash:
-                existing_path = self._is_duplicate(file_hash)
-                if existing_path and existing_path != destination_path:
-                    # Only skip if the destination path is truly a duplicate (same category)
-                    if os.path.dirname(existing_path) == os.path.dirname(destination_path):
-                        if os.path.exists(destination_path):
-                            try:
-                                os.remove(destination_path)
-                            except:
-                                pass
-                        return CollectedArtifactInfo(
-                            source_path=f"image:{entry_path}",
-                            destination_path=existing_path,
-                            artifact_type=artifact_type,
-                            file_size=os.path.getsize(existing_path) if os.path.exists(existing_path) else 0,
-                            file_hash=file_hash,
-                            collection_status="skipped_duplicate",
-                            error_message=f"Duplicate of {existing_path}",
-                            timestamp=datetime.now()
-                        )
-                    else:
-                        # Same file hash but different category (e.g. SYSTEM in Registry_Hives vs ShimCache)
-                        # We SHOULD extract it again to the new directory
-                        pass
-                self.collected_hashes[file_hash] = destination_path
+                dup = self._image_duplicate(file_hash, destination_path, entry_path, artifact_type)
+                if dup is not None:
+                    return dup
 
         return CollectedArtifactInfo(
             source_path=f"image:{entry_path}",
@@ -741,7 +863,6 @@ class ImageArtifactCollector(ArtifactCollector):
         first, each copy rebuilt by vss_reader and its file system opened as any partition's."""
         try:
             from Artifacts_Collectors import shadow_copies, vss_reader
-            from dissect.target.filesystem import open as open_fs
             if not size:
                 img_info.seek(0, os.SEEK_END)
                 size = img_info.tell() - offset
@@ -762,7 +883,8 @@ class ImageArtifactCollector(ArtifactCollector):
                 continue
             try:
                 fallback = FileSystemAccessor(None)
-                fallback.fs_info = open_fs(shadow_copies.snapshot_stream(store))
+                fallback.fs_info = open_filesystem(shadow_copies.snapshot_stream(store),
+                                                   "shadow copy %s" % store.copy_id)
                 fallback.shadow_copy = store
                 out.append(fallback)
             except Exception as exc:
@@ -784,15 +906,19 @@ class ImageArtifactCollector(ArtifactCollector):
         import json
         try:
             partitions_data = []
-            from dissect.target.volume import open as open_volume
-            vs = open_volume(img_info)
-            for i, vol in enumerate(vs.volumes):
+            scheme, entries = partition_table_of(img_info)
+            for i, vol in enumerate(entries):
                 partitions_data.append({
                     "index": i,
+                    "number": vol.number,
                     "offset": vol.offset,
                     "size": vol.size,
-                    "description": getattr(vol, 'description', 'N/A'),
-                    "filesystem": getattr(vol, 'fs_type', 'Unknown')
+                    "scheme": scheme,
+                    "type": vol.type_code,
+                    "description": vol.name or vol.type_name,
+                    # what the table's type says the partition holds (it is not opened here)
+                    "filesystem": vol.type_name,
+                    "active": bool(vol.active),
                 })
 
             metadata_path = os.path.join(self.case_root, "partition_info.json")
@@ -823,7 +949,9 @@ class ImageArtifactCollector(ArtifactCollector):
             return None
 
         if stream_name:
-            return self._process_image_stream(accessor, entry, entry_path, stream_name, artifact_type)
+            info = self._process_image_stream(accessor, entry, entry_path, stream_name, artifact_type)
+            self._record_custody(info, entry_path)
+            return info
 
         return self._process_image_entry(accessor, entry, entry_path, artifact_type)
 
@@ -833,6 +961,11 @@ class ImageArtifactCollector(ArtifactCollector):
         # Sanitize stream filename for Windows compatibility
         safe_filename = filename.replace(':', '_')
         dummy_path = os.path.join(_DUMMY_ROOT, "fake", safe_filename)
+
+        # $Secure:$SDS comes with the MFT artifact's paths: it is that $MFT's
+        # companion (file owners), filed beside it, never parsed as an MFT.
+        if "$secure" in filename.lower():
+            artifact_type = "MFT_Secure"
 
         # If we don't have a forced artifact type, try to detect or use special cases
         if not artifact_type or artifact_type == "Unknown":
@@ -865,34 +998,17 @@ class ImageArtifactCollector(ArtifactCollector):
                 artifact_type=artifact_type, file_size=0, file_hash="",
                 collection_status="failed", error_message=str(e), timestamp=datetime.now())
 
-        # Calculate hash and handle deduplication
+        # Calculate hash and handle deduplication: a duplicate is known by its
+        # hash AND the volume it was read from (_image_duplicate) - two
+        # partitions' byte-identical $SDS streams stay two copies, each its own
+        # $MFT's file owners.
         file_hash = ""
         if self.calculate_hashes and os.path.exists(destination_path):
             file_hash = self._calculate_file_hash(destination_path)
             if file_hash:
-                existing_path = self._is_duplicate(file_hash)
-                if existing_path and existing_path != destination_path:
-                    # Only skip if the destination path is truly a duplicate (same category)
-                    if os.path.dirname(existing_path) == os.path.dirname(destination_path):
-                        if os.path.exists(destination_path):
-                            try:
-                                os.remove(destination_path)
-                            except:
-                                pass
-                        return CollectedArtifactInfo(
-                            source_path=f"image:{full_path}",
-                            destination_path=existing_path,
-                            artifact_type=artifact_type,
-                            file_size=os.path.getsize(existing_path) if os.path.exists(existing_path) else 0,
-                            file_hash=file_hash,
-                            collection_status="skipped_duplicate",
-                            error_message=f"Duplicate of {existing_path}",
-                            timestamp=datetime.now()
-                        )
-                    else:
-                        # Same file hash but different category
-                        pass
-                self.collected_hashes[file_hash] = destination_path
+                dup = self._image_duplicate(file_hash, destination_path, full_path, artifact_type)
+                if dup is not None:
+                    return dup
 
         return CollectedArtifactInfo(
             source_path=f"image:{full_path}",

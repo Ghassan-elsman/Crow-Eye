@@ -3,6 +3,7 @@
 import json
 import re
 
+from uba import edition
 from uba.engine import story_digest as sd
 
 INTENT = re.compile(r"\b(meant|tried|wanted|in order to|intended|attempted)\b", re.I)
@@ -55,13 +56,31 @@ def test_the_day_summary_names_signins_firsts_and_the_computer():
     ]
     s = sd.day_summary(rows, "2026-06-12")
     texts = [l["text"] for l in s["lines"]]
-    assert texts[0] == "Alice: 3 activities; first signed in at 08:02, last signed out at 17:40"
     assert s["lines"][0]["event_ids"] == ["in", "out"]
     assert "12 files written to the USB drive F:" in texts[1]
     assert "The service X now starts automatically" in texts
-    assert texts[-1].startswith("The computer itself recorded 2 activities")
-    assert s["counts"] == {"person": 3, "computer": 2, "needs_review": 2}
+    assert not any(t.startswith("The computer itself recorded") for t in texts)
     assert not any(INTENT.search(t) for t in texts)
+    if edition.is_slim():
+        # Round D152-SLIM2 (M3): the slim edition decides no lane, so the
+        # account's line names the account without "On Alice's account:"
+        assert texts[0].endswith("3 activities; first signed in at 08:02, last signed out at 17:40"), texts[0]
+        assert "Alice" in texts[0] and not texts[0].startswith("On "), texts[0]
+        # Re-taken 2026-12-13 by round D152-UBAFACTS's test author: needs review counts what the
+        # Needs review tile counts, suspicious and critical; the USB copy and the service change are
+        # notable, the rest routine, so none
+        assert s["counts"]["needs_review"] == 0
+        return
+    # Round UA round 7 (the UA test author, the coordinator's ruling on the
+    # digest): these rows carry no attribution verdict, so they are on Alice's
+    # account, not decided; "Alice:" alone is said only of the person's lane
+    assert texts[0] == "On Alice's account: 3 activities; first signed in at 08:02, last signed out at 17:40"
+    # round 7: the computer's figure is its lane's; the update and the service
+    # change here carry no evidence of Windows (no writer, an account alone),
+    # so they are not decided and no "computer itself" line is said
+    # Re-taken 2026-12-13 by round D152-UBAFACTS's test author: needs_review is the tile's count,
+    # suspicious and critical only; both notable rows leave it (was 2)
+    assert s["counts"] == {"person": 0, "on_account": 3, "computer": 0, "needs_review": 0}
 
 
 def test_alike_items_needing_review_are_one_line():

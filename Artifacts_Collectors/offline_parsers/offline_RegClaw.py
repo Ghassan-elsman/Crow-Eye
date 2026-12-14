@@ -35,7 +35,16 @@ import logging
 import struct
 import shutil
 import tempfile
-from Registry import Registry
+
+# Crow-Eye's own hive reader, through its python-registry-shaped
+# adapter: the default value is named "" as winreg names it (see _default_name),
+# lookups are case-insensitive, and a dirty hive reads as its logs leave it.
+try:
+    from Artifacts_Collectors.crow_regf import Registry
+except ModuleNotFoundError:
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from Artifacts_Collectors.crow_regf import Registry
 
 # Each hive read once per parse: opening a hive reads the whole file, and
 # the helpers below used to call it on every lookup (see registry_hive_cache).
@@ -318,8 +327,9 @@ def _device_property_time(values):
 def _default_name(name):
     """Normalise a value name so offline rows match the live parser's.
 
-    winreg reports a key's default value as an empty name; python-registry
-    reports it as the literal string "(default)", lowercase. The live parser
+    winreg (and crow_regf) report a key's default value as an empty name; the
+    reader before crow_regf, python-registry, reported it as the literal string
+    "(default)", lowercase - both are normalised here. The live parser
     writes "(Default)", and several places compare against exactly that to
     decide whether to roll a row up into AutoStartPrograms. Left unnormalised
     the comparison silently never matches offline, so the same hive yields a
@@ -485,7 +495,7 @@ def detect_hive_files(registry_dir):
             #
             # Match by stem instead, and walk subdirectories, so per-user copies
             # survive whatever disambiguation the collector applied
-            # (NTUSER_1.DAT, NTUSER_ghass.DAT, Users\<name>\NTUSER.DAT).
+            # (NTUSER_1.DAT, NTUSER_analyst.DAT, Users\<name>\NTUSER.DAT).
             stem = hive_type            # 'ntuser' / 'usrclass'
             exts = ('.dat', '.old', '.sav', '.bak')
 
@@ -546,7 +556,7 @@ def validate_hive_file(hive_path, hive_type=''):
     - File existence check
     - File readability check
     - File size validation (not empty, reasonable size)
-    - Registry hive format validation using python-registry
+    - Registry hive format validation using crow_regf
     
     Args:
         hive_path: Path to registry hive file
@@ -598,7 +608,7 @@ def validate_hive_file(hive_path, hive_type=''):
     if file_size > MAX_HIVE_SIZE:
         logger.warning(f"{hive_label}: Large file detected ({file_size / (1024*1024):.1f} MB): '{hive_path}'")
     
-    # Check 4: Validate registry hive format using python-registry
+    # Check 4: Validate registry hive format using crow_regf
     try:
         reg = _open_hive(hive_path)
         # Try to access the root key to verify it's a valid hive
@@ -627,9 +637,10 @@ def check_hive_dirty(hive_path):
     mid-write and the outstanding changes live in the .LOG1/.LOG2 transaction
     logs - so the hive on disk is NOT the final state of the registry.
 
-    python-registry does not replay those logs, so this cannot fix the data; it
-    exists so a stale parse is stated rather than silent. Live-acquired images
-    routinely land here (both hives in the LoneWolf reference image do).
+    This only reads the header; the replay is registry_transaction_log's (and
+    crow_regf's, when it opens a dirty hive). It exists so a stale parse is
+    stated rather than silent. Live-acquired images routinely land here (both
+    hives in the LoneWolf reference image do).
 
     Returns (is_dirty, primary, secondary), or (None, None, None) if unreadable.
     """
@@ -683,12 +694,209 @@ def get_active_controlset(system_hive):
         return "ControlSet001"
 
 
+def _controlset_number(controlset_name):
+    """The number of a ControlSet name as a whole number: 12 for
+    "ControlSet012" (round UBA-R2, revision 6, LOW-6: its last digit alone
+    read Current = 12 as ControlSet002); 1 when it names none."""
+    m = re.search(r"(\d+)$", str(controlset_name or ""))
+    return int(m.group(1)) if m and int(m.group(1)) > 0 else 1
+
+
+class _ValueNames(dict):
+    """A key's {value name: (data, type)}, looked up by name in any case, as
+    Windows and the live parser match registry value names ('shutdowncount'
+    is ShutdownCount). The names keep the case the hive stores them in when
+    iterated (round UBA-R2, revision 11, the info item).
+
+    A lower-case index ({lower-case name: [held names, oldest first]}) is
+    built once, when the mapping is made, and kept in place by every
+    mutation - __setitem__, update, |=, setdefault, pop, popitem,
+    __delitem__, clear - so a lookup in another case costs one dict read and
+    each change touches only its own name, never the whole index (round
+    UBA-R2, revision 13, L3; a key may hold thousands of values).
+
+    A lookup takes the exact name when it is held, else the oldest held name
+    of the same lower-case form."""
+
+    def __init__(self, *args, **kwargs):
+        dict.__init__(self, *args, **kwargs)
+        self.__dict__["_lower"] = self._built()
+
+    def _built(self):
+        index = {}
+        for held in dict.keys(self):
+            if isinstance(held, str):
+                index.setdefault(held.lower(), []).append(held)
+        return index
+
+    def _index(self):
+        # made by __init__; a mapping unpickled without it builds it once
+        index = self.__dict__.get("_lower")
+        if index is None:
+            index = self.__dict__["_lower"] = self._built()
+        return index
+
+    def _indexed(self, name):
+        if isinstance(name, str):
+            self._index().setdefault(name.lower(), []).append(name)
+
+    def _unindexed(self, name):
+        if isinstance(name, str):
+            index = self._index()
+            low = name.lower()
+            held = index.get(low)
+            if held is not None:
+                if name in held:
+                    held.remove(name)
+                if not held:
+                    del index[low]
+
+    def _name(self, name):
+        if dict.__contains__(self, name) or not isinstance(name, str):
+            return name
+        held = self._index().get(name.lower())
+        return held[0] if held else name
+
+    def __setitem__(self, name, value):
+        """Set `name` exactly as given: a name already held in exactly this
+        spelling is replaced; a name held only in another case ('ShutdownCount'
+        held, 'shutdowncount' set) is added as a second entry of its own, as a
+        dict does, and lookups in any other case keep finding the older one."""
+        self._index()
+        new = not dict.__contains__(self, name)
+        dict.__setitem__(self, name, value)
+        if new:
+            self._indexed(name)
+
+    def __delitem__(self, name):
+        held = self._name(name)
+        dict.__delitem__(self, held)
+        self._unindexed(held)
+
+    def update(self, *args, **kwargs):
+        for name, value in dict(*args, **kwargs).items():
+            self[name] = value
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def __or__(self, other):
+        out = _ValueNames(self)
+        out.update(other)
+        return out
+
+    def copy(self):
+        return _ValueNames(self)
+
+    def __reduce__(self):
+        """copy.copy, copy.deepcopy and pickle rebuild a mapping through
+        __init__ from its items, so each copy builds an index of its own and
+        never shares or doubles the original's (round UBA-R2, revision 14,
+        F3: the default replayed the items over the original's index)."""
+        return (type(self), (dict(self),))
+
+    def clear(self):
+        dict.clear(self)
+        self._index().clear()
+
+    def __getitem__(self, name):
+        return dict.__getitem__(self, self._name(name))
+
+    def __contains__(self, name):
+        return dict.__contains__(self, self._name(name))
+
+    def get(self, name, default=None):
+        return dict.get(self, self._name(name), default)
+
+    def setdefault(self, name, default=None):
+        """The value held under `name` in any case; else `default`, added
+        under `name` (round UBA-R2, revision 12, ruling 7: a stale control
+        set's 'app.exe' never adds a second App.exe)."""
+        held = self._name(name)
+        if dict.__contains__(self, held):
+            return dict.__getitem__(self, held)
+        self[name] = default
+        return default
+
+    _MISSING = object()
+
+    def pop(self, name, default=_MISSING):
+        held = self._name(name)
+        if dict.__contains__(self, held):
+            value = dict.pop(self, held)
+            self._unindexed(held)
+            return value
+        if default is _ValueNames._MISSING:
+            raise KeyError(name)
+        return default
+
+    def popitem(self):
+        name, value = dict.popitem(self)
+        self._unindexed(name)
+        return name, value
+
+
+def _named(name, *wanted):
+    """Whether a registry value name is one of `wanted`, in any case, as
+    Windows and the live parser match value names (round UBA-R2, revision 12,
+    ruling 6): a hive storing 'debugger' or 'shell' is the same value."""
+    low = str(name or "").lower()
+    return any(low == str(w).lower() for w in wanted)
+
+
+def _usable_bias(value):
+    """A TimeZoneInformation bias as signed minutes, or None when it was not
+    read or cannot be used (round UBA-R2, revision 10, L-B): the parsers'
+    one check, registry_binary_parser.usable_bias, the live parser's too."""
+    return registry_binary_parser.usable_bias(value)
+
+
+def _controlset_order(system_hive, active_controlset):
+    """The ControlSet numbers a SYSTEM table is read from: the ACTIVE set
+    (Select\\Current) first, then every other ControlSetNNN the hive holds,
+    lowest first; 1, 2, 3 when the hive's root cannot be listed (round
+    UBA-R2, revision 7, MEDIUM-A)."""
+    active = _controlset_number(active_controlset)
+    others = []
+    try:
+        reg = _open_hive(system_hive)
+        for sk in reg.root().subkeys():
+            m = re.match(r"^ControlSet(\d+)$", sk.name(), re.I)
+            if m:
+                others.append(int(m.group(1)))
+    except Exception:
+        others = [1, 2, 3]
+    return [active] + sorted(n for n in set(others) if n != active)
+
+
+def _merge_active_first(into, subkeys, by_value=False):
+    """Merge one control set's {key: {value: ...}} into what earlier (more
+    authoritative) sets gave, key by key: a key already read keeps its
+    values, and another set only fills a key the earlier ones lack; a later
+    set never replaces a key's value dict (round UBA-R2, revision 7,
+    MEDIUM-A, the way the services pass reads). Read the active set first.
+
+    by_value is for keys whose every value is a record of its own (BAM and
+    DAM: one value per program): a value already read keeps its data, and
+    another set only fills a program the earlier ones lack."""
+    for key, values in (subkeys or {}).items():
+        if key not in into:
+            into[key] = _ValueNames(values or {})
+        elif by_value:
+            for name, value in (values or {}).items():
+                into[key].setdefault(name, value)
+    return into
+
+
 def read_registry_multi_path(hive, base_path, controlset_dependent=True, active_controlset=None):
     """
     Read registry values from multiple possible paths with ControlSet fallback logic.
     
     This function implements the core fix for the hardcoded ControlSet001 bug.
-    It tries multiple ControlSet paths and merges data from all successful reads.
+    It reads the key whole from the active ControlSet when that set holds it,
+    else from the next set (_controlset_order) that does; values are never
+    merged across sets (round UBA-R2, revision 8, LOW-1).
     
     Args:
         hive: Path to registry hive file
@@ -714,37 +922,33 @@ def read_registry_multi_path(hive, base_path, controlset_dependent=True, active_
     """
     merged_values = {}
     successful_paths = []
-    
+
     # Build list of paths to try
     if controlset_dependent:
-        # Try paths in order: active ControlSet -> CurrentControlSet -> ControlSet001 -> ControlSet002 -> ControlSet003
-        paths_to_try = []
-        
-        # 1. Active ControlSet (highest priority)
-        if active_controlset:
-            paths_to_try.append(f"{active_controlset}\\{base_path}")
-        
-        # 2. CurrentControlSet (symbolic link, may not work in offline mode)
+        # The key is read WHOLE from one control set (round UBA-R2, revision
+        # 8, LOW-1): the ACTIVE set (Select\Current) when it holds the key,
+        # else the next set in _controlset_order that does; never value by
+        # value across sets (a stale set's TimeZoneKeyName or ShutdownTime
+        # beside the active set's own values), never a fixed 1/2/3 list.
+        # CurrentControlSet, a link an offline hive does not resolve, last.
+        paths_to_try = [f"ControlSet{cs_num:03d}\\{base_path}"
+                        for cs_num in _controlset_order(hive, active_controlset)]
         paths_to_try.append(f"CurrentControlSet\\{base_path}")
-        
-        # 3. All possible ControlSets (fallback)
-        for cs_num in [1, 2, 3]:
-            cs_name = f"ControlSet{cs_num:03d}"
-            if cs_name != active_controlset:  # Don't duplicate active ControlSet
-                paths_to_try.append(f"{cs_name}\\{base_path}")
     else:
         # Non-ControlSet path, use as-is
         paths_to_try = [base_path]
-    
-    # Try each path and collect data
+
+    # The first path whose key is there gives every value
     for path in paths_to_try:
+        if successful_paths:
+            break
         try:
             logger.debug(f"Checking path: {path}")
             reg = _open_hive(hive)
             key = reg.open(path)
-            
+
             # Read all values from this path
-            path_values = {}
+            path_values = _ValueNames()
             for value in key.values():
                 name = value.name()
                 data, typed = _value_bytes(value)
@@ -762,14 +966,10 @@ def read_registry_multi_path(hive, base_path, controlset_dependent=True, active_
                     value_type_str = "UNKNOWN"
                 path_values[name] = (data, value_type_str)
             
-            if path_values:
-                logger.debug(f"Successfully read from: {path}")
-                successful_paths.append(path)
-                
-                # Merge values (prefer values from earlier paths, i.e., active ControlSet)
-                for name, value_tuple in path_values.items():
-                    if name not in merged_values:
-                        merged_values[name] = value_tuple
+            # the key is there: its own values, whole, and no other set's
+            logger.debug(f"Successfully read from: {path}")
+            successful_paths.append(path)
+            merged_values = path_values
         
         except Exception as e:
             # Not necessarily missing: say what actually happened, because
@@ -1091,7 +1291,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         try:
             reg = _open_hive(hive)
             key = reg.open(key)
-            values = {}
+            values = _ValueNames()
             for value in key.values():
                 name = value.name()
                 data, typed = _value_bytes(value)
@@ -1136,7 +1336,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             key = reg.open(key)
             subkey_values = {}
             for subkey in key.subkeys():
-                subkey_values[subkey.name()] = {}
+                subkey_values[subkey.name()] = _ValueNames()
                 for value in subkey.values():
                     name = value.name()
                     data, typed = _value_bytes(value)
@@ -1281,7 +1481,17 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             # value_name: the item's value under its BagMRU key, its stable
             # identity there - see Regclaw.DECODED_COLUMNS.
             ("Shellbags", {"node_slot": "INTEGER", "bag_views": "TEXT",
-                           "value_name": "TEXT"}),
+                           "value_name": "TEXT",
+                           # Bags\<node_slot> key last-write = when this folder's
+                           # Explorer view was configured; archive format of a
+                           # browsed archive (zip/7z/rar/tar/tgz...). Mirror of
+                           # Regclaw.DECODED_COLUMNS["Shellbags"].
+                           "bag_last_written": "TEXT",
+                           "archive_format": "TEXT"}),
+            # A COM-handler task's CLSID and its server - see
+            # Regclaw.DECODED_COLUMNS.
+            ("ScheduledTasks", {"handler_clsid": "TEXT",
+                                "handler_path": "TEXT"}),
     ):
         try:
             _have = {r[1].lower() for r
@@ -1441,12 +1651,13 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
     )''')
 
     # Which applications hold consent for a capability - microphone, camera, location - and when each last used it..
+    registry_extra_keys.upgrade_app_permissions(cursor)
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS app_permissions (
-            capability TEXT, app TEXT, packaged INTEGER, permission TEXT,
+            capability TEXT, app TEXT, user_name TEXT, packaged INTEGER, permission TEXT,
             last_used_start TEXT, last_used_stop TEXT, key_path TEXT,
             last_written TEXT, time_basis TEXT, parsed_at TEXT,
-            UNIQUE(capability, app)
+            UNIQUE(capability, app, user_name)
     )''')
 
     # Reference counts Windows keeps for shared libraries.
@@ -1543,7 +1754,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         share_name TEXT, drive_letter TEXT, mft_record_number INTEGER,
         registry_path TEXT, parent_path TEXT,
         last_written TEXT, time_basis TEXT,
-        node_slot INTEGER, bag_views TEXT, parsed_at TEXT, user_name TEXT,
+        node_slot INTEGER, bag_views TEXT,
+        bag_last_written TEXT, archive_format TEXT,
+        parsed_at TEXT, user_name TEXT,
         value_name TEXT
     )''')
 
@@ -1610,7 +1823,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
     # happened, so both columns were empty on every row, and because they sat
     # mid-table a positionally-filled tab showed the parse time under
     # "Last Written". One statement per column: a (name, DDL) pair list is the
-    # shape Sentinel's extract-schema.js reads as a table definition.
+    # shape a schema reader reads as a table definition.
     for _dead_t in ("OpenSaveMRU", "RecentDocs"):
         try:
             cursor.execute("PRAGMA table_info(%s)" % _dead_t)
@@ -1651,8 +1864,18 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
     CREATE TABLE IF NOT EXISTS SystemServices (
         service_name TEXT PRIMARY KEY, display_name TEXT, description TEXT,
         image_path TEXT, start_type INTEGER, service_type INTEGER,
-        error_control INTEGER, status TEXT, parsed_at TEXT
+        error_control INTEGER, status TEXT, parsed_at TEXT, service_dll TEXT
     )''')
+    # An older case database's SystemServices gains service_dll (round
+    # UBA-R2, revision 3): Parameters\ServiceDll, never a rebuild
+    try:
+        cursor.execute("PRAGMA table_info(SystemServices)")
+        _svc_cols = [c[1].lower() for c in cursor.fetchall()]
+        if _svc_cols and "service_dll" not in _svc_cols:
+            cursor.execute(
+                "ALTER TABLE SystemServices ADD COLUMN service_dll TEXT")
+    except sqlite3.Error as _e:
+        logger.debug("service_dll migration: %s", _e)
 
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS AutoStartPrograms (
@@ -1850,10 +2073,13 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         # Try BOTH version paths: State\UserSettings (Win10 1809+) AND UserSettings (Win10 1709-1803)
         dam_paths = ["Services\\dam\\State\\UserSettings", "Services\\dam\\UserSettings"]
         dam_subkeys = {}
-        
-        for dam_path in dam_paths:
-            # Try all ControlSet paths for each version path
-            for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+        # The ACTIVE control set first, program by program: another set only
+        # fills a program the active one lacks (round UBA-R2, revision 7,
+        # MEDIUM-A)
+        _cs_order = _controlset_order(system_reg_hive, active_controlset)
+
+        for cs_num in _cs_order:
+            for dam_path in dam_paths:
                 cs_name = f"ControlSet{cs_num:03d}"
                 try:
                     full_path = f"{cs_name}\\{dam_path}"
@@ -1862,7 +2088,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     if subkeys:
                         logger.debug(f"Successfully read DAM data from: {full_path}")
                         logger.debug(f"Using registry_binary_parser.parse_dam_entry() for DAM data")
-                        dam_subkeys.update(subkeys)
+                        _merge_active_first(dam_subkeys, subkeys, by_value=True)
                 except Exception as e:
                     logger.debug(f"DAM path not found: {full_path}")
 
@@ -1948,10 +2174,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         # BAM - Try BOTH version paths: State\UserSettings (Win10 1809+) AND UserSettings (Win10 1709-1803)
         bam_paths = ["Services\\bam\\State\\UserSettings", "Services\\bam\\UserSettings"]
         bam_subkeys = {}
-        
-        for bam_path in bam_paths:
-            # Try all ControlSet paths for each version path
-            for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+
+        for cs_num in _cs_order:
+            for bam_path in bam_paths:
                 cs_name = f"ControlSet{cs_num:03d}"
                 try:
                     full_path = f"{cs_name}\\{bam_path}"
@@ -1960,7 +2185,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     if subkeys:
                         logger.debug(f"Successfully read BAM data from: {full_path}")
                         logger.debug(f"Using registry_binary_parser.parse_bam_entry() for BAM data")
-                        bam_subkeys.update(subkeys)
+                        _merge_active_first(bam_subkeys, subkeys, by_value=True)
                 except Exception as e:
                     logger.debug(f"BAM path not found: {full_path}")
 
@@ -2176,7 +2401,8 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         _raw_bias = 0
         for _n, _v in (_tz_values or {}).items():
             if str(_n).lower() == "bias":
-                _raw_bias = _v[0] if isinstance(_v, (tuple, list)) else _v
+                # a bias that cannot be used is no bias (revision 10, L-B)
+                _raw_bias = _usable_bias(_v[0] if isinstance(_v, (tuple, list)) else _v) or 0
                 break
         _bias_minutes = registry_binary_parser.set_evidence_bias(_raw_bias)
         if _bias_minutes:
@@ -2210,24 +2436,28 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         P and the folder it names is P then N, so reading the slot off P would
         give every row its parent's view - wrong, and entirely plausible.
 
-        Returns (node_slot, views); either may be None. The reference system
-        has 58 of 839 keys with no NodeSlot at all, and an empty column is the
-        honest answer for those.
+        Returns (node_slot, views, bag_last_written); any may be None/''.
+        `bag_last_written` is the Bags\\<slot> key's own last-write = when this
+        folder's view was configured (displayed), distinct from the BagMRU node
+        time. The reference system has 58 of 839 keys with no NodeSlot at all,
+        and an empty column is the honest answer for those.
         """
         try:
             key = reg.open(folder_key)
             slot = key.value("NodeSlot").value()
         except Exception:
-            return None, None
+            return None, None, ""
         if not isinstance(slot, int):
-            return None, None
+            return None, None, ""
+        bag_path = bags_path + chr(92) + str(slot)
+        bag_written = key_last_write(reg, bag_path)
         try:
-            bag = reg.open(bags_path + chr(92) + str(slot))
+            bag = reg.open(bag_path)
             views = [sub.name() for sub in bag.subkeys()]
         except Exception:
-            return slot, None
+            return slot, None, bag_written
         views.sort(key=lambda v: (_VIEW_ORDER.get(v, 2), v))
-        return slot, (",".join(views) or None)
+        return slot, (",".join(views) or None), bag_written
 
     def process_shellbag_subkey_recursive(reg_hive, base_path, subkey_path, cursor,
                                           parent_readable=""):
@@ -2301,7 +2531,10 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                         share_name = parsed_data.get('share_name', '')
                         drive_letter = parsed_data.get('drive_letter', '')
                         mft_record_number = parsed_data.get('mft_record_number', 0)
-                        
+                        # Archive browsed as a folder (zip + the 2023 libarchive
+                        # formats). Shared helper so live and offline agree.
+                        archive_fmt = registry_binary_parser.archive_format(file_name)
+
                         # Determine MRU position
                         mru_position = ''
                         try:
@@ -2324,7 +2557,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                             registry_path = (_sb_pfx + chr(92)
                                              + registry_path.lstrip(chr(92)))
 
-                        node_slot, bag_views = _bag_view(
+                        node_slot, bag_views, bag_last_written = _bag_view(
                             reg, bags_path, full_path + chr(92) + name)
 
                         # The bag's own registry write time - the child key P\N
@@ -2360,14 +2593,15 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                                  file_size, special_folder, network_share, server_name,
                                  share_name, drive_letter, mft_record_number,
                                  registry_path, parent_path, last_written, time_basis,
-                                 node_slot, bag_views, parsed_at, user_name, value_name)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                                 node_slot, bag_views, bag_last_written, archive_format,
+                                 parsed_at, user_name, value_name)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                                 (file_name, short_name, shell_item_type, mru_position,
                                  created_date, modified_date, accessed_date, attributes,
                                  file_size, special_folder, network_share, server_name,
                                  share_name, drive_letter, mft_record_number,
                                  registry_path, parent_readable, last_written, time_basis,
-                                 node_slot, bag_views,
+                                 node_slot, bag_views, bag_last_written, archive_fmt,
                                  get_current_forensic_timestamp(), _sb_user, name))
                         else:
                             # The row is already evidence and is left alone, but
@@ -2390,6 +2624,22 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                                     "(last_written IS NULL OR last_written = '')",
                                     (last_written, time_basis, file_name,
                                      registry_path, _sb_user, name))
+                            if bag_last_written:
+                                cursor.execute(
+                                    "UPDATE Shellbags SET bag_last_written = ? "
+                                    "WHERE file_name IS ? AND registry_path IS ? "
+                                    "AND user_name IS ? AND value_name IS ? AND "
+                                    "(bag_last_written IS NULL OR bag_last_written = '')",
+                                    (bag_last_written, file_name, registry_path,
+                                     _sb_user, name))
+                            # archive_format is deterministic and may legitimately
+                            # be ''; fill only where the column itself is NULL.
+                            cursor.execute(
+                                "UPDATE Shellbags SET archive_format = ? "
+                                "WHERE file_name IS ? AND registry_path IS ? AND "
+                                "user_name IS ? AND value_name IS ? AND "
+                                "archive_format IS NULL",
+                                (archive_fmt, file_name, registry_path, _sb_user, name))
                 except Exception as e:
                     logger.error(f"Error parsing Shellbag entry at {full_path}\\{name}: {e}")
 
@@ -2437,6 +2687,78 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         # - UsrClass.dat paths are: "Local Settings\Software\Microsoft\Windows\Shell\BagMRU"
         #   (NOT "Software\Classes\Local Settings\..." - that's only in the merged view)
         #
+        def _process_streammru(reg_hive, sm_path, cursor):
+            """Read StreamMRU (the XP-era removable-device / window-placement
+            store) from a hive. Each value is a FULL pidl, so its target folder
+            is the deepest shell item. node_slot / bag_views / bag_last_written
+            do not apply (StreamMRU has no NodeSlot linkage); the StreamMRU key's
+            own write time is the only timestamp. Best-effort: reuses the shared,
+            unit-tested walker and the proven shell-item decoder, but validate
+            against a real XP image before relying on it in casework."""
+            try:
+                reg = _open_hive(reg_hive)
+                key = reg.open(sm_path)
+            except Exception:
+                return
+            _user = user_identity.display_owner(reg_hive, _identity_accounts)
+            sm_lastwrite = key_last_write(reg_hive, sm_path)
+            vals = {}
+            for value in key.values():
+                try:
+                    vals[value.name()] = value.value()
+                except Exception:
+                    continue
+            mru_order = []
+            _md = vals.get("MRUListEx")
+            if isinstance(_md, bytes):
+                try:
+                    mru_order = registry_binary_parser.parse_mru_list_ex(_md)
+                except Exception:
+                    mru_order = []
+            for name, data in vals.items():
+                if name.lower() in ("mrulistex", "mrulist") or not isinstance(data, bytes):
+                    continue
+                target = registry_binary_parser.streammru_deepest_item(data)
+                if not target:
+                    continue
+                try:
+                    parsed = registry_binary_parser.parse_shellbag_entry(target)
+                except Exception:
+                    continue
+                file_name = (parsed.get("file_name", "")
+                             or registry_binary_parser.unnamed_shell_item_name(target))
+                mru_position = ""
+                try:
+                    vi = int(name)
+                    if mru_order and vi in mru_order:
+                        mru_position = str(mru_order.index(vi))
+                except (ValueError, TypeError):
+                    pass
+                archive_fmt = registry_binary_parser.archive_format(file_name)
+                if check_exists(cursor, 'Shellbags',
+                                ['file_name', 'registry_path', 'user_name', 'value_name'],
+                                (file_name, sm_path, _user, name)):
+                    continue
+                cursor.execute('''INSERT INTO Shellbags
+                    (file_name, short_name, shell_item_type, mru_position,
+                     created_date, modified_date, accessed_date, attributes,
+                     file_size, special_folder, network_share, server_name,
+                     share_name, drive_letter, mft_record_number,
+                     registry_path, parent_path, last_written, time_basis,
+                     node_slot, bag_views, bag_last_written, archive_format,
+                     parsed_at, user_name, value_name)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (file_name, parsed.get('short_name', ''), parsed.get('shell_item_type', ''),
+                     mru_position, parsed.get('created_date', ''), parsed.get('modified_date', ''),
+                     parsed.get('accessed_date', ''), parsed.get('attributes', ''),
+                     parsed.get('file_size', 0), parsed.get('special_folder', ''),
+                     parsed.get('network_share', ''), parsed.get('server_name', ''),
+                     parsed.get('share_name', ''), parsed.get('drive_letter', ''),
+                     parsed.get('mft_record_number', 0), sm_path, "",
+                     sm_lastwrite, "streammru_key" if sm_lastwrite else "",
+                     None, None, "", archive_fmt,
+                     get_current_forensic_timestamp(), _user, name))
+
         ntuser_shellbags_paths = [
             "Software\\Microsoft\\Windows\\Shell\\BagMRU",
             "Software\\Microsoft\\Windows\\ShellNoRoam\\BagMRU",
@@ -2465,6 +2787,8 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     process_shellbag_subkey_recursive(Ntuser_reg_hive, shellbags_base_path, "", cursor)
                 except Exception as e:
                     logger.debug(f"Shellbags path unavailable in {hive_label}: {shellbags_base_path}")
+            # XP removable-device / window-placement store (no-op on modern hives)
+            _process_streammru(Ntuser_reg_hive, "Software\\Microsoft\\Windows\\StreamMRU", cursor)
         
         # Process each UsrClass.dat hive file (NEW)
         usrclass_hives = detected_hives.get('usrclass', [])
@@ -2484,6 +2808,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                         process_shellbag_subkey_recursive(usrclass_hive, shellbags_base_path, "", cursor)
                     except Exception as e:
                         logger.debug(f"Shellbags path unavailable in {hive_label}: {shellbags_base_path}")
+                _process_streammru(usrclass_hive, "Local Settings\\Software\\Microsoft\\Windows\\StreamMRU", cursor)
         else:
             logger.warning("No UsrClass.dat hives detected - ShellBags data will be incomplete")
             print("  [WARNING] No UsrClass.dat files found - Windows Explorer ShellBags unavailable")
@@ -2773,9 +3098,13 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         # Use multi-path reader with ControlSet resolution
         usb_path = "Enum\\USB"
         usb_devices = {}
-        
+        # The ACTIVE control set first, key by key: another set only fills a
+        # device or an instance the active one lacks (round UBA-R2, revision
+        # 7, MEDIUM-A)
+        _usb_order = _controlset_order(system_reg_hive, active_controlset)
+
         # Try all ControlSet paths and merge results
-        for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+        for cs_num in _usb_order:
             cs_name = f"ControlSet{cs_num:03d}"
             try:
                 full_path = f"{cs_name}\\{usb_path}"
@@ -2783,7 +3112,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 devices = get_subkeys(system_reg_hive, full_path)
                 if devices:
                     logger.debug(f"Successfully read USB devices from: {full_path}")
-                    usb_devices.update(devices)
+                    _merge_active_first(usb_devices, devices)
             except Exception as e:
                 logger.debug(f"USB path not found: {full_path}")
 
@@ -2796,8 +3125,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         #
         # The value is DeviceDesc, not Description. Asking for the wrong name
         # returned nothing and raised nothing, so the column was empty on every row.
-        _usb_cs = list(dict.fromkeys([active_controlset, 'ControlSet001',
-                                      'ControlSet002', 'ControlSet003']))
+        _usb_cs = [f"ControlSet{_n:03d}" for _n in _usb_order]
         for device_id, values in usb_devices.items():
             try:
                 instances = {}
@@ -2808,7 +3136,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     except Exception:
                         _got = {}
                     if _got:
-                        instances.update(_got)
+                        _merge_active_first(instances, _got)
                 if not instances:
                     # A model key with no instance below it still happens, and
                     # dropping it silently would lose the device entirely.
@@ -2874,48 +3202,24 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                                     (full_id, prop_name, prop_value_str, prop_type_str))
                 
                 # 3. USB Instances (USBInstances table)
-                # Check for instance subkeys
+                # Every instance any control set holds, its values the active
+                # set's first (the merged `instances` above; round UBA-R2,
+                # revision 7, MEDIUM-A): reading the first set that held the
+                # device dropped instances only another set kept
                 try:
-                    reg = _open_hive(system_reg_hive)
-                    # Try to find the device in any ControlSet
-                    device_key = None
-                    for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
-                        cs_name = f"ControlSet{cs_num:03d}"
-                        try:
-                            full_usb_path = f"{cs_name}\\{usb_path}"
-                            usb_key = reg.open(full_usb_path)
-                            for subkey in usb_key.subkeys():
-                                if subkey.name() == device_id:
-                                    device_key = subkey
-                                    break
-                            if device_key:
-                                break
-                        except:
+                    for instance_id, ivals in instances.items():
+                        if not instance_id:
                             continue
-                    
-                    if device_key:
-                        for instance_subkey in device_key.subkeys():
-                            instance_id = instance_subkey.name()
-                            parent_id = ""
-                            service = ""
-                            status = ""
-                            
-                            # Extract instance properties
-                            for value in instance_subkey.values():
-                                if value.name() == 'ParentIdPrefix':
-                                    parent_id = str(value.value())
-                                elif value.name() == 'Service':
-                                    service = str(value.value())
-                                elif value.name() == 'Status':
-                                    status = str(value.value())
-                            
-                            if not check_exists(cursor, 'USBInstances',
-                                              ['device_id', 'instance_id'],
-                                              (device_id, instance_id)):
-                                cursor.execute('''INSERT INTO USBInstances
-                                    (device_id, instance_id, parent_id, service, status)
-                                    VALUES (?, ?, ?, ?, ?)''',
-                                    (device_id, instance_id, parent_id, service, status))
+                        parent_id, service, status = (
+                            str(ivals[_n][0]) if _n in ivals else ""
+                            for _n in ('ParentIdPrefix', 'Service', 'Status'))
+                        if not check_exists(cursor, 'USBInstances',
+                                            ['device_id', 'instance_id'],
+                                            (device_id, instance_id)):
+                            cursor.execute('''INSERT INTO USBInstances
+                                (device_id, instance_id, parent_id, service, status)
+                                VALUES (?, ?, ?, ?, ?)''',
+                                (device_id, instance_id, parent_id, service, status))
                 except Exception as e:
                     logger.debug(f"Error processing USB instances for {device_id}: {e}")
                 
@@ -2927,8 +3231,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         usbstor_path = "Enum\\USBSTOR"
         usbstor_devices = {}
         
-        # Try all ControlSet paths and merge results
-        for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+        # Try all ControlSet paths and merge results, the active set first
+        # (round UBA-R2, revision 7, MEDIUM-A)
+        for cs_num in _usb_order:
             cs_name = f"ControlSet{cs_num:03d}"
             try:
                 full_path = f"{cs_name}\\{usbstor_path}"
@@ -2936,7 +3241,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 devices = get_subkeys(system_reg_hive, full_path)
                 if devices:
                     logger.debug(f"Successfully read USBSTOR devices from: {full_path}")
-                    usbstor_devices.update(devices)
+                    _merge_active_first(usbstor_devices, devices)
             except Exception as e:
                 logger.debug(f"USBSTOR path not found: {full_path}")
 
@@ -2945,45 +3250,39 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 # Parse device class
                 vendor_id, product_id, revision = _extract_usbstor(device_class)
 
-                # Get serial numbers (subkeys under device class)
+                # Get serial numbers (subkeys under device class): every serial
+                # any control set holds, its values the active set's first; a
+                # serial only another set keeps is filled from it
                 try:
-                    reg = _open_hive(system_reg_hive)
-                    device_class_key = None
-                    # Try to find the device class in any ControlSet
-                    for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
-                        cs_name = f"ControlSet{cs_num:03d}"
+                    serials = {}
+                    for _cs in _usb_cs:
                         try:
-                            full_usbstor_path = f"{cs_name}\\{usbstor_path}"
-                            usbstor_key = reg.open(full_usbstor_path)
-                            for subkey in usbstor_key.subkeys():
-                                if subkey.name() == device_class:
-                                    device_class_key = subkey
-                                    break
-                            if device_class_key:
-                                break
-                        except:
-                            continue
+                            _got = get_subkeys(system_reg_hive,
+                                               f"{_cs}\\{usbstor_path}\\{device_class}")
+                        except Exception:
+                            _got = {}
+                        _merge_active_first(serials, _got)
 
-                    if device_class_key:
-                        for serial_subkey in device_class_key.subkeys():
-                            serial_number = serial_subkey.name()
+                    if serials:
+                        for serial_number, svals in serials.items():
                             device_id = f"{device_class}\\{serial_number}"
 
                             friendly_name = ""
                             drive_letter = ""
                             volume_guid = ""
                             volume_name = ""
-                            
+
                             # Extract properties from serial subkey
-                            for value in serial_subkey.values():
-                                if value.name() in ['FriendlyName', 'DeviceDesc']:
-                                    friendly_name = str(value.value())
-                                elif value.name() == 'DriveLetter':
-                                    drive_letter = str(value.value())
-                                elif value.name() == 'VolumeGUID':
-                                    volume_guid = str(value.value())
-                                elif value.name() == 'VolumeName':
-                                    volume_name = str(value.value())
+                            # (value names in any case: revision 12, ruling 6)
+                            for _vname, (_vdata, _vtype) in svals.items():
+                                if _named(_vname, 'FriendlyName', 'DeviceDesc'):
+                                    friendly_name = str(_vdata)
+                                elif _named(_vname, 'DriveLetter'):
+                                    drive_letter = str(_vdata)
+                                elif _named(_vname, 'VolumeGUID'):
+                                    volume_guid = str(_vdata)
+                                elif _named(_vname, 'VolumeName'):
+                                    volume_name = str(_vdata)
 
                             # The connection times, from the same property
                             # set the Enum\USB path reads: 0065 first install,
@@ -3147,9 +3446,13 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         # Use multi-path reader with ControlSet resolution
         services_path = "Services"
         services_subkeys = {}
+        service_sources = {}
         
-        # Try all ControlSet paths and merge results
-        for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+        # The ACTIVE ControlSet (Select\Current) first: every value of a
+        # service it holds comes from it, service_dll included; the other sets
+        # only fill services the active one does not hold (round UBA-R2,
+        # revision 4, L-D). A stale or last-known-good set never overrides it.
+        for cs_num in _controlset_order(system_reg_hive, active_controlset):
             cs_name = f"ControlSet{cs_num:03d}"
             try:
                 full_path = f"{cs_name}\\{services_path}"
@@ -3157,7 +3460,13 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 services = get_subkeys(system_reg_hive, full_path)
                 if services:
                     logger.debug(f"Successfully read System Services from: {full_path}")
-                    services_subkeys.update(services)
+                    for _svc, _vals in services.items():
+                        if _svc in services_subkeys:
+                            continue
+                        services_subkeys[_svc] = _vals
+                        # the ControlSet the service's values came from, so its
+                        # ServiceDll is read from the same one
+                        service_sources[_svc] = full_path
             except Exception as e:
                 logger.debug(f"System Services path not found: {full_path}")
 
@@ -3181,7 +3490,35 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 status = {0: "Boot", 2: "Auto Start", 3: "Manual",
                           4: "Disabled"}.get(start_type, "Unknown")
 
-                if not check_exists(cursor, 'SystemServices', ['service_name'], (service_name,)):
+                # A svchost-hosted service's code is its ServiceDll, kept
+                # exactly as the hive holds it (unexpanded): Parameters\ServiceDll
+                # first, else the service key's own (DoSvc keeps it there, with
+                # no Parameters key; round UBA-R2, revision 4, M-A). '' = parsed
+                # and none anywhere; NULL is left to rows no parser filled.
+                service_dll = ""
+                _src = service_sources.get(service_name)
+                if _src:
+                    _params = read_registry_values(system_reg_hive,
+                                                   _src + "\\" + service_name + "\\Parameters")
+                    for _vn, (_vd, _vt) in _params.items():
+                        if str(_vn).lower() == "servicedll" and isinstance(_vd, str):
+                            service_dll = _vd
+                            break
+                if not service_dll:
+                    for _vn, (_vd, _vt) in values.items():
+                        if str(_vn).lower() == "servicedll" and isinstance(_vd, str):
+                            service_dll = _vd
+                            break
+
+                if check_exists(cursor, 'SystemServices', ['service_name'], (service_name,)):
+                    # A re-parse fills service_dll on an existing row only where
+                    # it is NULL (a row from before the column was filled), and
+                    # writes nothing else (revision 4, L-A); '' stays ''
+                    cursor.execute(
+                        "UPDATE SystemServices SET service_dll = ? "
+                        "WHERE service_name = ? AND service_dll IS NULL",
+                        (service_dll, service_name))
+                else:
                     # description holds the service's description and nothing
                     # else. A JSON fragment carrying start_type_text was appended
                     # to all 874 rows - start_type is already its own column, so
@@ -3189,11 +3526,11 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     # reads.
                     cursor.execute('''INSERT INTO SystemServices
                         (service_name, display_name, description, image_path, start_type, service_type,
-                         error_control, status, parsed_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                         error_control, status, parsed_at, service_dll)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                         (service_name, str(display_name), str(description), str(image_path),
                          int(start_type), int(service_type), int(error_control),
-                         status, get_current_forensic_timestamp()))
+                         status, get_current_forensic_timestamp(), service_dll))
 
                     # Check for suspicious services
                     image_path_str = str(image_path).lower()
@@ -3453,8 +3790,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         network_interfaces_path = "Services\\Tcpip\\Parameters\\Interfaces"
         network_interfaces = {}
         
-        # Try all ControlSet paths and merge results
-        for cs_num in [int(active_controlset[-1]) if active_controlset[-1].isdigit() else 1, 1, 2, 3]:
+        # Try all ControlSet paths and merge results, the active set first,
+        # interface by interface (round UBA-R2, revision 7, MEDIUM-A)
+        for cs_num in _controlset_order(system_reg_hive, active_controlset):
             cs_name = f"ControlSet{cs_num:03d}"
             try:
                 full_path = f"{cs_name}\\{network_interfaces_path}"
@@ -3462,7 +3800,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 interfaces = get_subkeys(system_reg_hive, full_path)
                 if interfaces:
                     logger.debug(f"Successfully read Network Interfaces from: {full_path}")
-                    network_interfaces.update(interfaces)
+                    _merge_active_first(network_interfaces, interfaces)
             except Exception as e:
                 logger.debug(f"Network Interfaces path not found: {full_path}")
 
@@ -3704,13 +4042,15 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             time_zone_name = timezone_values.get('TimeZoneKeyName', ('', 'REG_SZ'))[0] if 'TimeZoneKeyName' in timezone_values else ''
             standard_name = timezone_values.get('StandardName', ('', 'REG_SZ'))[0] if 'StandardName' in timezone_values else ''
             daylight_name = timezone_values.get('DaylightName', ('', 'REG_SZ'))[0] if 'DaylightName' in timezone_values else ''
-            bias = timezone_values.get('Bias', (0, 'REG_DWORD'))[0] if 'Bias' in timezone_values else 0
-            active_time_bias = timezone_values.get('ActiveTimeBias', (0, 'REG_DWORD'))[0] if 'ActiveTimeBias' in timezone_values else 0
+            # A bias not read is unknown, never 0: bias 0 and "+00:00" read as
+            # UTC (round UBA-R2, revision 9, the register item)
+            bias = timezone_values['Bias'][0] if 'Bias' in timezone_values else None
+            active_time_bias = timezone_values['ActiveTimeBias'][0] if 'ActiveTimeBias' in timezone_values else None
             
             if successful_paths:
                 logger.debug(f"Extracted Time Zone from {len(successful_paths)} path(s): {successful_paths}")
             
-            daylight_bias = timezone_values.get('DaylightBias', (0, 'REG_DWORD'))[0] if 'DaylightBias' in timezone_values else 0
+            daylight_bias = timezone_values['DaylightBias'][0] if 'DaylightBias' in timezone_values else None
             standard_start = timezone_values.get('StandardStart', (b'', 'REG_BINARY'))[0] if 'StandardStart' in timezone_values else b''
             daylight_start = timezone_values.get('DaylightStart', (b'', 'REG_BINARY'))[0] if 'DaylightStart' in timezone_values else b''
             dynamic_disabled = timezone_values.get('DynamicDaylightTimeDisabled', (None, 'REG_DWORD'))[0] if 'DynamicDaylightTimeDisabled' in timezone_values else None
@@ -3760,7 +4100,11 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             except Exception as _exc:
                 logger.debug("TZI cross-check unavailable: %s", _exc)
 
-            _signed = registry_binary_parser.signed_bias(bias)
+            # a bias not read, or read and unusable (not a number, outside
+            # -840..+840 minutes), is unknown: NULL, never 0 (revision 9, the
+            # register item; revision 10, L-B)
+            _signed_or_none = _usable_bias
+            _signed = _signed_or_none(bias)
             if not check_exists(cursor, 'TimeZoneInfo', ['time_zone_name'], (str(time_zone_name),)):
                 cursor.execute('''INSERT OR IGNORE INTO TimeZoneInfo
                     (time_zone_name, standard_name, daylight_name, bias,
@@ -3773,9 +4117,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                      resolved_tz["standard_name"] or str(standard_name),
                      resolved_tz["daylight_name"] or str(daylight_name),
                      _signed,
-                     registry_binary_parser.signed_bias(active_time_bias),
-                     registry_binary_parser.signed_bias(daylight_bias),
-                     registry_binary_parser.utc_offset_label(_signed),
+                     _signed_or_none(active_time_bias),
+                     _signed_or_none(daylight_bias),
+                     registry_binary_parser.utc_offset_label(_signed) if _signed is not None else None,
                      resolved_tz["display_name"],
                      str(standard_name), str(daylight_name),
                      std_rule["rule"], dlt_rule["rule"],
@@ -3788,10 +4132,10 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             # Shell items carry DOS date/time, which is this machine's local
             # wall clock with no zone in it. Hand the decoder the offset so
             # those readings become real UTC instead of being relabelled.
-            _applied = registry_binary_parser.set_evidence_bias(bias)
+            _applied = registry_binary_parser.set_evidence_bias(_signed or 0)
             print("[OK] Evidence timezone: %s (UTC%s) - shell item times "
                   "converted" % (time_zone_name,
-                                 registry_binary_parser.utc_offset_label(bias))
+                                 registry_binary_parser.utc_offset_label(_signed or 0))
                   if _applied else
                   "[--] No usable timezone bias - shell item times stay on the "
                   "evidence machine's local clock")
@@ -3815,6 +4159,24 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                      registry_binary_parser.render_registry_value(
                          'timezone', _tz_name, _tz_data, _tz_type),
                      str(_tz_type)))
+
+            # The zone's year-by-year rules (Time Zones\<name>\Dynamic DST),
+            # from this image's SOFTWARE hive, beside the key's own values -
+            # the same rows the live parser writes.
+            try:
+                _dyn = read_registry_values(
+                    Software_reg_hive,
+                    "Microsoft%sWindows NT%sCurrentVersion%sTime Zones%s%s%sDynamic DST" % (
+                        chr(92), chr(92), chr(92), chr(92), time_zone_name, chr(92))
+                ) if time_zone_name else {}
+                for _n, _d, _dec, _t in registry_binary_parser.dynamic_dst_rows(_dyn):
+                    if check_exists(cursor, 'time_zone', ['name'], (_n,)):
+                        continue
+                    cursor.execute(
+                        'INSERT INTO time_zone (name, row_data, decoded, type) '
+                        'VALUES (?, ?, ?, ?)', (_n, str(_d), _dec, str(_t)))
+            except Exception as _exc:
+                logger.debug("Dynamic DST unavailable: %s", _exc)
 
             # The MUI names only become readable once the SOFTWARE hive has
             # been consulted, which happens above - but the rows they belong to
@@ -4004,14 +4366,18 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             # The rest of the key. Only shutdown_time was written, so three
             # columns were NULL offline and 0 live for the same evidence - and
             # ShutdownCount is a real value in this key that nothing was reading.
+            # A value not read is unknown, never 0 (round UBA-R2, revision 9,
+            # the register item): NULL when the key gave no such value
             def _sd_int(vname):
                 _v = shutdown_values.get(vname)
                 if isinstance(_v, tuple):
                     _v = _v[0]
+                if _v is None:
+                    return None
                 try:
                     return int(_v)
                 except (TypeError, ValueError):
-                    return 0
+                    return None
 
             shutdown_count = _sd_int('ShutdownCount')
             clean_shutdown = _sd_int('CleanShutdown')
@@ -4073,8 +4439,37 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             last_run TEXT,
             last_completed TEXT,
             last_result INTEGER,
-            parsed_at TEXT
+            parsed_at TEXT,
+            handler_clsid TEXT,
+            handler_path TEXT
         )""")
+
+        def _tc_handler_path(clsid):
+            r"""The server behind a COM-handler task's CLSID, or "" - mirrors
+            the live parser's.
+
+            The default value of the CLSID's InprocServer32 (or
+            LocalServer32), asked for BY NAME: the first enumerated value is
+            usually ThreadingModel ("Apartment"). Machine-wide registrations
+            only, from the SOFTWARE hive. On disk the 32-bit view is
+            "Classes\Wow6432Node\CLSID"; "WOW6432Node\Classes\CLSID" is a
+            live redirection alias, kept for hives exported from a live view.
+            """
+            if not clsid or not Software_reg_hive:
+                return ""
+            for _base in (r"Classes\CLSID", r"Classes\Wow6432Node\CLSID",
+                          r"WOW6432Node\Classes\CLSID"):
+                for _srv in ("InprocServer32", "LocalServer32"):
+                    _vals = read_registry_values(
+                        Software_reg_hive, _base + "\\" + clsid + "\\" + _srv)
+                    for _n, (_d, _t) in (_vals or {}).items():
+                        if _default_name(_n) != "(Default)" or not _d:
+                            continue
+                        if isinstance(_d, list):
+                            _d = "; ".join(str(x) for x in _d if str(x))
+                        if _d:
+                            return str(_d)
+            return ""
 
         if not Software_reg_hive:
             print("Scheduled Tasks: SOFTWARE hive not available - skipped")
@@ -4143,19 +4538,27 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     first = (acts.get("actions") or [{}])[0]
                     command = first.get("command", "")
                     arguments = first.get("arguments", "")
+                    # A COM-handler task runs no command: what it runs is the
+                    # handler its CLSID names, resolved to its server.
+                    com = next((a for a in acts.get("actions") or ()
+                                if a.get("clsid")), {})
+                    handler_clsid = com.get("clsid") or None
+                    handler_path = _tc_handler_path(handler_clsid) or None
                     stamp = format_forensic_timestamp(get_current_utc())
 
                     cursor.execute(
                         """INSERT OR REPLACE INTO ScheduledTasks
                            (task_path, task_guid, command, arguments, working_dir,
                             run_context, triggers_index, task_registered, last_run,
-                            last_completed, last_result, parsed_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            last_completed, last_result, parsed_at,
+                            handler_clsid, handler_path)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (task_path, guid_u, command, arguments,
                          first.get("working_dir", ""), acts.get("context", ""),
                          ",".join(_tc_triggers.get(guid_u, [])),
                          dyn.get("task_registered"), dyn.get("last_run"),
-                         dyn.get("last_completed"), dyn.get("last_result"), stamp))
+                         dyn.get("last_completed"), dyn.get("last_result"), stamp,
+                         handler_clsid, handler_path))
 
                     # Reuse: a scheduled task IS an autostart entry, so it goes in
                     # the same table the Run keys use rather than a parallel one.
@@ -4331,14 +4734,14 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 ["Shell", "Userinit", "Taskman", "AppSetup", "VmApplet", "GinaDLL",
                  "System", "AutoAdminLogon", "DefaultUserName"]):
             _asep_record("winlogon", "HKLM", "SOFTWARE\\" + _WL, nm, dt, ty,
-                         roll_up="HKLM Winlogon" if nm in ("Shell", "Userinit", "Taskman",
+                         roll_up="HKLM Winlogon" if _named(nm, "Shell", "Userinit", "Taskman",
                                                            "GinaDLL", "AppSetup") else None)
         for sub in (get_subkeys(SW, _WL + r"\Notify") or [] if SW else []):
             for nm, dt, ty in _asep_vals(SW, f"{_WL}\\Notify\\{sub}",
                                          ["DllName", "Logon", "Startup"]):
                 _asep_record("winlogon", "HKLM", f"SOFTWARE\\{_WL}\\Notify\\{sub}",
                              nm, dt, ty,
-                             roll_up="HKLM Winlogon\\Notify" if nm == "DllName" else None)
+                             roll_up="HKLM Winlogon\\Notify" if _named(nm, "DllName") else None)
 
         # 2. IFEO - only entries that redirect or monitor execution.
         _IFEO = r"Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
@@ -4349,14 +4752,14 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                                          ["Debugger", "GlobalFlag", "VerifierDlls"]):
                 _asep_record("image_file_execution_options", "HKLM",
                              f"SOFTWARE\\{_IFEO}\\{sub}", f"{sub}!{nm}", dt, ty,
-                             roll_up="HKLM IFEO\\Debugger" if nm == "Debugger" else None)
+                             roll_up="HKLM IFEO\\Debugger" if _named(nm, "Debugger") else None)
         for sub in (get_subkeys(SW, _IFEO + r"\SilentProcessExit") or [] if SW else []):
             for nm, dt, ty in _asep_vals(SW, f"{_IFEO}\\SilentProcessExit\\{sub}",
                                          ["MonitorProcess", "ReportingMode"]):
                 _asep_record("image_file_execution_options", "HKLM",
                              f"SOFTWARE\\{_IFEO}\\SilentProcessExit\\{sub}",
                              f"{sub}!{nm}", dt, ty,
-                             roll_up="HKLM SilentProcessExit" if nm == "MonitorProcess" else None)
+                             roll_up="HKLM SilentProcessExit" if _named(nm, "MonitorProcess") else None)
 
         # 3. AppInit_DLLs
         for label, p in (("HKLM", r"Microsoft\Windows NT\CurrentVersion\Windows"),
@@ -4364,7 +4767,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             for nm, dt, ty in _asep_vals(SW, p,
                     ["AppInit_DLLs", "LoadAppInit_DLLs", "RequireSignedAppInit_DLLs"]):
                 _asep_record("appinit_dlls", label, "SOFTWARE\\" + p, nm, dt, ty,
-                             roll_up=f"{label} AppInit_DLLs" if nm == "AppInit_DLLs" else None)
+                             roll_up=f"{label} AppInit_DLLs" if _named(nm, "AppInit_DLLs") else None)
 
         # 4. AppCertDlls (SYSTEM hive, ControlSet-relative)
         _ACD = f"{_asep_cs}\\Control\\Session Manager\\AppCertDlls"
@@ -4380,7 +4783,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                                              ["StubPath", "Version", "IsInstalled"]):
                     _asep_record("active_setup", label, f"SOFTWARE\\{base}\\{comp}",
                                  f"{comp}!{nm}", dt, ty,
-                                 roll_up=f"{label} Active Setup" if nm == "StubPath" else None)
+                                 roll_up=f"{label} Active Setup" if _named(nm, "StubPath") else None)
 
         # 6/7/8. Legacy and policy autostart locations
         for table, key, roll in (
@@ -4454,9 +4857,9 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             # display_owner resolves a UsrClass hive by the SID it carries and
             # returns MACHINE\username - the form every other user_name in this
             # database uses. Deriving the name from the file's own path instead
-            # produced a bare "Ghass", so this one roll-up landed under
-            # "HKU\Ghass COM InprocServer32" while the rest of the same user's
-            # rows sat under "HKU\CROW-PC\Ghass ...". Same user, two labels.
+            # produced a bare "analyst", so this one roll-up landed under
+            # "HKU\analyst COM InprocServer32" while the rest of the same user's
+            # rows sat under "HKU\WORKSTATION-01\analyst ...". Same user, two labels.
             _uname = user_identity.display_owner(_uc, _identity_accounts)
             for clsid in (get_subkeys(_uc, "CLSID") or []):
                 uv = _asep_vals(_uc, f"CLSID\\{clsid}\\InprocServer32")
@@ -4468,7 +4871,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     _asep_record("clsid_inprocserver32", "HKCU",
                                  f"UsrClass\\CLSID\\{clsid}\\InprocServer32",
                                  f"{clsid}!{nm}", dt, ty, user_name=_uname,
-                                 roll_up="COM InprocServer32" if nm == "(Default)" else None)
+                                 roll_up="COM InprocServer32" if _named(nm, "(Default)") else None)
 
         def _asep_clsid_dll(clsid):
             """Server path behind a CLSID, or "" - mirrors the live helper.
@@ -4504,7 +4907,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
         for nm, dt, ty in _asep_vals(SW, _CP,
                 ["AutoRun", "DefaultColor", "CompletionChar"]):
             _asep_record("command_processor", "HKLM", "SOFTWARE\\" + _CP, nm, dt, ty,
-                         roll_up="HKLM Command Processor" if nm == "AutoRun" else None)
+                         roll_up="HKLM Command Processor" if _named(nm, "AutoRun") else None)
         # NTUSER hives carry their own "Software" level - the SOFTWARE hive file
         # IS that level, so the same artifact needs a different prefix here.
         _CP_U = "Software\\" + _CP
@@ -4515,7 +4918,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                     ["AutoRun", "DefaultColor", "CompletionChar"]):
                 _asep_record("command_processor", "HKCU", "NTUSER\\" + _CP_U,
                              nm, dt, ty, user_name=_un,
-                             roll_up="HKCU Command Processor" if nm == "AutoRun" else None)
+                             roll_up="HKCU Command Processor" if _named(nm, "AutoRun") else None)
 
         # 13. Drivers32 - multimedia driver DLLs loaded by winmm.
         for _hv, _p in (("HKLM", r"Microsoft\Windows NT\CurrentVersion\Drivers32"),
@@ -4634,7 +5037,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
             _asep_record("wmi_autorecover_mofs", "HKLM", "SOFTWARE\\" + _CIMOM,
                          nm, dt, ty,
                          roll_up="HKLM WMI Autorecover MOFs"
-                                 if nm == "Autorecover MOFs" else None)
+                                 if _named(nm, "Autorecover MOFs") else None)
 
         # 26. Per-user Load and Run, from each NTUSER hive.
         _UWIN = r"Software\Microsoft\Windows NT\CurrentVersion\Windows"
@@ -5301,6 +5704,39 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                               "key_path", "parsed_at"],
                              (_u, _app, _art, s, "", _rel, _cov_stamp),
                              ["user_name", "application", "artifact", "name"])
+
+            # OneDrive's accounts - which address, tenant and folder each
+            # sign-in syncs. Only the allow-listed values are decoded; any
+            # other value's name is looked at and its data never read.
+            _od_allowed = set(n.lower() for n in
+                              registry_extra_keys.ONEDRIVE_ACCOUNT_VALUES)
+
+            def _od_values(path, _h=_nt):
+                got = {}
+                try:
+                    _k = _open_hive(_h).open(path)
+                    for _v in _k.values():
+                        if str(_v.name()).lower() in _od_allowed:
+                            got[_v.name()] = _value_bytes(_v)[0]
+                except Exception:
+                    return {}
+                return got
+
+            def _od_subs(path, _h=_nt):
+                try:
+                    return [_s.name() for _s in _open_hive(_h).open(path).subkeys()]
+                except Exception:
+                    return []
+
+            for _od in registry_extra_keys.onedrive_accounts(
+                    _od_values, _od_subs,
+                    registry_extra_keys.KEYS["onedrive_accounts"]):
+                _cov_ins("ApplicationArtifacts",
+                         ["user_name", "application", "artifact", "name", "value",
+                          "key_path", "parsed_at"],
+                         (_u, _od["application"], _od["artifact"], _od["name"],
+                          _od["value"], _od["key_path"], _cov_stamp),
+                         ["user_name", "application", "artifact", "name"])
 
             # FileExts - the association the user picked beats the machine
             # default. UserChoice is the deliberate choice; the OpenWith lists
@@ -6067,6 +6503,7 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                 "winnt_current_version": _sw(K["winnt_current_version"]),
                 "shell_folders": _nt(K["shell_folders"]),
                 "taskband": _nt(K["taskband"]),
+                "explorer_advanced": _nt(K["explorer_advanced"]),
                 "zone_policy": _nt(K["zone_map"]),
                 "attachments": _nt(K["attachments"]),
                 "device_guard": _sys(K["device_guard"]),
@@ -6110,11 +6547,38 @@ def _reg_Claw(case_root=None, offline_mode=False, windows_partition="C:"):
                  ["scope", "host", "protocol", "zone", "zone_name", "key_path"],
                  registry_extra_keys.zone_map(_vals, _subs, _nt(K["zone_map"])))
 
+            # The machine's store (user_name: the machine-wide label, as every
+            # machine-wide table carries it, never an empty cell) and every
+            # user's own hive, which holds most of the last-use times; each
+            # row names the hive's owner the way the other per-user tables do.
+            _perm_rows = registry_extra_keys.with_user(
+                registry_extra_keys.app_permissions(
+                    _vals, _subs, _sw(K["consent_store"])),
+                user_identity.MACHINE_WIDE_LABEL)
+            for _perm_hive in (ntuser_hives or []):
+                def _hv(path, _h=_perm_hive):
+                    try:
+                        return read_registry_values(_h, _strip(path)) or {}
+                    except Exception:
+                        return {}
+
+                def _hs(path, _h=_perm_hive):
+                    try:
+                        return get_subkeys(_h, _strip(path)) or []
+                    except Exception:
+                        return []
+                try:
+                    _perm_owner = user_identity.display_owner(_perm_hive, _identity_accounts)
+                except Exception:
+                    _perm_owner = ""
+                _perm_rows += registry_extra_keys.with_user(
+                    registry_extra_keys.app_permissions(
+                        _hv, _hs, _nt(K["consent_store_hkcu"])),
+                    _perm_owner or "(unattributed)")
             _put("app_permissions",
-                 ["capability", "app", "packaged", "permission", "last_used_start",
-                  "last_used_stop", "key_path"],
-                 registry_extra_keys.app_permissions(
-                     _vals, _subs, _sw(K["consent_store"])))
+                 ["capability", "app", "user_name", "packaged", "permission",
+                  "last_used_start", "last_used_stop", "key_path"],
+                 _perm_rows)
 
             _put("shared_dlls", ["dll_path", "reference_count", "key_path"],
                  registry_extra_keys.shared_dlls(_vals, _sw(K["shared_dlls"])))

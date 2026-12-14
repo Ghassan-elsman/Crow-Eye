@@ -43,7 +43,7 @@ def _write_setting(value) -> bool:
     try:
         from config.case_history_manager import write_global_setting
     except Exception as e:                  # pragma: no cover - headless host
-        logger.warning("UBA: rule switches cannot be saved here: %s", e)
+        logger.warning("UBA: rule switches cannot be saved here (%s)", type(e).__name__)
         return False
     return write_global_setting(SETTING_KEY, value)
 
@@ -107,8 +107,9 @@ CLASS_LABELS = {
     "application": "Application",
     "system_app": "System program",
     "system": "System",
+    "signal": "Signal",
 }
-CLASS_ORDER = ("user", "application", "system_app", "system")
+CLASS_ORDER = ("user", "application", "system_app", "system", "signal")
 SEVERITY_ORDER = ("critical", "suspicious", "notable", "routine")
 
 

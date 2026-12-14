@@ -1,0 +1,138 @@
+{
+ "_about": "Round D152-COMRED (3): every start-up row but the COM InprocServer32 one in test_d152_comred.py's guard case (_guard_rows: the shared fixture's own AutoStartPrograms rows, a per-user Run value, an HKLM Run value, a CLSID overlay handler, Winlogon's Shell, a scheduled task and a service), as the slim edition wrote them on rel-0152-final 9aa8d3b, before the fix. Captured by the round's test author; locked by D152-COMRED-LOCK.sha256.",
+ "rows": {
+  "autostart:HKCU Run|Dormant|C:\\Users\\Alice\\AppData\\Roaming\\dormant.exe": {
+   "app_name": "Dormant",
+   "description": "The program 'Dormant' is registered to run at startup (via HKCU Run) but Windows has it switched OFF, so it does not run - disabled at 2026-02-14 02:11:00",
+   "details": {
+    "command": "C:\\Users\\Alice\\AppData\\Roaming\\dormant.exe",
+    "disabled_at": "2026-02-14 02:11:00",
+    "location": "HKCU Run",
+    "program": "Dormant",
+    "startup_state": "disabled",
+    "text_times": [
+     [
+      "2026-02-14 02:11:00",
+      "2026-02-14 02:11:00"
+     ]
+    ]
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "notable",
+   "ts_start": null
+  },
+  "autostart:HKCU Run|OneDrive|C:\\Users\\Alice\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe": {
+   "app_name": "OneDrive",
+   "description": "'OneDrive' is set to start with Windows (via HKCU Run) - it runs from a user-writable location, which is a common persistence trick",
+   "details": {
+    "command": "C:\\Users\\Alice\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe",
+    "disabled_at": "",
+    "location": "HKCU Run",
+    "program": "OneDrive",
+    "startup_state": "enabled"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "suspicious",
+   "ts_start": null
+  },
+  "autostart:HKLM Run|Northwind|\"D:\\Program Files\\Northwind\\nw.exe\" /tray": {
+   "app_name": "Northwind",
+   "description": "'Northwind' is set to start with Windows (via HKLM Run) - its registry entry was written at or before 2026-06-12 07:30:00",
+   "details": {
+    "command": "\"D:\\Program Files\\Northwind\\nw.exe\" /tray",
+    "disabled_at": "",
+    "location": "HKLM Run",
+    "program": "Northwind",
+    "startup_state": "unknown",
+    "time_basis": "key last write"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "notable",
+   "ts_start": "2026-06-12 07:30:00"
+  },
+  "autostart:HKLM Run|Sketchy|C:\\Users\\Alice\\AppData\\Roaming\\evil.exe": {
+   "app_name": "Sketchy",
+   "description": "'Sketchy' is set to start with Windows (via HKLM Run) - it runs from a user-writable location, which is a common persistence trick",
+   "details": {
+    "command": "C:\\Users\\Alice\\AppData\\Roaming\\evil.exe",
+    "disabled_at": "",
+    "location": "HKLM Run",
+    "program": "Sketchy",
+    "startup_state": "unknown"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "suspicious",
+   "ts_start": null
+  },
+  "autostart:HKLM ShellIconOverlayIdentifiers| ContosoOverlay|{0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9} -> D:\\Program Files\\Contoso\\overlay64.dll": {
+   "app_name": "ContosoOverlay",
+   "description": "' ContosoOverlay' is set to start with Windows (via HKLM ShellIconOverlayIdentifiers) - its registry entry was written at or before 2026-06-12 07:30:00",
+   "details": {
+    "command": "{0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9} -> D:\\Program Files\\Contoso\\overlay64.dll",
+    "disabled_at": "",
+    "location": "HKLM ShellIconOverlayIdentifiers",
+    "program": " ContosoOverlay",
+    "startup_state": "unknown",
+    "time_basis": "key last write"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "notable",
+   "ts_start": "2026-06-12 07:30:00"
+  },
+  "autostart:HKLM Winlogon|Shell|explorer.exe": {
+   "app_name": "Shell",
+   "description": "'Shell' is set to start with Windows (via HKLM Winlogon) - its registry entry was written at or before 2026-06-12 07:30:00",
+   "details": {
+    "command": "explorer.exe",
+    "disabled_at": "",
+    "location": "HKLM Winlogon",
+    "program": "Shell",
+    "startup_state": "unknown",
+    "time_basis": "key last write"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "notable",
+   "ts_start": "2026-06-12 07:30:00"
+  },
+  "autostart:HKU\\PC\\alice Run|Contoso|\"D:\\Users\\alice\\AppData\\Roaming\\Contoso\\bin\\Contoso.exe\" --background": {
+   "app_name": "Contoso",
+   "description": "'Contoso' is set to start with Windows (via HKU\\PC\\alice Run) - it runs from a user-writable location, which is a common persistence trick - its registry entry was written at or before 2026-06-12 07:30:00",
+   "details": {
+    "command": "\"D:\\Users\\alice\\AppData\\Roaming\\Contoso\\bin\\Contoso.exe\" --background",
+    "disabled_at": "",
+    "location": "HKU\\PC\\alice Run",
+    "program": "Contoso",
+    "startup_state": "unknown",
+    "time_basis": "key last write"
+   },
+   "rule_id": "autostart_persistence",
+   "severity": "suspicious",
+   "ts_start": "2026-06-12 07:30:00"
+  },
+  "autostart_service:ContosoSvc": {
+   "app_name": "",
+   "description": "The auto-start service 'ContosoSvc' runs from a user-writable location (D:\\Users\\alice\\AppData\\Roaming\\Contoso\\svc.exe) \u2014 an unusual place for a service and a persistence red flag",
+   "details": {
+    "image_path": "D:\\Users\\alice\\AppData\\Roaming\\Contoso\\svc.exe",
+    "service": "ContosoSvc"
+   },
+   "rule_id": "autostart_service",
+   "severity": "suspicious",
+   "ts_start": null
+  },
+  "scheduled_task_registered:ContosoUpdate": {
+   "app_name": "Contoso",
+   "description": "The scheduled task 'ContosoUpdate' was registered on this computer, to run D:\\Users\\alice\\AppData\\Roaming\\Contoso\\bin\\Contoso.exe as Author - it runs a program from a user-writable location, which is a common persistence trick",
+   "details": {
+    "arguments": "",
+    "command": "D:\\Users\\alice\\AppData\\Roaming\\Contoso\\bin\\Contoso.exe",
+    "run_context": "Author",
+    "task": "ContosoUpdate",
+    "task_path": "\\ContosoUpdate"
+   },
+   "rule_id": "scheduled_task_registered",
+   "severity": "suspicious",
+   "ts_start": "2026-06-12 09:00:00"
+  }
+ }
+}

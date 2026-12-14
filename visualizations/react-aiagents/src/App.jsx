@@ -8,7 +8,8 @@ import { IconDatabase } from './Icons.jsx'
 import InsightPanel from './InsightPanel.jsx'
 import SessionDetailPanel from './SessionDetailPanel.jsx'
 import ProgramDetailPanel from './ProgramDetailPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 import HourDetailPanel from './HourDetailPanel.jsx'
 
 const INSIGHT_TITLE = {
@@ -30,7 +31,6 @@ const INSIGHT_HINT = {
 
 export default function App() {
   const [bounds, setBounds] = useState(null)
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -40,7 +40,6 @@ export default function App() {
   const [user, setUser] = useState('')
 
   const [timeline, setTimeline] = useState(null)
-  const [tlLoading, setTlLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [ovLoading, setOvLoading] = useState(true)
   const [selectedDay, setSelectedDay] = useState(null)
@@ -56,54 +55,86 @@ export default function App() {
   const [openInsight, setOpenInsight] = useState(null)
   const [openHour, setOpenHour] = useState(null)
 
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && timeline))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
+
   const debounce = useRef(null)
   const filterArgs = useMemo(() => ({ terms, mode, ...range, agent, user }), [terms, mode, range, agent, user])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getAiBounds').then((b) => {
       setBounds(b)
       if (b?.minDate) setRange({ start: b.minDate, end: b.maxDate })
-    }).catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+    }).catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(end)
+  }, [reloadKey])
 
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setTlLoading(false); setOvLoading(false); return }
+    if (bounds && !bounds.hasData) { setOvLoading(false); return }
     if (!bounds) return
-    setTlLoading(true); setOvLoading(true)
+    const endTl = begin('timeline')
+    const endOv = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedDay) firstDay.current = begin('day')
+    let fired = false
+    setOvLoading(true)
     setLoadErr('')
     setLoadMsg('Re-reading the agents\' records for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
-      latest('getAiTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setTlLoading(false))
-      latest('getAiOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setOvLoading(false))
+      fired = true
+      latest('getAiTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(endTl)
+      latest('getAiOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => { setOvLoading(false); endOv() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endTl(); endOv() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   useEffect(() => {
     if (!timeline || selectedDay) return
     const last = [...(timeline.combined || [])].reverse().find(d => d.value > 0) || (timeline.combined || [])[(timeline.combined || []).length - 1]
     if (last) setSelectedDay(last.day)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [timeline])
 
   useEffect(() => {
     if (!selectedDay) { setDayDetail(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setDayLoading(true)
     setLoadMsg('Loading the selected day…')
-    latest('getAiDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => setDayLoading(false))
-  }, [selectedDay, filterArgs])
+    latest('getAiDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => { setDayLoading(false); end() })
+  }, [selectedDay, filterArgs, reloadKey])
 
   useEffect(() => {
     if (!openSession) { setSessionDetail(null); return }
     setSessionLoading(true)
-    latest('getAiSessionDetail', JSON.stringify({ session: openSession })).then(setSessionDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => setSessionLoading(false))
-  }, [openSession])
+    latest('getAiSessionDetail', JSON.stringify({ session: openSession })).then(setSessionDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry)).finally(() => setSessionLoading(false))
+  }, [openSession, sideTry])
 
   useEffect(() => {
     if (!openProgram) { setProgramDetail(null); return }
     setProgramLoading(true)
-    latest('getAiProgramDetail', JSON.stringify({ program: openProgram })).then(setProgramDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => setProgramLoading(false))
-  }, [openProgram])
+    latest('getAiProgramDetail', JSON.stringify({ program: openProgram })).then(setProgramDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry)).finally(() => setProgramLoading(false))
+  }, [openProgram, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -124,15 +155,11 @@ export default function App() {
       </div></div>
     )
   }
-  if (bounds === null || !timeline) {
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand"><span className="brand-mark">AI AGENTS</span><span className="brand-title">what they ran and changed</span></div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Reading the agents' session records…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['AI AGENTS', 'what they ran and changed']}
+        message="Reading the agents' session records…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
   const activeDays = new Set((timeline.combined || []).filter(c => c.value > 0).map(c => c.day))
@@ -177,7 +204,7 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={tlLoading || ovLoading || dayLoading} error={loadErr}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
           brand={['AI AGENTS', 'what they ran and changed']} message={loadMsg} />
         <div className="dash-left">
           <section className="hm-section">

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SEVERITY_STYLE } from '../styles/tokens.js'
 import { ActivityIcon } from './icons.jsx'
+import WorkKindsEditor from './WorkKindsEditor.jsx'
 
 // The on/off switch for every behaviour rule. One saved setting behind both
 // screens: this view and Crow-Eye Settings -> User Behavior write the same
@@ -93,6 +94,8 @@ export default function RulesView({ callBridge, onRerun, refreshKey = 0 }) {
         "Turned off in Settings", never as "nothing found". The same switches
         are in Crow-Eye Settings → User Behavior.
       </p>
+
+      <WorkKindsEditor callBridge={callBridge} />
 
       {data.needs_rerun && (
         <div className="rules-rerun">

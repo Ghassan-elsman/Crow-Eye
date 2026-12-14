@@ -3,9 +3,12 @@ Execution Control Widget
 Orchestrate correlation engine execution and monitor progress.
 """
 
+import gc
 import os
+import re
 import sys
 import time
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +23,7 @@ from PyQt5.QtWidgets import (
     QMessageBox, QListWidget, QListWidgetItem, QComboBox, QDateTimeEdit,
     QCheckBox, QDialog, QInputDialog
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QThread, QObject, QMetaType, QDateTime, QTimer
+from PyQt5.QtCore import Qt, pyqtSignal, QThread, QObject, QMetaType, QDateTime, QTimer, QCoreApplication
 from PyQt5.QtGui import QFont, QTextCursor
 
 # Register QTextCursor as a metatype to avoid warnings
@@ -102,6 +105,42 @@ def _crow_eye_busy():
     return None
 
 
+# How long the engine's worker may hold the GIL while the GUI thread waits for
+# it, for as long as a run lasts (D152-CEBAR). The engine is pure Python on a
+# QThread in this process, and inside Crow-Eye every GUI-thread event enters
+# Python (two application-wide event filters, Python slots and widgets), so
+# each one waited up to Python's default 5 ms for the worker to let go: a frame
+# of the run's bar took several of those, and the bar stuttered (probe p95
+# 41 ms, stalls up to 274 ms on the D152-CEBAR harness). The worker gives the
+# GIL up only when another thread asks, so a shorter interval costs the run
+# almost nothing.
+_RUN_SWITCH_INTERVAL_S = 0.001
+
+
+class _GuiKeepsTheGil:
+    """sys.setswitchinterval(_RUN_SWITCH_INTERVAL_S) for the run, then back.
+
+    The interval is process-wide, so the old value is restored when the run
+    ends - unless something else changed it meanwhile, which then stands.
+    Never raises the interval, only lowers it."""
+
+    def __enter__(self):
+        self._before = sys.getswitchinterval()
+        self._set = None
+        if self._before > _RUN_SWITCH_INTERVAL_S:
+            try:
+                sys.setswitchinterval(_RUN_SWITCH_INTERVAL_S)
+                self._set = sys.getswitchinterval()
+            except (ValueError, TypeError):
+                pass
+        return self
+
+    def __exit__(self, *exc):
+        if self._set is not None and sys.getswitchinterval() == self._set:
+            sys.setswitchinterval(self._before)
+        return False
+
+
 def _mark_crow_eye_busy(reason, thread):
     """Mark Crow-Eye busy while `thread` runs; released by itself when it stops."""
     try:
@@ -109,6 +148,23 @@ def _mark_crow_eye_busy(reason, thread):
         return busy_guard.begin(reason, alive=thread.isRunning)
     except Exception:
         return None
+
+
+# A debug-level line printed to stdout: "[DEBUG] ...", "DEBUG: ...", or either
+# after "[Tag]" prefixes ("[Pipeline] DEBUG: ...", "[DynamicResultsTabWidget]
+# DEBUG: ..."). Debug-level messages are for the app log at debug level, never
+# the Execution log: a run's log could end on them (D152-CEBAR3).
+_DEBUG_LINE_RE = re.compile(r"^\s*(?:\[[^\]\n]*\]\s*)*(?:\[DEBUG\]|DEBUG\b)")
+
+
+def _is_debug_line(text) -> bool:
+    return bool(text) and _DEBUG_LINE_RE.match(str(text)) is not None
+
+
+def _format_run_time(seconds) -> str:
+    """'45 s', '7 min 29 s', '1 h 02 min' - the run's time in its last line."""
+    from ..engine.progress_tracking import format_seconds
+    return format_seconds(seconds)
 
 
 class OutputRedirector(QObject):
@@ -120,6 +176,10 @@ class OutputRedirector(QObject):
         super().__init__()
         self.text_widget = text_widget
         self.original_stream = original_stream
+        # Who decides whether a line reaches the widget (the window's
+        # _run_log_takes): False sends it to the app log instead - a debug
+        # line, or anything printed after the run's last line (D152-CEBAR3).
+        self.gate = None
         if text_widget:
             # Use Qt.QueuedConnection to ensure thread-safe updates
             # Use insertPlainText instead of append to avoid extra newlines
@@ -183,6 +243,9 @@ class OutputRedirector(QObject):
                 # Remove both leading and trailing newlines
                 cleaned_text = text.strip('\n')
                 if cleaned_text: # Make sure there's still content after stripping
+                    gate = self.gate
+                    if gate is not None and not gate(cleaned_text):
+                        return
                     self.output_written.emit(cleaned_text)
             # DON'T write to original stream - causes double printing
         except RuntimeError:
@@ -198,6 +261,98 @@ class OutputRedirector(QObject):
                 pass
 
 
+def _wing_feather_files(pipeline_config, wing_config, output_dir):
+    """The feather files a wing reads, resolved as PipelineExecutor does: by
+    the pipeline's feather config name, then the reference's own path
+    (absolute, or under the output folder, its parent, or its parent's
+    feathers folder). Files not found are left out."""
+    by_name = {}
+    for fc in getattr(pipeline_config, 'feather_configs', None) or []:
+        out = getattr(fc, 'output_database', None)
+        if out:
+            for key in (getattr(fc, 'config_name', None), getattr(fc, 'feather_name', None)):
+                if key:
+                    by_name[key] = out
+    files = []
+    for ref in getattr(wing_config, 'feathers', None) or []:
+        path = (by_name.get(getattr(ref, 'feather_config_name', None) or '')
+                or by_name.get(getattr(ref, 'feather_id', None) or '')
+                or getattr(ref, 'feather_database_path', None))
+        if not path:
+            continue
+        candidates = [Path(path)]
+        if not Path(path).is_absolute() and output_dir:
+            base = Path(output_dir)
+            candidates = [base / path, base.parent / path, base.parent / "feathers" / Path(path).name]
+        for candidate in candidates:
+            try:
+                if candidate.is_file():
+                    files.append(str(candidate.resolve()))
+                    break
+            except OSError:
+                continue
+    return files
+
+
+# A feather an earlier wing of the run read is in the run's cache: the wing
+# still correlates its rows, but does not read them again
+_CACHED_FEATHER_WEIGHT = 0.3
+
+
+def _wing_bar_weights(pipeline_config, wings, output_dir):
+    """Each wing's share of the run's bar (summing to 1), by the feather data
+    it works through - a feather read first counts whole, one an earlier wing
+    read (from the run's cache) less - with a floor, so a wing reading
+    little still moves the bar. A run of 11 wings in which wing 1 read 5.6M
+    rows gave wing 1 a eleventh of the bar: 30% through it, the bar stood at
+    1% (D152-CEBAR4). Equal shares when no feather file can be sized."""
+    import os as _os
+    wings = list(wings or [])
+    if not wings:
+        return []
+    seen, raw = set(), []
+    for wing in wings:
+        weight = 0.0
+        try:
+            files = _wing_feather_files(pipeline_config, wing, output_dir)
+        except Exception:
+            files = []
+        for f in files:
+            try:
+                size = float(_os.path.getsize(f))
+            except OSError:
+                continue
+            weight += size if f not in seen else size * _CACHED_FEATHER_WEIGHT
+            seen.add(f)
+        raw.append(weight)
+    total = sum(raw)
+    if total <= 0:
+        return [1.0 / len(wings)] * len(wings)
+    floor = total * 0.02
+    raw = [max(w, floor) for w in raw]
+    total = sum(raw)
+    return [w / total for w in raw]
+
+
+def _wing_key(wing_config):
+    """Which Wing a config is, across a stop and its Resume: its id, else
+    its name."""
+    return str(getattr(wing_config, 'wing_id', None) or getattr(wing_config, 'wing_name', None) or '')
+
+
+def _halt_step_tickers(*_args):
+    """Stop the run's step tickers: a run killed by terminate() never ends its
+    steps, and their tickers went on moving the bar for a dead run (the
+    review's F7). Also when the run's wrapper is deleted."""
+    try:
+        from ..engine.progress_tracking import stop_step_tickers
+        stopped = stop_step_tickers()
+        if stopped:
+            logger.info("Stopped %d step ticker(s) of a run that ended without them", stopped)
+    except Exception as e:
+        logger.debug("Step tickers not stopped: %s", e)
+
+
 class CorrelationEngineWrapper(QObject):
     """Wrapper for running correlation engine in background thread"""
     
@@ -205,8 +360,9 @@ class CorrelationEngineWrapper(QObject):
     anchor_progress_updated = pyqtSignal(int, int) # NEW: anchor_index, total_anchors
     # What the engine is doing right now ("Loading mft_usn", "Correlating
     # identities") with done / total - the long phases used to show only
-    # "0/1 (0.0%)" for as long as an hour.
-    phase_progress = pyqtSignal(int, int, str)
+    # "0/1 (0.0%)" for as long as an hour. The float is how far through the
+    # wing that point is (0-1), or -1 when the engine does not say.
+    phase_progress = pyqtSignal(int, int, str, float)
     execution_completed = pyqtSignal(dict) # results summary
     wing_completed = pyqtSignal(dict) # NEW: Signal for individual wing completion
     execution_failed = pyqtSignal(str) # error message
@@ -226,8 +382,11 @@ class CorrelationEngineWrapper(QObject):
         self.current_wing_index = 0 # NEW: Track current wing being executed
         self._cancelled = False # NEW: Cancellation flag
         self._wing_summaries = [] # NEW: Track all wing summaries for aggregate statistics
-    
-    def set_pipeline(self, pipeline_config: PipelineConfig, output_dir: str, selected_wings=None, resume_execution_id: int = None):
+        # deleted with a step still ticking (a killed run): the ticker stops
+        self.destroyed.connect(_halt_step_tickers)
+
+    def set_pipeline(self, pipeline_config: PipelineConfig, output_dir: str, selected_wings=None, resume_execution_id: int = None,
+                     resume_plan=None):
         """Set pipeline configuration and output directory"""
         self.pipeline_config = pipeline_config
         self.output_dir = output_dir
@@ -235,6 +394,9 @@ class CorrelationEngineWrapper(QObject):
         self.current_wing_index = 0
         self._cancelled = False
         self.resume_execution_id = resume_execution_id # NEW: Resume functionality
+        # A Resume of a stopped run (the window's resume plan): the wings it
+        # finished, the wing it stopped in, its run group
+        self.resume_plan = resume_plan
     
     def set_log_widget(self, widget):
         """Set the log widget for output redirection"""
@@ -271,43 +433,138 @@ class CorrelationEngineWrapper(QObject):
             if event.event_type == ProgressEventType.WINDOW_PROGRESS:
                 phase = (getattr(event, 'additional_data', None) or {}).get('phase_progress')
                 if phase:
-                    self.phase_progress.emit(int(phase.get('done', 0)), int(phase.get('total', 0)),
-                                             str(phase.get('label', '')))
+                    self._emit_phase(phase)
                     return
                 # Update progress bar based on window progress
                 progress = event.overall_progress
                 if progress.total_windows > 0:
-                    self.anchor_progress_updated.emit(progress.windows_processed, progress.total_windows)
+                    self._emit_anchor(progress.windows_processed, progress.total_windows)
             
             elif event.event_type == ProgressEventType.SCANNING_START:
                 # Reset progress bar for new scanning
                 progress = event.overall_progress
-                self.anchor_progress_updated.emit(0, progress.total_windows)
+                self._emit_anchor(0, progress.total_windows)
             
             elif event.event_type == ProgressEventType.SCANNING_COMPLETE:
                 # Complete progress bar
                 progress = event.overall_progress
-                self.anchor_progress_updated.emit(progress.total_windows, progress.total_windows)
+                self._emit_anchor(progress.total_windows, progress.total_windows)
             
             elif event.event_type == ProgressEventType.WINDOW_COMPLETE:
                 # Update progress on window completion
                 progress = event.overall_progress
                 if progress.total_windows > 0:
-                    self.anchor_progress_updated.emit(progress.windows_processed, progress.total_windows)
+                    self._emit_anchor(progress.windows_processed, progress.total_windows)
         
-        # Handle legacy event format (for backward compatibility)
-        elif hasattr(event, 'event_type') and hasattr(event, 'data'):
-            # Legacy progress event format
-            if event.event_type == "anchor_progress":
-                anchor_index = event.data.get('anchor_index', 0)
-                total_anchors = event.data.get('total_anchors', 1)
-                self.anchor_progress_updated.emit(anchor_index, total_anchors)
-            
-            elif event.event_type == "summary_progress":
+        # The legacy shapes. The Identity engine hands a registered callable
+        # an object with a string `event_type` and a `data` dict; the
+        # Time-Window engine hands it a plain dict {'event_type', 'data'}.
+        # Only "anchor_progress"/"summary_progress" used to be read here, and a
+        # dict was not read at all - so neither engine ever moved the run's
+        # bar: it sat at 0 for the whole run and jumped to 100 at the end
+        # (D152-CEBAR).
+        else:
+            event_type, data = self._legacy_event_parts(event)
+            if event_type is None:
+                return
+            if event_type == "anchor_progress":
+                anchor_index = data.get('anchor_index', 0)
+                total_anchors = data.get('total_anchors', 1)
+                self._emit_anchor(anchor_index, total_anchors)
+
+            elif event_type == "summary_progress":
                 # Also emit on summary progress
-                anchors_processed = event.data.get('anchors_processed', 0)
-                total_anchors = event.data.get('total_anchors', 1)
-                self.anchor_progress_updated.emit(anchors_processed, total_anchors)
+                anchors_processed = data.get('anchors_processed', 0)
+                total_anchors = data.get('total_anchors', 1)
+                self._emit_anchor(anchors_processed, total_anchors)
+
+            elif event_type in self._LEGACY_WINDOW_EVENTS:
+                phase = data.get('phase_progress')
+                if event_type == "window_progress" and phase:
+                    self._emit_phase(phase)
+                    return
+                try:
+                    done = int(data.get('windows_processed') or 0)
+                    total = int(data.get('total_windows') or 0)
+                except (TypeError, ValueError):
+                    return
+                if total > 0:
+                    self._emit_anchor(done, total)
+
+    # Legacy event types whose windows_processed / total_windows are the run's
+    # progress (the Time-Window engine's scan, sequential or parallel). The
+    # Identity engine's start/complete events count one "window" per run and
+    # say nothing its phase events do not.
+    _LEGACY_WINDOW_EVENTS = ("window_progress", "parallel_batch_complete")
+
+    @staticmethod
+    def _legacy_event_parts(event):
+        """(event_type, data) of a legacy progress event - an object with
+        `event_type`/`data` or a dict with those keys - or (None, None)."""
+        if isinstance(event, dict):
+            event_type, data = event.get('event_type'), event.get('data')
+        else:
+            event_type, data = getattr(event, 'event_type', None), getattr(event, 'data', None)
+        if not isinstance(event_type, str) or not isinstance(data, dict):
+            return None, None
+        return event_type, data
+
+    def _core_share(self):
+        """The share of the wing its reading and correlating take (the
+        executor's plan, D152-CEBAR3): 1.0 when the wing runs no step after
+        its identities, or the executor does not say."""
+        try:
+            core = float(getattr(self.executor, 'wing_core_share', 1.0))
+        except (TypeError, ValueError):
+            return 1.0
+        return min(max(core, 0.0), 1.0)
+
+    def _emit_phase(self, phase):
+        """A phase event ({'label', 'done', 'total', ['wing_fraction'],
+        ['placed']}) to the bar.
+
+        The steps after a wing's identities (semantic mapping, rule hits,
+        behaviour context, file and program links) are placed in the wing by
+        their own plan ('placed'); everything else is the wing's reading and
+        correlating, which take the plan's core share of it - not the whole
+        wing, or the bar reaches 97% before those steps begin and stands there
+        (7.5 minutes on a timed test run, D152-CEBAR3)."""
+        try:
+            fraction = phase.get('wing_fraction')
+            done, total = int(phase.get('done', 0)), int(phase.get('total', 0))
+            if not phase.get('placed'):
+                core = self._core_share()
+                if core < 1.0:
+                    if fraction is not None:
+                        fraction = float(fraction) * core
+                    elif total > 0:
+                        fraction = core * min(max(done / float(total), 0.0), 1.0)
+            self.phase_progress.emit(done, total, str(phase.get('label', '')),
+                                     -1.0 if fraction is None else float(fraction))
+        except (TypeError, ValueError, AttributeError):
+            pass
+
+    _ANCHOR_EVERY_S = 0.1
+
+    def _emit_anchor(self, done, total):
+        """An anchor count to the bar. When the wing has steps after its
+        identities the count is the core's: placed in the core share, as a
+        phase, so it cannot carry the bar past those steps (D152-CEBAR3)."""
+        core = self._core_share()
+        if core >= 1.0:
+            self.anchor_progress_updated.emit(done, total)
+            return
+        try:
+            done, total = int(done), int(total)
+        except (TypeError, ValueError):
+            return
+        if total <= 0 or done <= 0 or done >= total:
+            return          # a reset, or the core's end (sent after its steps)
+        now = time.monotonic()
+        if now - getattr(self, '_last_anchor_at', 0.0) < self._ANCHOR_EVERY_S:
+            return
+        self._last_anchor_at = now
+        self.phase_progress.emit(done, total, "Correlating", core * done / float(total))
     
     def run(self):
         """Execute correlation in worker thread - runs wings sequentially.
@@ -325,10 +582,11 @@ class CorrelationEngineWrapper(QObject):
                 wings=len(getattr(self, "selected_wings", None) or []))
         except Exception:
             change = None
-        if change is None:
-            return self._run_wings()
-        with change:
-            return self._run_wings()
+        with _GuiKeepsTheGil():
+            if change is None:
+                return self._run_wings()
+            with change:
+                return self._run_wings()
 
     def _run_wings(self):
         """Execute correlation in worker thread - runs wings sequentially"""
@@ -348,6 +606,11 @@ class CorrelationEngineWrapper(QObject):
                         # Remove both leading and trailing newlines
                         cleaned_text = text.strip('\n')
                         if cleaned_text: # Make sure there's still content after stripping
+                            if _is_debug_line(cleaned_text):
+                                # the app log at debug level, never the
+                                # Execution log (D152-CEBAR3)
+                                logger.debug(cleaned_text)
+                                return
                             self.signal.emit(cleaned_text)
                     # DON'T write to original - causes double printing
                 
@@ -378,9 +641,24 @@ class CorrelationEngineWrapper(QObject):
             # resumed run (not just the first) rejoin the original run.
             import uuid
             run_group_id = None
-            if getattr(self, 'resume_execution_id', None):
+            resume_plan = getattr(self, 'resume_plan', None) or {}
+            if resume_plan.get('run_group_id'):
+                run_group_id = resume_plan['run_group_id']
+            elif getattr(self, 'resume_execution_id', None):
                 run_group_id = self._lookup_resume_run_group(self.resume_execution_id)
             self.pipeline_config.run_group_id = run_group_id or str(uuid.uuid4())
+            # A Resume (D152-CEBAR3): the wings finished before the stop are
+            # not run again - by their place in the run and their id, so two
+            # wings that share an id or a name stay two. Their saved results
+            # stay; their summaries join this run's, so it ends as a straight
+            # run would. Every other wing runs from its start; once that run
+            # has saved its results, its earlier partial run is marked
+            # SUPERSEDED (never before: a rerun that fails or dies first
+            # leaves the partial run visible and resumable).
+            done_before = {(d.get('position'), d.get('key')): d
+                           for d in resume_plan.get('done') or [] if isinstance(d, dict)}
+            keep_executions = {d.get('execution_id') for d in done_before.values() if d.get('execution_id')}
+            stopped_at = resume_plan.get('stopped') or {}
 
             total_wings = len(self.selected_wings)
 
@@ -398,13 +676,34 @@ class CorrelationEngineWrapper(QObject):
 
             # Execute each wing sequentially
             last_run_summary = {}
+            # a run in which no wing ran (a Resume with nothing left) reads
+            # these after the loop
+            summary = {}
+            reached = total_wings              # the wings the run got to
             for wing_index, wing_config in enumerate(self.selected_wings, start=1):
                 # Check for cancellation
                 if self._cancelled:
-                    self.log_message.emit(f"\n[ERROR] Execution cancelled after {wing_index - 1} of {total_wings} wings")
+                    reached = wing_index - 1
                     break
-                
+
                 wing_name = getattr(wing_config, 'wing_name', f'Wing {wing_index}')
+
+                # A Resume goes on from the wing the run stopped in: the
+                # wings it finished are not run again (their results are
+                # saved, in this run group)
+                place = (wing_index, _wing_key(wing_config))
+                if place in done_before:
+                    self.log_message.emit(f"[RESUME] Wing {wing_index}/{total_wings} finished before the stop: "
+                                          f"{wing_name} - not run again")
+                    finished = done_before[place].get('summary')
+                    if isinstance(finished, dict):
+                        self._wing_summaries.append(dict(finished))
+                    continue
+                if resume_plan:
+                    earlier = self._earlier_runs(wing_config, keep_executions, resume_plan)
+                    if earlier or (stopped_at.get('position'), stopped_at.get('key')) == place:
+                        self.log_message.emit(f"[RESUME] Wing {wing_index}/{total_wings}: {wing_name} - "
+                                              f"run again from its start")
                 
                 self.progress_updated.emit(wing_index - 1, total_wings, f"Executing Wing {wing_index} of {total_wings}: {wing_name}")
                 self.log_message.emit(f"\n{'='*60}")
@@ -415,6 +714,15 @@ class CorrelationEngineWrapper(QObject):
                 from copy import deepcopy
                 single_wing_pipeline = deepcopy(self.pipeline_config)
                 single_wing_pipeline.wing_configs = [wing_config]
+                # the wing's place in the run, kept with its execution: a run
+                # read back lists its wings in this order, also after a
+                # Resume ran one of them again (D152-CEBAR3)
+                single_wing_pipeline.run_position = wing_index
+                # and which of the run's Wings sharing its id it is (1 for the
+                # first): how its runs across a stop, a Resume, the wings
+                # ticked again and older runs meet as one wing
+                single_wing_pipeline.run_occurrence = sum(
+                    1 for w in self.selected_wings[:wing_index] if _wing_key(w) == _wing_key(wing_config))
                 
                 # CRITICAL FIX: Force generate_report to True to ensure execution_id is created
                 # Without this, execution_id will be None and Summary tab won't load
@@ -429,21 +737,57 @@ class CorrelationEngineWrapper(QObject):
 
                 # Register our progress handler to receive events
                 self.executor.engine.register_progress_listener(self.handle_engine_progress)
-                
-                # Execute this wing - pass resume_execution_id if this is the first wing and we're resuming
-                if wing_index == 1 and hasattr(self, 'resume_execution_id') and self.resume_execution_id:
-                    # For resume, pass the execution_id to the engine's execute method
-                    summary = self.executor.execute(resume_execution_id=self.resume_execution_id)
-                else:
-                    # Normal execution
+                # The steps after the wing's identities report to the bar too
+                # (D152-CEBAR3)
+                self.executor.step_listener = self._emit_phase
+
+                # Execute this wing. A Resume runs it from its start: the
+                # executor's resume_execution_id only ever chose the run group
+                # (the wing still ran as a new execution beside its partial
+                # one), so it is not passed (D152-CEBAR3).
+                try:
                     summary = self.executor.execute()
-                
-                # DEBUG: Log what execute() returned
-                self.log_message.emit(f"[DEBUG] execute() returned summary with keys: {list(summary.keys())}")
-                self.log_message.emit(f"[DEBUG] generate_report config: {self.pipeline_config.generate_report}")
-                self.log_message.emit(f"[DEBUG] execution_id in summary: {summary.get('execution_id')}")
-                self.log_message.emit(f"[DEBUG] database_path in summary: {summary.get('database_path')}")
-                self.log_message.emit(f"[DEBUG] engine_type in summary: {summary.get('engine_type')}")
+                except Exception as e:
+                    # the run raised in this wing after the engine saved:
+                    # what it saved is FAILED, never COMPLETED (D152-CEBAR3)
+                    try:
+                        self.executor.mark_run_failed(str(e) or type(e).__name__)
+                    except Exception as mark_error:
+                        logger.warning(f"{wing_name}: its failure was not recorded: {mark_error}")
+                    raise
+                if resume_plan and summary.get('execution_id') and not summary.get('failed_wings'):
+                    # the rerun saved its results: its earlier partial run is
+                    # superseded now when the rerun finished the wing, or was
+                    # stopped again but got further. Otherwise the earlier
+                    # partial run stays, and the stopped rerun is superseded.
+                    # When the comparison cannot be made, nothing is
+                    # superseded: the earlier run stays (R8).
+                    verdict, stands, finished = self._earlier_run_that_stands(
+                        wing_config, keep_executions, resume_plan, summary)
+                    superseded = (self._supersede_earlier_runs(
+                        wing_config, keep_executions, resume_plan, summary['execution_id'])
+                        if verdict == self.RERUN_STANDS else [])
+                    if verdict == self.EARLIER_STANDS:
+                        earlier_run = "earlier finished run" if finished else "earlier partial run"
+                        self.log_message.emit(
+                            f"[RESUME] {wing_name}: stopped again without replacing its {earlier_run} "
+                            f"(execution {stands}), which stays")
+                    if superseded:
+                        self.log_message.emit(
+                            f"[RESUME] {wing_name}: its earlier partial run (execution "
+                            f"{', '.join(str(e) for e in superseded)}) is superseded by execution "
+                            f"{summary['execution_id']}")
+                if summary.get('execution_id'):
+                    # what this Resume writes is never superseded by it
+                    keep_executions.add(summary['execution_id'])
+
+                # What execute() returned: the app log at debug level, never
+                # the Execution log (D152-CEBAR3)
+                logger.debug(f"[DEBUG] execute() returned summary with keys: {list(summary.keys())}; "
+                             f"generate_report={self.pipeline_config.generate_report}, "
+                             f"execution_id={summary.get('execution_id')}, "
+                             f"database_path={summary.get('database_path')}, "
+                             f"engine_type={summary.get('engine_type')}")
                 
                 # Add wing-specific information to summary
                 summary['wing_name'] = wing_name
@@ -462,10 +806,11 @@ class CorrelationEngineWrapper(QObject):
                     continue
                 last_run_summary = summary
 
-                # Emit wing completion signal (for creating separate tab)
+                # Emit wing completion signal (for creating separate tab). The
+                # window writes the wing's one line - completed, or stopped
+                # (D152-CEBAR3); this loop wrote a second "[OK] Wing N
+                # completed" here, for a stopped wing too.
                 self.wing_completed.emit(summary)
-
-                self.log_message.emit(f"\n[OK] Wing {wing_index} completed: {summary.get('total_matches', 0)} matches found")
 
                 # Surface pre-flight rule diagnostics so the analyst sees why a
                 # rule may have matched nothing, instead of digging through logs.
@@ -481,6 +826,17 @@ class CorrelationEngineWrapper(QObject):
                 # finally makes silent drops visible to the analyst.
                 self._emit_evidence_accounting(summary.get('evidence_accounting') or {})
             
+            if self._cancelled:
+                # a user's Stop: not an error (the build #6 test read
+                # "[ERROR] Execution cancelled after 1 of 11 wings"). The wing
+                # it stopped in, or the wings it got through.
+                last = self._wing_summaries[-1] if self._wing_summaries else {}
+                if reached and last.get('cancelled'):
+                    where = f"in Wing {reached} of {total_wings}"
+                else:
+                    where = f"after {reached} of {total_wings} Wings"
+                self.log_message.emit(f"\n[STOP] Stopped {where}; Resume continues the run")
+
             # All wings complete
             cache_stats = feather_cache.stats()
             feather_cache.log_summary()
@@ -494,12 +850,11 @@ class CorrelationEngineWrapper(QObject):
             if not self._cancelled:
                 self.progress_updated.emit(total_wings, total_wings, "All wings executed successfully")
                 
-                # DEBUG: Log summary contents before creating final_summary
-                self.log_message.emit(f"\n[DEBUG] Last wing summary keys: {list(summary.keys())}")
-                self.log_message.emit(f"[DEBUG] execution_id from summary: {summary.get('execution_id')}")
-                self.log_message.emit(f"[DEBUG] database_path from summary: {summary.get('database_path')}")
-                self.log_message.emit(f"[DEBUG] engine_type from summary: {summary.get('engine_type')}")
-                
+                logger.debug(f"[DEBUG] Last wing summary keys: {list(summary.keys())}; "
+                             f"execution_id={summary.get('execution_id')}, "
+                             f"database_path={summary.get('database_path')}, "
+                             f"engine_type={summary.get('engine_type')}")
+
                 # The Summary tab opens the last wing that actually ran.
                 summary = last_run_summary or summary
                 skipped_wings = [s for ws in self._wing_summaries
@@ -518,6 +873,9 @@ class CorrelationEngineWrapper(QObject):
                     'wing_summaries': [ws for ws in self._wing_summaries
                                        if not (ws.get('skipped_wings') and not ws.get('wings_executed'))],
                     'skipped_wings': skipped_wings,
+                    # wings that failed inside the engine: the run reads failed
+                    'failed_wings': [f for ws in self._wing_summaries
+                                     for f in (ws.get('failed_wings') or []) if isinstance(f, dict)],
                     'execution_complete': True,
                     # Include last wing's execution info for Summary tab
                     'execution_id': summary.get('execution_id'),
@@ -527,12 +885,11 @@ class CorrelationEngineWrapper(QObject):
                     'run_group_id': self.pipeline_config.run_group_id
                 }
                 
-                # DEBUG: Log final_summary contents
-                self.log_message.emit(f"[DEBUG] final_summary execution_id: {final_summary.get('execution_id')}")
-                self.log_message.emit(f"[DEBUG] final_summary database_path: {final_summary.get('database_path')}")
-                self.log_message.emit(f"[DEBUG] final_summary engine_type: {final_summary.get('engine_type')}")
-                self.log_message.emit(f"[DEBUG] final_summary total_matches_all_wings: {final_summary.get('total_matches_all_wings')}")
-                
+                logger.debug(f"[DEBUG] final_summary execution_id={final_summary.get('execution_id')}, "
+                             f"database_path={final_summary.get('database_path')}, "
+                             f"engine_type={final_summary.get('engine_type')}, "
+                             f"total_matches_all_wings={final_summary.get('total_matches_all_wings')}")
+
                 self.execution_completed.emit(final_summary)
             
         except Exception as e:
@@ -570,6 +927,188 @@ class CorrelationEngineWrapper(QObject):
         except Exception as e:
             self.log_message.emit(f"[WARN] Could not look up run group for resume: {e}")
             return None
+
+    def _earlier_runs(self, wing_config, keep_executions, resume_plan):
+        """The executions holding this wing's earlier partial run in this run
+        group (the wing the run stopped or failed in), read only."""
+        try:
+            db_file = Path(self.output_dir) / "correlation_results.db"
+            if not db_file.exists():
+                return []
+            from ..engine.database_persistence import earlier_wing_results
+            return earlier_wing_results(
+                str(db_file), self.pipeline_config.run_group_id,
+                getattr(wing_config, 'wing_id', None) or '', getattr(wing_config, 'wing_name', None) or '',
+                keep_execution_ids=keep_executions,
+                execution_ids=resume_plan.get('supersede_executions') or ())
+        except Exception as e:
+            logger.info("Resume: the wing's earlier runs were not read (%s)", e)
+            return []
+
+    def _supersede_earlier_runs(self, wing_config, keep_executions, resume_plan, replaced_by):
+        """After a Resume ran a wing again and saved it (execution
+        `replaced_by`): its earlier partial run in this run group is marked
+        SUPERSEDED - kept for the audit trail, no longer listed, counted or
+        offered for Resume. Nothing is superseded unless the rerun saved a
+        results row for the wing. Returns the executions superseded."""
+        try:
+            db_file = Path(self.output_dir) / "correlation_results.db"
+            if not db_file.exists():
+                return []
+            from ..engine.database_persistence import supersede_wing_results
+            return supersede_wing_results(
+                str(db_file), self.pipeline_config.run_group_id,
+                getattr(wing_config, 'wing_id', None) or '', getattr(wing_config, 'wing_name', None) or '',
+                replaced_by,
+                keep_execution_ids=keep_executions,
+                execution_ids=resume_plan.get('supersede_executions') or ())
+        except Exception as e:
+            self.log_message.emit(f"[WARN] The wing's earlier partial run was not marked superseded: {e}")
+            return []
+
+    # What _earlier_run_that_stands decided (D152-RESUME2)
+    RERUN_STANDS = "rerun"          # supersede the wing's earlier runs
+    EARLIER_STANDS = "earlier"      # the stopped rerun lost: it is superseded
+    UNDECIDED = "undecided"         # supersede nothing: the earlier run stays
+
+    class _Undecided(Exception):
+        """The comparison of a stopped rerun with an earlier run cannot be made."""
+
+    def _earlier_run_that_stands(self, wing_config, keep_executions, resume_plan, summary):
+        """After a Resume's rerun of a wing saved: whether it supersedes the
+        wing's earlier runs. Returns (verdict, the execution that stands,
+        whether that execution finished the wing).
+
+        RERUN_STANDS: the rerun finished the wing, or was stopped again but
+        got further (progress_info.identities_processed; none stored counts
+        as 0), or no earlier run can stand (R11: only COMPLETED and PAUSED
+        rows are compared).
+        EARLIER_STANDS: the stopped rerun did not get further - a finished
+        earlier run (COMPLETED in an execution without the cancel, as
+        unlisted_unfinished_sql reads it, R10) beats any stopped rerun, and
+        a tie keeps the earlier run. A stopped Time-Window rerun stores no
+        progress to compare, so it never supersedes (R9). The stopped rerun
+        is then marked SUPERSEDED by the earlier execution, with the reason.
+        UNDECIDED: the comparison could not be made (a read that failed, a
+        progress that is no number, the rerun's superseding that failed):
+        nothing is superseded and the earlier run stays (R8)."""
+        rerun = summary['execution_id']
+        try:
+            db_file = Path(self.output_dir) / "correlation_results.db"
+            if not db_file.exists():
+                return self.UNDECIDED, None, False
+            import sqlite3
+            from utils.evidence_db import file_uri
+            from ..engine.database_persistence import (
+                _earlier_wing_rows, _wing_sql, supersede_wing_results)
+            wing_id = getattr(wing_config, 'wing_id', None) or ''
+            wing_name = getattr(wing_config, 'wing_name', None) or ''
+            group = self.pipeline_config.run_group_id
+            conn = sqlite3.connect(file_uri(str(db_file)) + "?mode=ro", uri=True, timeout=30)
+            try:
+                wing_sql, wing_params = _wing_sql(wing_id, wing_name)
+                stopped = [info for status, info in conn.execute(
+                    "SELECT status, progress_info FROM results WHERE execution_id = ? AND " + wing_sql,
+                    [int(rerun)] + wing_params) if str(status or '').upper() == 'PAUSED']
+                if not stopped:
+                    return self.RERUN_STANDS, None, False        # it finished the wing
+                earlier = _earlier_wing_rows(conn, group, wing_id, wing_name,
+                                             set(keep_executions) | {int(rerun)},
+                                             resume_plan.get('supersede_executions') or ())
+                details = {}
+                if earlier:
+                    columns = {row[1] for row in conn.execute("PRAGMA table_info(executions)")}
+                    stop_sql = " OR ".join(f"LOWER(COALESCE(e.{c}, '')) LIKE '%cancelled%'"
+                                           for c in ('warnings', 'errors') if c in columns) or "0"
+                    unfinalized_sql = ("COALESCE(e.execution_duration_seconds, 0) = 0"
+                                       if 'execution_duration_seconds' in columns else "0")
+                    marks = ",".join("?" * len(earlier))
+                    details = {result_id: (status, matches, bool(unfinished))
+                               for result_id, status, matches, unfinished in conn.execute(
+                                   f"SELECT r.result_id, UPPER(COALESCE(NULLIF(r.status, ''), 'COMPLETED')), "
+                                   f"COALESCE(r.total_matches, 0), ({stop_sql}) OR ({unfinalized_sql}) "
+                                   f"FROM results r LEFT JOIN executions e ON e.execution_id = r.execution_id "
+                                   f"WHERE r.result_id IN ({marks})", [r[0] for r in earlier])}
+            finally:
+                conn.close()
+
+            # R11: only the earlier rows that can stand are compared
+            standing = [(result_id, execution_id, info) for result_id, execution_id, info in earlier
+                        if (details.get(result_id) or ('',))[0] in ('COMPLETED', 'PAUSED')]
+            if not standing:
+                return self.RERUN_STANDS, None, False
+            time_wing = self._is_time_window_rerun(summary, wing_config)
+            progress, finished_runs = {}, set()
+            for result_id, execution_id, info in standing:
+                status, matches, unfinished = details[result_id]
+                if status == 'COMPLETED' and not unfinished:       # R10
+                    finished_runs.add(execution_id)
+                    value = float('inf')
+                elif time_wing:
+                    value = matches                                # only to pick the earlier run
+                else:
+                    value = self._identities_done(info)
+                progress[execution_id] = max(progress.get(execution_id, value), value)
+            best = max(progress, key=lambda e: (progress[e], e))
+            finished = best in finished_runs
+            if time_wing:
+                # R9: a stopped Time-Window rerun has no progress to compare
+                reason = (f"A stopped Time-Window rerun does not replace the earlier "
+                          f"{'run, which finished the Wing' if finished else 'partial run'} (execution {best})")
+            else:
+                got = max(self._identities_done(info) for info in stopped)
+                if got > progress[best]:
+                    return self.RERUN_STANDS, None, False          # it got further
+                if finished:
+                    reason = (f"The earlier run (execution {best}) finished the Wing; "
+                              f"this rerun was stopped before it did")
+                elif progress[best] > got:
+                    reason = f"The earlier partial run (execution {best}) got further than this rerun"
+                else:
+                    reason = (f"A tie: the earlier partial run (execution {best}) got as far as "
+                              f"this rerun, and is kept")
+            # only the rerun's own rows: every earlier execution read for
+            # this wing is kept, compared or not - a FAILED one too (R12)
+            supersede_wing_results(str(db_file), group, wing_id, wing_name, best,
+                                   keep_execution_ids=set(keep_executions) | {r[1] for r in earlier},
+                                   execution_ids=[int(rerun)], reason=reason)
+            return self.EARLIER_STANDS, best, finished
+        except Exception as e:
+            # R8: the earlier run stays; the stopped rerun supersedes nothing
+            self.log_message.emit(f"[WARN] The rerun was not compared with the wing's earlier run, "
+                                  f"which stays: {e}")
+            return self.UNDECIDED, None, False
+
+    @classmethod
+    def _identities_done(cls, info):
+        """progress_info's identities_processed: 0 when none is stored;
+        _Undecided when it is no finite number (R8: 1e999, text)."""
+        try:
+            data = json.loads(info) if info else {}
+        except (TypeError, ValueError) as e:
+            raise cls._Undecided(f"progress_info is not JSON: {e}")
+        value = data.get('identities_processed') if isinstance(data, dict) else None
+        if value is None:
+            return 0
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise cls._Undecided(f"identities_processed is not a number: {value!r}")
+        try:
+            return int(value)
+        except (ArithmeticError, ValueError) as e:
+            raise cls._Undecided(f"identities_processed is not a finite number: {value!r} ({e})")
+
+    @staticmethod
+    def _is_time_window_rerun(summary, wing_config):
+        """True when the Time-Window engine ran the rerun (by the summary's
+        engine, else the Wing's category)."""
+        engine_type = summary.get('engine_type')
+        if engine_type:
+            try:
+                return engine_registry.is_time_window_engine(engine_type)
+            except Exception:
+                pass
+        from ..config.wing_config import WING_CATEGORY_TIME, normalize_wing_category
+        return normalize_wing_category(getattr(wing_config, 'wing_category', None)) == WING_CATEGORY_TIME
 
     def cancel(self):
         """Request cancellation of execution"""
@@ -645,6 +1184,7 @@ class ExecutionControlWidget(QWidget):
         # Initialize performance components that depend on UI widgets
         self._progress_throttler = ProgressThrottler(min_interval_ms=50) # Reduced to 50ms for smoother updates
         self._batched_log = BatchedTextWidget(self.log_output, batch_window_ms=300) # Keep log batching at 300ms
+        self._seal_batched_log()
         self._heartbeat = OptimizedHeartbeat(self.progress_bar, interval_ms=100) # Reduced to 100ms for more frequent visual updates
 
         # Value-interpolation animation: the time engine throttles its
@@ -660,8 +1200,17 @@ class ExecutionControlWidget(QWidget):
         # Setup output redirection after UI is initialized
         self._setup_output_redirection()
         
-        # Connect progress message signal to append method with QueuedConnection
-        self.progress_message.connect(self._append_to_log, Qt.QueuedConnection)
+        # Connect progress message signal to append method. Emitted on the GUI
+        # thread (_handle_progress_event), so AutoConnection calls it at once:
+        # queued, a progress line was posted behind the run's completion and
+        # landed after its last line (D152-CEBAR3). From another thread it
+        # is still queued.
+        self.progress_message.connect(self._append_to_log, Qt.AutoConnection)
+        self._log_sealed = False
+        self._run_started_at = None
+        # set when the run's own end (completion or failure) has been handled
+        self._run_finished = False
+        self._run_end_status = None
     
     # NOTE: a second `_setup_output_redirection` used to be defined here. Python
     # keeps the last definition, so this one never ran - and the two differed:
@@ -771,6 +1320,8 @@ class ExecutionControlWidget(QWidget):
         # Each Wing shows two icons: the wing, then the engine that runs it.
         self.wing_list.setIconSize(pair_icon_size(16))
         self.wing_list.itemChanged.connect(self._update_selected_count)
+        # a stopped run's Resume belongs to the wings it ran
+        self.wing_list.itemChanged.connect(self._on_wing_selection_changed)
         self.wing_list.currentItemChanged.connect(self._on_wing_item_selected)
         self.wing_list.itemDoubleClicked.connect(self._on_wing_item_double_clicked)
         layout.addWidget(self.wing_list)
@@ -841,7 +1392,12 @@ class ExecutionControlWidget(QWidget):
         
         self.output_dir_input = QLineEdit()
         self.output_dir_input.setPlaceholderText("Select output directory...")
-        self.output_dir_input.setText("output")
+        # No case loaded: the configs folder's output/ (per-user in the
+        # installed app), never the working folder.
+        from correlation_engine.config.config_manager import resolve_output_directory
+        self.output_dir_input.setText(str(resolve_output_directory()))
+        # a stopped run's Resume belongs to its output folder
+        self.output_dir_input.textChanged.connect(self._drop_resume_plan)
         layout.addWidget(self.output_dir_input)
         
         browse_btn = QPushButton("Browse...")
@@ -1129,6 +1685,9 @@ class ExecutionControlWidget(QWidget):
         # Off by default: a filter switched on silently drops every older event.
         self.start_enabled.setChecked(False)
         self.start_enabled.stateChanged.connect(lambda: self.start_datetime.setEnabled(self.start_enabled.isChecked()))
+        # a stopped run's Resume belongs to its filters
+        self.start_enabled.stateChanged.connect(self._drop_resume_plan)
+        self.start_datetime.dateTimeChanged.connect(self._drop_resume_plan)
         self.start_datetime.setEnabled(False)
         start_layout.addWidget(self.start_enabled)
         
@@ -1147,6 +1706,8 @@ class ExecutionControlWidget(QWidget):
         self.end_enabled = QCheckBox("Enable")
         self.end_enabled.setChecked(False)
         self.end_enabled.stateChanged.connect(lambda: self.end_datetime.setEnabled(self.end_enabled.isChecked()))
+        self.end_enabled.stateChanged.connect(self._drop_resume_plan)
+        self.end_datetime.dateTimeChanged.connect(self._drop_resume_plan)
         self.end_datetime.setEnabled(False)
         end_layout.addWidget(self.end_enabled)
         
@@ -1176,10 +1737,13 @@ class ExecutionControlWidget(QWidget):
             "abc123def456..." # Hash example
         )
         self.identity_filter_input.setMaximumHeight(100)
+        # a stopped run's Resume belongs to its filters
+        self.identity_filter_input.textChanged.connect(self._drop_resume_plan)
         layout.addWidget(self.identity_filter_input)
         
         # Case sensitive checkbox
         self.case_sensitive_checkbox = QCheckBox("Case Sensitive")
+        self.case_sensitive_checkbox.stateChanged.connect(self._drop_resume_plan)
         layout.addWidget(self.case_sensitive_checkbox)
         
         group.setLayout(layout)
@@ -1193,6 +1757,9 @@ class ExecutionControlWidget(QWidget):
         Args:
             pipeline_config: Pipeline configuration to display
         """
+        self._open_log()
+        # a stopped run's Resume belonged to the pipeline shown before
+        self._drop_resume_plan()
         self.current_pipeline = pipeline_config
         
         # Update labels
@@ -1278,6 +1845,16 @@ class ExecutionControlWidget(QWidget):
         self._batched_log.append_text("\nReady to execute.")
         self._batched_log.flush() # Flush immediately for user feedback
     
+    def _output_dir_text(self) -> str:
+        """The output folder typed in the field as an absolute path, or ""
+        when the field is empty. A relative path is taken under the configs
+        folder (resolve_output_directory), never the working folder."""
+        text = self.output_dir_input.text().strip()
+        if not text:
+            return ""
+        from correlation_engine.config.config_manager import resolve_output_directory
+        return str(resolve_output_directory(text))
+
     def _browse_output_dir(self):
         """Browse for output directory"""
         directory = QFileDialog.getExistingDirectory(
@@ -1289,8 +1866,9 @@ class ExecutionControlWidget(QWidget):
         if directory:
             self.output_dir_input.setText(directory)
     
-    def _start_execution(self, resume_execution_id: int = None):
+    def _start_execution(self, resume_execution_id: int = None, resume=None):
         """Start correlation execution"""
+        self._open_log()
         try:
             # logger.info("[ExecutionControl] _start_execution called")
 
@@ -1317,8 +1895,12 @@ class ExecutionControlWidget(QWidget):
             
             # logger.info(f"[ExecutionControl] Current pipeline: {self.current_pipeline.pipeline_name}")
             
-            # Get selected wings
-            selected_wings = self._get_selected_wings()
+            # Get selected wings. A Resume continues the stopped run: its own
+            # wings, in its order (the plan places them by position).
+            if resume and resume.get('wing_configs'):
+                selected_wings = list(resume['wing_configs'])
+            else:
+                selected_wings = self._get_selected_wings()
             # logger.info(f"[ExecutionControl] Selected wings: {len(selected_wings)}")
             
             if not selected_wings:
@@ -1334,7 +1916,7 @@ class ExecutionControlWidget(QWidget):
             # with its reason for any Wing it will not run.
 
             # Get output directory
-            output_dir = self.output_dir_input.text().strip()
+            output_dir = self._output_dir_text()
             # logger.info(f"[ExecutionControl] Output directory: {output_dir}")
             
             if not output_dir:
@@ -1412,7 +1994,15 @@ class ExecutionControlWidget(QWidget):
             else:
                 execution_pipeline.identity_filters = None
             
-            # Clear log
+            # Clear log. A new run writes to it again (the last one sealed it
+            # after its final line), and its time starts now.
+            self._log_sealed = False
+            self._run_finished = False
+            self._run_end = None
+            self._run_ended_itself = False
+            self._run_is_resume = bool(resume)
+            self._run_end_status = None
+            self._run_started_at = time.monotonic()
             self.log_output.clear()
             self._batched_log.append_text("Starting correlation execution...")
             self._batched_log.append_text(f"Output directory: {output_dir}")
@@ -1422,13 +2012,24 @@ class ExecutionControlWidget(QWidget):
             for wing in selected_wings:
                 wing_name = getattr(wing, 'wing_name', 'Unknown Wing')
                 self._batched_log.append_text(f" - {wing_name}")
+            resume_line = self._resume_line(resume) if resume else None
+            if resume_line:
+                self._batched_log.append_text(resume_line)
             self._batched_log.append_text("")
             self._batched_log.flush() # Flush immediately for user feedback
             
             # Reset progress bar to indeterminate mode
             self.progress_bar.setMaximum(0) # Indeterminate - shows activity
+            # moving again: a stopped or failed run before it left it still
+            self._set_bar_animated(True)
             self._overall_fraction = 0.0           # the run's bar starts again (never moves back)
             self._run_wing = (1, 1)
+            # each wing's share of the bar, by the feather data it reads
+            try:
+                self._wing_weights = _wing_bar_weights(self.current_pipeline, selected_wings, output_dir)
+            except Exception as e:
+                logger.info("The wings' shares of the bar were not sized (%s)", e)
+                self._wing_weights = None
             self.progress_bar.setFormat("Correlation Engine Working...")
             self._last_progress_time = None # Reset throttling for new execution
             self.status_label.setText("Initializing...")
@@ -1455,7 +2056,10 @@ class ExecutionControlWidget(QWidget):
             # logger.info("[ExecutionControl] Setting pipeline on engine wrapper...")
             
             # Set pipeline (use filtered pipeline with only selected wings)
-            self.engine_wrapper.set_pipeline(execution_pipeline, output_dir, selected_wings, resume_execution_id)
+            self.engine_wrapper.set_pipeline(execution_pipeline, output_dir, selected_wings, resume_execution_id,
+                                             resume_plan=resume)
+            # a stopped run's plan is used once: by this Resume, or dropped by a new run
+            self._resume_plan = None
             
             # Set progress handler for detailed progress display in log_output
             self.engine_wrapper.set_progress_handler(self._handle_progress_event)
@@ -1481,7 +2085,7 @@ class ExecutionControlWidget(QWidget):
                 Qt.QueuedConnection
             )
             self.engine_wrapper.log_message.connect(
-                self._batched_log.append_text,
+                self._on_run_log,
                 Qt.QueuedConnection
             )
             # Sibling sink for the dedicated diagnostics panel; receives
@@ -1504,6 +2108,15 @@ class ExecutionControlWidget(QWidget):
             
             # logger.info("[ExecutionControl] Starting worker thread...")
             
+            # The worker lowers the switch interval for the run and puts it
+            # back when it ends; a worker killed by terminate() never does, so
+            # the window remembers it too (_restore_switch_interval).
+            self._switch_interval_before = sys.getswitchinterval()
+            # The identity engine turns the cyclic collector off while a wing
+            # runs and back on in a finally - which a terminate() never runs
+            # (_restore_gc).
+            self._gc_enabled_before = gc.isenabled()
+
             # Start thread
             self.worker_thread.start()
             # Held while the pipeline runs, so Crow-Eye will not start a parse
@@ -1531,19 +2144,28 @@ class ExecutionControlWidget(QWidget):
     
     def _cancel_execution(self):
         """Handle pause/resume functionality."""
-        if self.cancel_btn.text().startswith(""):
-            # Currently showing "Cancel" - user wants to pause
-            self._pause_execution()
-        else:
-            # Currently showing "Resume" - user wants to resume
+        # By the window's state, not the button's text: the test was
+        # startswith("") - an icon stripped from the string - which is true
+        # of every text, so Resume stopped instead of resuming (the
+        # re-review)
+        if getattr(self, '_resume_offered', False):
             self._resume_execution()
+        else:
+            self._pause_execution()
     
     def _pause_execution(self):
         """Pause execution and save partial results."""
+        if getattr(self, '_run_finished', False):
+            # the run has already ended (its completion or failure handled):
+            # Stop has nothing left to stop
+            return
         if self.worker_thread and self.worker_thread.isRunning():
             # Switch to cancelling mode immediately for visual feedback (Requirement 8.3)
             self._switch_to_cancelling_mode()
-            
+            # The run's wrapper, kept: the worker's own end (its finished
+            # signal, delivered below) runs _cleanup_thread, which drops it
+            wrapper = self.engine_wrapper
+
             # Request graceful shutdown
             if self.engine_wrapper:
                 self._batched_log.append_text("\nCancelling execution - saving partial results...")
@@ -1567,55 +2189,76 @@ class ExecutionControlWidget(QWidget):
                     self._batched_log.flush()
                     self.worker_thread.terminate()
                     self.worker_thread.wait()
+                    # a killed run never ends its steps: their tickers stop here
+                    _halt_step_tickers()
+                    # nor its wing's finally: the collector comes back here
+                    self._restore_gc()
             else:
                 self.worker_thread.quit()
                 self.worker_thread.wait()
-            
+
+            # The worker has stopped. What it posted last - its wing's line,
+            # log lines, the bar - is delivered now, before the stop lines:
+            # it used to land after "Stopped:" and the seal (the review's F2).
+            QCoreApplication.sendPostedEvents()
+            ended = getattr(self, '_run_end', None)
+            if ended == 'completed' or (ended == 'failed' and getattr(self, '_run_ended_itself', False)):
+                # Stop was clicked as the run completed, and its completion
+                # has now run: that is the run's end. The results load once,
+                # the log, status and button all say so, and the completed
+                # run's summaries are not marked cancelled.
+                self._run_ended_before_the_stop()
+                return
+            # A failure after the Stop (the worker failed while it stopped)
+            # hides nothing: the wings it saved still open, Resume is still
+            # offered (the re-review)
+            failed = ended == 'failed'
+            # what it queued last is shown before the cancellation lines, not
+            # emptied away by the cleanup
+            self._drain_event_queue()
+
             self._batched_log.append_text("Execution cancelled by user")
             self._batched_log.flush() # Flush immediately for user feedback
-            
+
             # Clean up resources (Requirement 8.5)
             self._cleanup_after_cancellation()
-            
-            # Show cancellation confirmation message
-            partial_results_count = 0
-            if self.engine_wrapper and self.engine_wrapper.executor:
-                # Try to get partial results count
-                if hasattr(self.engine_wrapper.executor, 'identities'):
-                    partial_results_count = len(self.engine_wrapper.executor.identities)
-                elif hasattr(self.engine_wrapper.executor, 'stats'):
-                    partial_results_count = getattr(self.engine_wrapper.executor.stats, 'total_identities', 0)
-            
+
             # The wings the run got through, saved before it stopped: their
             # results open, marked CANCELLED, instead of nothing at all.
-            stopped_summary = self._stopped_run_summary()
-
-            if partial_results_count > 0 and stopped_summary is None:
-                QMessageBox.information(
-                    self,
-                    "Execution Cancelled",
-                    f"Execution cancelled. Saved {partial_results_count} partial results.\n\n"
-                    f"Partial results have been saved to the database.\n"
-                    f"Click 'Resume' to continue from where you left off."
-                )
-                self._batched_log.append_text(f"[OK] Partial results saved: {partial_results_count} identities")
-                self._batched_log.flush()
-            else:
-                self._batched_log.append_text("[OK] Partial results have been saved to database")
-                self._batched_log.flush()
-
-            self.status_label.setText("Paused - Click Resume to continue")
-
-            # Change button to Resume
-            self._switch_to_resume_mode()
+            # what a Resume needs, read before the summaries are marked
+            # cancelled below
+            resume_plan = self._resume_plan_from(wrapper)
+            stopped_summary = self._stopped_run_summary(wrapper)
 
             self._cleanup_thread()
 
             if stopped_summary is not None:
+                self._batched_log.append_text("[OK] Partial results have been saved to database")
+                self._batched_log.flush()
                 self._on_execution_completed(stopped_summary)
                 # _on_execution_completed resets the button; a stopped run
-                # can still be resumed.
-                self._switch_to_resume_mode()
+                # can still be resumed - unless its plan has no wing left to
+                # run (without a plan, Resume looks for paused runs)
+                if resume_plan is None or self._plan_has_work(resume_plan):
+                    self._resume_plan = resume_plan
+                    self._switch_to_resume_mode()
+                if failed:
+                    apply_status_to_label(self.status_label, "WARN",
+                                          "Stopped after an error - the saved wings are loading, "
+                                          "marked CANCELLED; Resume continues the run")
+            else:
+                # Nothing saved (no wing reached its results): said so, and
+                # that is the run's last line (the review's F5)
+                self._batched_log.append_text(self._final_run_line({}, stopped=True, saved=False))
+                self._batched_log.flush()
+                self._log_sealed = True
+                self._run_finished = True
+                self._show_bar_stopped()
+                self._switch_to_cancel_mode()
+                if failed:
+                    apply_status_to_label(self.status_label, "ERROR", "Execution failed after Stop - nothing was saved")
+                else:
+                    apply_status_to_label(self.status_label, "WARN", "Stopped - nothing was saved")
 
     # How long Stop waits for the run to stop by itself and save what it has.
     CANCEL_WAIT_SECONDS = 180
@@ -1627,15 +2270,198 @@ class ExecutionControlWidget(QWidget):
         from PyQt5.QtWidgets import QApplication
         deadline = _time.monotonic() + seconds
         while _time.monotonic() < deadline:
-            if self.worker_thread.wait(100):
+            # processEvents() can run _cleanup_thread, which sets worker_thread
+            # to None once the run has ended: that is a worker that ended.
+            worker = self.worker_thread
+            if worker is None or worker.wait(100):
                 return True
             QApplication.processEvents()
-        return self.worker_thread.wait(0)
+        worker = self.worker_thread
+        return worker is None or worker.wait(0)
 
-    def _stopped_run_summary(self):
+    @staticmethod
+    def _resume_plan_from(wrapper):
+        """What a Resume of the run this window stopped needs, from its
+        wrapper (_resume_plan_from_summaries)."""
+        return ExecutionControlWidget._resume_plan_from_summaries(
+            list(getattr(wrapper, 'selected_wings', None) or []),
+            getattr(wrapper, '_wing_summaries', None) or [],
+            getattr(getattr(wrapper, 'pipeline_config', None), 'run_group_id', None))
+
+    @staticmethod
+    def _resume_plan_from_summaries(wings, summaries, run_group_id):
+        """What a Resume of a stopped run needs: its wings, the ones it
+        finished (not run again; their summaries), the wing it stopped in,
+        the run group. A wing is its place in the run and its id, so two
+        wings that share an id or a name stay two; a summary's place is its
+        wing_index. None when no wing got anywhere."""
+        wings = list(wings or [])
+        done, stopped = [], None
+        for s in summaries or []:
+            if not isinstance(s, dict):
+                continue
+            i = s.get('wing_index')
+            if not (isinstance(i, int) and 0 < i <= len(wings)):
+                continue
+            place = {'position': i, 'key': _wing_key(wings[i - 1]), 'execution_id': s.get('execution_id')}
+            not_run = bool(s.get('skipped_wings')) and not s.get('wings_executed')
+            if s.get('failed_wings'):
+                continue                                   # failed: runs again
+            if s.get('cancelled') and not not_run:
+                stopped = place
+            elif s.get('execution_id') or not_run:
+                # a copy: the stop marks the run's summaries cancelled
+                done.append(dict(place, summary=dict(s)))
+        if not done and stopped is None:
+            return None
+        return {'wing_configs': wings, 'done': done, 'stopped': stopped, 'run_group_id': run_group_id}
+
+    def _resume_plan_from_database(self, db_path, execution_id, wings):
+        """What a Resume of a paused execution in the results database needs
+        (D152-CEBAR3): the plan of _resume_plan_from_summaries, from what the
+        paused run's group lists (read_run_group_wings) - its finished wings
+        are done, not run again; the paused and failed ones run again from
+        their start. A listed wing is placed among the wings ticked by its
+        id and which of the Wings sharing that id it is, not by its place
+        in the earlier list, which may have changed. The paused execution
+        is superseded as its wing runs again."""
+        import sqlite3
+        from .results_viewer import read_run_group_wings
+        group = None
+        try:
+            # a network share's path too: else the group is not read and the
+            # Resume runs every wing ticked again
+            from utils.evidence_db import file_uri
+            conn = sqlite3.connect(file_uri(db_path) + "?mode=ro", uri=True)
+            try:
+                row = conn.execute("SELECT run_group_id FROM executions WHERE execution_id = ?",
+                                   (execution_id,)).fetchone()
+                group = row[0] if row and row[0] else None
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.info("Resume: the paused run's group was not read (%s)", e)
+        wings = list(wings or [])
+        plan = None
+        if group:
+            slots, seen = {}, {}
+            for i, w in enumerate(wings, start=1):
+                k = _wing_key(w)
+                seen[k] = seen.get(k, 0) + 1
+                slots[(k, seen[k])] = i
+            summaries = []
+            listed = read_run_group_wings(str(db_path), group)
+            for ws in listed:
+                i = slots.get((str(ws.get('wing_id') or ws.get('wing_name') or ''),
+                               ws.get('run_occurrence') or 1))
+                if i is None:
+                    continue                               # not ticked: not this Resume's
+                s = dict(ws, wing_index=i)
+                if ws.get('failed'):
+                    s['failed_wings'] = [{'wing_name': ws.get('wing_name'), 'error': ws.get('failure')}]
+                elif (ws.get('cancelled') or ws.get('incomplete')
+                      or str(ws.get('row_status') or '').upper() in ('PAUSED', 'CANCELLED')):
+                    s['cancelled'] = True
+                summaries.append(s)
+            plan = self._resume_plan_from_summaries(wings, summaries, group)
+        if plan is None:
+            plan = {'wing_configs': wings, 'done': [], 'stopped': None, 'run_group_id': group}
+        plan['supersede_executions'] = [execution_id]
+        return plan
+
+    def _resume_stopped_run(self, plan):
+        """Resume the run this window stopped, with its wings: the ones it
+        finished are not run again; the wing it stopped (or failed) in runs
+        again from its start, its partial run marked SUPERSEDED; then the
+        rest."""
+        if not self._plan_has_work(plan):
+            # nothing left to run: not a run at all
+            self._resume_plan = None
+            self._switch_to_cancel_mode()
+            return
+        self._switch_to_cancel_mode()
+        self._start_execution(resume=plan)
+
+    @staticmethod
+    def _resume_line(plan):
+        """The one line naming what a Resume runs, or None (no plan wings)."""
+        wings = list(plan.get('wing_configs') or [])
+        if not wings:
+            return None
+        done = {d.get('position') for d in plan.get('done') or [] if isinstance(d, dict)}
+        name = lambda w: str(getattr(w, 'wing_name', None) or getattr(w, 'wing_id', None) or 'unnamed wing')
+        runs = [name(w) for i, w in enumerate(wings, start=1) if i not in done]
+        kept = [name(w) for i, w in enumerate(wings, start=1) if i in done]
+        line = "[RESUME] Resume runs: " + (", ".join(runs) or "nothing")
+        if kept:
+            line += "; finished before the stop, not run again: " + ", ".join(kept)
+        return line
+
+    def _on_wing_selection_changed(self, _item=None):
+        """The wings ticked changed: a stopped run's Resume is dropped once
+        they are no longer the wings that run ran (a Wing redrawn or
+        restyled changes nothing)."""
+        plan = getattr(self, '_resume_plan', None)
+        if not plan or not plan.get('wing_configs'):
+            return
+        ticked = [_wing_key(w) for w in self._get_selected_wings() if w is not None]
+        if ticked != [_wing_key(w) for w in plan['wing_configs']]:
+            self._drop_resume_plan()
+
+    def _drop_resume_plan(self, *_args):
+        """A stopped run's Resume belongs to its pipeline, output folder,
+        engine, wings and filters: when one of them changes, the plan is
+        dropped and Resume is no longer offered."""
+        self._resume_plan = None
+        if getattr(self, '_resume_offered', False):
+            worker = getattr(self, 'worker_thread', None)
+            if worker is None or not worker.isRunning():
+                self._switch_to_cancel_mode()
+
+    def _run_ended_before_the_stop(self):
+        """A Stop that came as the run completed: the run's own end stands -
+        its thread cleaned up, the button back to normal, its end status shown
+        again (the stop had set "Cancelling...")."""
+        self._cleanup_thread()
+        self._switch_to_cancel_mode()
+        end = getattr(self, '_run_end_status', None)
+        if end:
+            apply_status_to_label(self.status_label, end[0], end[1])
+
+    def _set_bar_animated(self, on):
+        """The bar's moving sweep on or off. AnimatedProgressBar stops it by
+        itself only at its maximum: a stopped or failed run's bar, left short
+        of it, kept sweeping as if the run still worked (D152-CEBAR4)."""
+        try:
+            self.progress_bar.setAnimated(bool(on))
+        except AttributeError:
+            pass
+
+    def _show_bar_stopped(self, text="Stopped"):
+        """The bar after a stop that saved nothing, or a run that raised:
+        determinate (no busy animation), where it stood, marked `text`."""
+        bar = self.progress_bar
+        self._set_bar_animated(False)
+        try:
+            if self._progress_anim.state() == self._progress_anim.Running:
+                self._progress_anim.stop()
+        except Exception:
+            pass
+        maximum, value = bar.maximum(), bar.value()
+        shown = int(round(100.0 * value / maximum)) if maximum > 0 else 0
+        bar.setUpdatesEnabled(False)
+        try:
+            bar.setRange(0, 100)
+            bar.setValue(max(0, min(100, shown)))
+        finally:
+            bar.setUpdatesEnabled(True)
+        bar.setFormat(text)
+
+    def _stopped_run_summary(self, wrapper=None):
         """The completion summary of a run stopped after it saved something:
         the wings it ran, marked cancelled. None when nothing was saved."""
-        wrapper = self.engine_wrapper
+        if wrapper is None:
+            wrapper = self.engine_wrapper
         wings = [w for w in (getattr(wrapper, '_wing_summaries', None) or [])
                  if isinstance(w, dict) and w.get('execution_id')]
         if not wings:
@@ -1659,9 +2485,18 @@ class ExecutionControlWidget(QWidget):
     
     def _resume_execution(self):
         """Resume paused execution."""
+        self._open_log()
+        plan = getattr(self, '_resume_plan', None)
+        if plan:
+            try:
+                self._resume_stopped_run(plan)
+            except Exception as e:
+                QMessageBox.critical(self, "Resume Failed", f"Failed to resume execution:\n{str(e)}")
+                self._switch_to_cancel_mode()
+            return
         try:
             # Check for paused executions in current output directory
-            output_dir = self.output_dir_input.text().strip()
+            output_dir = self._output_dir_text()
             if not output_dir:
                 QMessageBox.warning(self, "No Output Directory", 
                                   "Please select an output directory first.")
@@ -1712,14 +2547,26 @@ class ExecutionControlWidget(QWidget):
             execution_id = selected_execution['execution_id']
             progress = selected_execution.get('progress_details', {})
             
-            self._batched_log.append_text(f"\n[INFO] Resuming execution ID: {execution_id}")
-            self._batched_log.append_text(f" Progress: {progress.get('percentage_complete', 0):.1f}% complete")
-            self._batched_log.append_text(f" Existing matches: {selected_execution['total_matches']:,}")
+            self._batched_log.append_text(f"\n[INFO] Resuming paused execution ID: {execution_id} "
+                                          f"({progress.get('percentage_complete', 0):.1f}% complete when paused)")
+            self._batched_log.append_text(" Its wing runs again from its start; the paused partial run "
+                                          f"({selected_execution['total_matches']:,} matches) is kept, superseded")
             self._batched_log.flush() # Flush immediately for user feedback
             
-            # Switch back to cancel mode and start execution with resume parameter
+            # Switch back to cancel mode and run, in the paused run's group,
+            # the wings it did not finish, from their start: the paused
+            # partial run (and each wing's earlier rows there) is marked
+            # SUPERSEDED as its wing runs again, never left beside it; the
+            # wings it finished are not run again (D152-CEBAR3)
+            plan = self._resume_plan_from_database(db_path, execution_id, self._get_selected_wings())
+            if not self._plan_has_work(plan):
+                self._batched_log.append_text("[RESUME] Nothing to resume: every wing ticked finished "
+                                              "in that run")
+                self._batched_log.flush()
+                self._switch_to_cancel_mode()
+                return
             self._switch_to_cancel_mode()
-            self._start_execution(resume_execution_id=execution_id)
+            self._start_execution(resume_execution_id=execution_id, resume=plan)
             
         except Exception as e:
             QMessageBox.critical(self, "Resume Failed", f"Failed to resume execution:\n{str(e)}")
@@ -1732,10 +2579,12 @@ class ExecutionControlWidget(QWidget):
         self.cancel_btn.setIcon(CrowEyeIcons.play())
         restyle(self.cancel_btn, "primary")
         self.cancel_btn.setEnabled(True)
+        self._resume_offered = True
         self.cancel_btn.setToolTip("Resume paused execution from where it left off")
     
     def _switch_to_cancel_mode(self):
         """Switch resume button back to cancel mode with enhanced styling."""
+        self._resume_offered = False
         self.cancel_btn.setText("Cancel")
         restyle(self.cancel_btn, "danger")
         self.cancel_btn.setEnabled(False) # Will be enabled when execution starts
@@ -1743,6 +2592,7 @@ class ExecutionControlWidget(QWidget):
     
     def _switch_to_pausing_mode(self):
         """Switch button to pausing mode with animated styling."""
+        self._resume_offered = False
         self.cancel_btn.setText("Pausing...")
         restyle(self.cancel_btn, "warning")
         self.cancel_btn.setEnabled(False)
@@ -1750,6 +2600,7 @@ class ExecutionControlWidget(QWidget):
     
     def _switch_to_cancelling_mode(self):
         """Switch button to cancelling mode with animated styling (Requirement 8.3)."""
+        self._resume_offered = False
         self.cancel_btn.setText("Cancelling...")
         restyle(self.cancel_btn, "warning")
         self.cancel_btn.setEnabled(False)
@@ -1757,6 +2608,7 @@ class ExecutionControlWidget(QWidget):
     
     def _switch_to_executing_mode(self):
         """Switch button to executing mode with enhanced styling."""
+        self._resume_offered = False
         self.cancel_btn.setText("Cancel")
         restyle(self.cancel_btn, "danger")
         self.cancel_btn.setEnabled(True)
@@ -1776,8 +2628,17 @@ class ExecutionControlWidget(QWidget):
             
             # The run's place: wing N of M. The bar shows the whole run (see
             # _update_anchor_progress), so a new wing starts where the last one ended.
-            self._run_wing = (max(1, int(wing_index)), max(1, int(total_wings)))
-            self._advance_overall((self._run_wing[0] - 1) / self._run_wing[1])
+            #
+            # `wing_index` is the number of wings already done - 0 for
+            # "Executing Wing 1 of 3", M for "All wings executed" - which is
+            # also what the log line below shows. It was read as the 1-based
+            # wing being run, so wing 2 was placed on wing 1 (the bar stood
+            # still through it) and every later wing ran one behind
+            # (D152-CEBAR review).
+            total = max(1, int(total_wings))
+            done = min(max(0, int(wing_index)), total)
+            self._run_wing = (min(done + 1, total), total)
+            self._advance_overall(self._run_fraction(done + 1, total, 0.0))
             self.status_label.setText(status)
             # Use the improved _append_to_log method for consistent scrolling
             self._append_to_log(f"[{wing_index}/{total_wings}] {status}")
@@ -1785,17 +2646,57 @@ class ExecutionControlWidget(QWidget):
             logger.error(f"Error updating progress: {e}", exc_info=True)
             # Continue processing - don't crash the UI
     
-    def _update_phase_progress(self, done: int, total: int, label: str):
-        """The engine's current phase on the bar and the status line."""
+    def _update_phase_progress(self, done: int, total: int, label: str, wing_fraction: float = -1.0):
+        """The engine's current phase on the bar and the status line.
+
+        `wing_fraction` (0-1, or negative when unknown) is how far through the
+        whole wing this point of the phase is. Without it every phase was
+        taken as the whole wing, so reading the first feather carried the bar
+        to 97% and it stood there for the rest of the wing."""
+        if getattr(self, '_run_finished', False):
+            # a late phase event (queued as the run ended) never moves the
+            # bar the run's end has set
+            return
         try:
+            placed = wing_fraction is not None and wing_fraction >= 0
             if total > 0:
-                self._update_anchor_progress(done, total)
+                self._update_anchor_progress(done, total, wing_fraction if placed else None)
+            elif placed:
+                # A step that cannot count (D152-CEBAR3): placed by its time,
+                # `done` is the seconds it has run.
+                self._place_in_wing(wing_fraction, label)
+                self.status_label.setText(f"{label}: {int(done) // 60}:{int(done) % 60:02d} elapsed")
+                return
             pct = (done / total * 100.0) if total else 0.0
             self.status_label.setText(f"{label}: {done:,} / {total:,} ({pct:.0f}%)")
         except Exception as e:
             logger.error(f"Error showing phase progress: {e}", exc_info=True)
 
+    def _place_in_wing(self, wing_fraction, label):
+        """The bar at `wing_fraction` of the current wing, the step's name on it."""
+        wi, tw = getattr(self, '_run_wing', (1, 1))
+        in_wing = min(max(float(wing_fraction), 0.0), 1.0)
+        self._advance_overall(self._run_fraction(wi, tw, 0.97 * in_wing))
+        base = (f"Wing {wi} of {tw} - " if tw > 1 else "") + str(label)
+        if self._heartbeat is not None:
+            self._heartbeat.set_base_format(base)
+        else:
+            self.progress_bar.setFormat(base)
+
     _OVERALL_SCALE = 1000
+
+    def _run_fraction(self, wing, total_wings, in_wing):
+        """How far through the run (0-1) a point `in_wing` (0-1) of wing
+        `wing` (1-based; total_wings + 1 is the run's end) is: by the wings'
+        shares of the bar (_wing_bar_weights), else equal shares."""
+        total = max(1, int(total_wings))
+        weights = getattr(self, '_wing_weights', None)
+        in_wing = min(max(float(in_wing), 0.0), 1.0)
+        if not weights or len(weights) != total:
+            return min(1.0, ((wing - 1) + in_wing) / total)
+        done = max(0, min(int(wing) - 1, total))
+        here = weights[done] if done < total else 0.0
+        return min(1.0, sum(weights[:done]) + here * in_wing)
 
     def _advance_overall(self, fraction):
         """Move the run's bar forward to `fraction` of the whole run (0-1); never back."""
@@ -1816,11 +2717,13 @@ class ExecutionControlWidget(QWidget):
         except Exception as e:
             logger.error(f"Error moving the run's progress bar: {e}", exc_info=True)
 
-    def _update_anchor_progress(self, anchor_index: int, total_anchors: int):
+    def _update_anchor_progress(self, anchor_index: int, total_anchors: int, wing_fraction=None):
         """
         Update progress bar based on anchor processing.
         Shows actual progress with percentage and lets the heartbeat animate
         a spinner suffix between events so the bar never appears frozen.
+        `wing_fraction`, when the engine gives it, places the bar within the
+        wing; the counts and percentage in the text stay the phase's own.
         """
         try:
             # Validate inputs
@@ -1836,7 +2739,8 @@ class ExecutionControlWidget(QWidget):
                 # backwards; the phase and its counts are in the text.
                 wi, tw = getattr(self, '_run_wing', (1, 1))
                 frac = min(max(anchor_index / total_anchors, 0.0), 1.0)
-                self._advance_overall(((wi - 1) + 0.97 * frac) / tw)
+                in_wing = frac if wing_fraction is None else min(max(float(wing_fraction), 0.0), 1.0)
+                self._advance_overall(self._run_fraction(wi, tw, 0.97 * in_wing))
 
                 percentage = frac * 100
                 base = (f"Wing {wi} of {tw} - " if tw > 1 else "") + \
@@ -1870,9 +2774,22 @@ class ExecutionControlWidget(QWidget):
             total_wings = summary.get('total_wings', 1)
             total_matches = summary.get('total_matches', 0)
             
-            # Log wing completion
-            self._batched_log.append_text(f"\n[OK] Wing {wing_index}/{total_wings} completed: {wing_name}")
-            self._batched_log.append_text(f" Matches found: {total_matches}")
+            # The wing's one line (D152-CEBAR3): a stopped wing read "Wing
+            # completed", three times over (this, the wrapper's own line and
+            # the main window's print).
+            failed = [f for f in summary.get('failed_wings') or [] if isinstance(f, dict)]
+            if failed:
+                self._batched_log.append_text(
+                    f"\n[FAIL] Wing {wing_index}/{total_wings} failed: {wing_name} - "
+                    f"{failed[0].get('error') or 'failed'} ({total_matches or 0:,} matches saved, marked FAILED)")
+            elif summary.get('cancelled'):
+                self._batched_log.append_text(
+                    f"\n[STOPPED] Wing {wing_index}/{total_wings} stopped: {wing_name} - "
+                    f"cancelled, partial results saved ({total_matches or 0:,} matches)")
+            else:
+                self._batched_log.append_text(
+                    f"\n[OK] Wing {wing_index}/{total_wings} completed: {wing_name} - "
+                    f"{total_matches or 0:,} matches")
             self._batched_log.flush() # Flush immediately for user feedback
             
             # Emit signal for parent widget to create separate result tab
@@ -1881,8 +2798,105 @@ class ExecutionControlWidget(QWidget):
             logger.error(f"Error handling wing completion: {e}", exc_info=True)
             # Continue processing - don't crash the UI
     
+    @staticmethod
+    def _wings_ran(summary):
+        """The wings a run actually ran: its wing summaries (the wrapper
+        leaves out a wing the engine did not run), else its count."""
+        ran = summary.get('wing_summaries')
+        if isinstance(ran, list):
+            return len(ran)
+        try:
+            return int(summary.get('total_wings_executed') or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _skipped_wing_names(summary):
+        names = []
+        for skip in summary.get('skipped_wings') or []:
+            if not isinstance(skip, dict):
+                continue
+            name = str(skip.get('wing_name') or skip.get('wing_id') or 'unnamed wing')
+            if name not in names:
+                names.append(name)
+        return names
+
+    def _final_run_line(self, summary, stopped=False, saved=True, failed=None):
+        """'Completed: 11,785 matches across 1 wing(s) in 39 min 36 s', or
+        'Stopped: ... saved across ...' for a stopped run, or 'Stopped:
+        nothing saved after ...' when it saved nothing. The wings counted are
+        those that ran; the ones not run are named after them."""
+        try:
+            matches = int(summary.get('total_matches_all_wings') or 0)
+        except (TypeError, ValueError):
+            matches = 0
+        wings = self._wings_ran(summary)
+        skipped = self._skipped_wing_names(summary)
+        not_run = f"; not run: {', '.join(skipped)}" if skipped else ""
+        started = getattr(self, '_run_started_at', None)
+        if started is not None:
+            seconds = time.monotonic() - started
+        else:
+            try:
+                seconds = sum(float(t or 0) for t in summary.get('execution_times') or [])
+            except (TypeError, ValueError):
+                seconds = 0.0
+        took = _format_run_time(seconds)
+        if stopped and not saved:
+            return f"Stopped: nothing saved after {took}"
+        if stopped:
+            return f"Stopped: {matches:,} matches saved across {wings} wing(s) in {took}{not_run}"
+        if failed:
+            names = ", ".join(str(f.get('wing_name') or f.get('wing_id') or 'a wing') for f in failed)
+            return f"Failed: {matches:,} matches saved across {wings} wing(s) in {took}; failed: {names}{not_run}"
+        return f"Completed: {matches:,} matches across {wings} wing(s) in {took}{not_run}"
+
+    def _seal_batched_log(self):
+        """The Execution log's writer keeps the seal too: once the run's last
+        line is written, a line sent to it - a wing's line posted late, the
+        stop's own lines - goes to the app log (the review's F2). A new run,
+        a resume, a pipeline or results load opens the log again."""
+        log = self._batched_log
+        if log is None or getattr(log, '_crow_eye_sealed_writer', False):
+            return
+        write = log.append_text
+
+        def append_text(text, *args, **kwargs):
+            if getattr(self, '_log_sealed', False):
+                logger.info("[after the run] %s", text)
+                return None
+            return write(text, *args, **kwargs)
+
+        log.append_text = append_text
+        log._crow_eye_sealed_writer = True
+
+    def _open_log(self):
+        """Lines written from now on belong in the Execution log again."""
+        self._log_sealed = False
+
+    def _run_log_takes(self, text, level=logging.INFO):
+        """Whether a line printed to stdout (or sent by the run) belongs in the
+        Execution log. A debug-level line never does: the app log at debug
+        level. Nor does anything after the run's last line ("Completed: ..."):
+        the app log, so that line stays the last (D152-CEBAR3)."""
+        if _is_debug_line(text):
+            logger.debug(text)
+            return False
+        if getattr(self, '_log_sealed', False):
+            logger.log(level, "[after the run] %s", text)
+            return False
+        return True
+
+    def _on_run_log(self, text):
+        """The run's log lines (the worker's log_message) into the log."""
+        if self._run_log_takes(text):
+            self._batched_log.append_text(text)
+
     def _on_execution_completed(self, summary: dict):
         """Handle execution completion - all wings finished"""
+        # What the run queued last ("[3/3] All wings executed successfully")
+        # reaches the log before the timer stops and cleanup empties the queue.
+        self._drain_event_queue()
         try:
             # Stop the value-interpolation animation before we slam to 100;
             # otherwise the in-flight animation can fight the final setValue.
@@ -1902,23 +2916,54 @@ class ExecutionControlWidget(QWidget):
                 summary = {} # Use empty dict as fallback
             
             stopped = bool(summary.get('cancelled'))
+            # a wing that failed inside the engine: the run reads failed - its
+            # log, status and Resume - while what it saved still opens
+            failed = [] if stopped else [f for f in summary.get('failed_wings') or [] if isinstance(f, dict)]
+            self._run_finished = True
+            self._run_end = 'stopped' if stopped else ('failed' if failed else 'completed')
+            self._run_ended_itself = True
 
-            # Set to determinate mode and show complete
+            # Set to determinate mode: full for a run that ended; a stopped
+            # or failed run's bar stays where the run got to (the build #6
+            # test: a Stop in Wing 1 of 11 filled the bar)
             if self._progress_anim.state() == self._progress_anim.Running:
                 self._progress_anim.stop()
-            self.progress_bar.setMaximum(100)
-            self.progress_bar.setValue(100)
-            self.progress_bar.setFormat("Stopped" if stopped else "Complete")
+            reached = 100
+            if stopped or failed:
+                try:
+                    top = max(1, int(self.progress_bar.maximum()))
+                    reached = max(0, min(100, int(round(100.0 * self.progress_bar.value() / top))))
+                except (TypeError, ValueError, ZeroDivisionError):
+                    reached = 0
+            # Back from the run's 0-1000 scale to 0-100 in one frame: QProgressBar
+            # resets (and repaints, synchronously) a value left outside its new
+            # range, which flashed an empty bar between 97% and 100%.
+            self.progress_bar.setUpdatesEnabled(False)
+            try:
+                self.progress_bar.setMaximum(100)
+                self.progress_bar.setValue(reached)
+            finally:
+                self.progress_bar.setUpdatesEnabled(True)
+            self.progress_bar.setFormat("Stopped" if stopped else ("Failed" if failed else "Complete"))
+            if stopped or failed:
+                self._set_bar_animated(False)       # still: the run is not working
             skipped = summary.get('skipped_wings') or []
             if stopped:
-                apply_status_to_label(self.status_label, "WARN",
-                                      "Stopped - the saved results are loading, marked CANCELLED")
+                end = ("WARN", "Stopped - the saved results are loading, marked CANCELLED")
+            elif failed:
+                names = ", ".join(str(f.get('wing_name') or f.get('wing_id') or 'a wing') for f in failed)
+                end = ("ERROR", f"Execution failed: {names} failed - the saved results are loading")
             elif skipped:
                 more = f" (+{len(skipped) - 1} more, see log)" if len(skipped) > 1 else ""
-                apply_status_to_label(self.status_label, "WARN",
-                                      f"{skipped[0].get('reason', '')}{more}")
+                end = ("WARN", f"{skipped[0].get('reason', '')}{more}")
+            elif summary.get('error_logged'):
+                # every wing saved, then the run raised: complete, and the
+                # status says the error is in the log
+                end = ("WARN", "All wings executed - an error after the last wing is in the log")
             else:
-                apply_status_to_label(self.status_label, "OK", "All wings executed successfully")
+                end = ("OK", "All wings executed successfully")
+            apply_status_to_label(self.status_label, *end)
+            self._run_end_status = end
             
             # Reset button to default state
             self._switch_to_cancel_mode()
@@ -1926,13 +2971,27 @@ class ExecutionControlWidget(QWidget):
             # Log summary using batched log (Task 5)
             if self._batched_log:
                 self._batched_log.append_text("\n" + "=" * 60)
-                self._batched_log.append_text("ALL WINGS EXECUTION COMPLETE")
+                # a Stop is the analyst's, not the run completing
+                self._batched_log.append_text("EXECUTION FAILED" if failed else (
+                    "RUN STOPPED" if stopped else "ALL WINGS EXECUTION COMPLETE"))
                 self._batched_log.append_text("=" * 60)
+                for f in failed:
+                    self._batched_log.append_text(f"[FAIL] {f.get('wing_name') or f.get('wing_id')}: "
+                                                  f"{f.get('error') or 'failed'}")
                 self._batched_log.append_text(f"Pipeline: {summary.get('pipeline_name', 'Unknown')}")
-                self._batched_log.append_text(f"Total Wings Executed: {summary.get('total_wings_executed', 0)}")
+                self._batched_log.append_text(
+                    f"{'Wings saved' if stopped else 'Total Wings Executed'}: {self._wings_ran(summary)}")
                 for skip in summary.get('skipped_wings') or []:
                     self._batched_log.append_text(f"[WARN] Not run: {skip.get('reason', '')}")
+                # The run's last line (D152-CEBAR3), and it stays the last:
+                # what is printed after it (the results loading) goes to the
+                # app log, not here (_run_log_takes).
+                self._batched_log.append_text(self._final_run_line(summary, stopped, failed=failed))
                 self._batched_log.flush() # Force immediate display
+            self._log_sealed = True
+            if failed:
+                # Resume runs the failed wings again (and any not reached)
+                self._offer_resume_after_failure()
             
             # Show the completion notice WITHOUT blocking, then start the
             # results loading.
@@ -1950,11 +3009,18 @@ class ExecutionControlWidget(QWidget):
             # reference destroys the window.
             self._completion_box = QMessageBox(self)
             self._completion_box.setIcon(QMessageBox.Information)
-            if stopped:
+            if failed:
+                self._completion_box.setIcon(QMessageBox.Warning)
+                self._completion_box.setWindowTitle("Execution Failed")
+                self._completion_box.setText(
+                    f"Wing(s) failed: {', '.join(str(f.get('wing_name') or '') for f in failed)}.\n\n"
+                    f"What the run saved is loading into the results; a failed wing is marked FAILED. "
+                    f"Resume runs it again.")
+            elif stopped:
                 self._completion_box.setWindowTitle("Execution Stopped")
                 self._completion_box.setText(
                     f"The run was stopped.\n\n"
-                    f"Wings saved: {summary.get('total_wings_executed', 0)}\n\n"
+                    f"Wings saved: {self._wings_ran(summary)}\n\n"
                     f"What it saved is loading into the results, marked CANCELLED. "
                     f"Resume continues the run."
                 )
@@ -1962,7 +3028,7 @@ class ExecutionControlWidget(QWidget):
                 self._completion_box.setWindowTitle("Execution Complete")
                 self._completion_box.setText(
                     f"All wings executed successfully!\n\n"
-                    f"Total Wings: {summary.get('total_wings_executed', 0)}\n\n"
+                    f"Total Wings: {self._wings_ran(summary)}\n\n"
                     f"Results are loading into their tabs."
                 )
             self._completion_box.setStandardButtons(QMessageBox.Ok)
@@ -1987,6 +3053,7 @@ class ExecutionControlWidget(QWidget):
 
     def _on_execution_failed(self, error_message: str):
         """Handle execution failure"""
+        self._drain_event_queue()   # the wing it failed in is still shown first
         # Stop processing timer and heartbeat (Task 6)
         if self._processing_timer.isActive():
             self._processing_timer.stop()
@@ -1995,8 +3062,14 @@ class ExecutionControlWidget(QWidget):
             self._heartbeat.stop()
         if self._progress_anim.state() == self._progress_anim.Running:
             self._progress_anim.stop()
-        
+        # where the run got to, marked Failed - not left on its last wing's
+        # text, nor filled
+        self._show_bar_stopped("Failed")
+
         apply_status_to_label(self.status_label, "ERROR", "Execution failed")
+        self._run_finished = True
+        self._run_end = 'failed'
+        self._run_end_status = ("ERROR", "Execution failed")
         
         # Reset button to default state
         self._switch_to_cancel_mode()
@@ -2008,6 +3081,14 @@ class ExecutionControlWidget(QWidget):
             self._batched_log.append_text("=" * 60)
             self._batched_log.append_text(f"Error: {error_message}")
             self._batched_log.flush() # Force immediate display
+
+        # A run that failed (not at a Stop, which offers its own): Resume is
+        # offered with what it got through. The wing it failed in kept its
+        # earlier partial run - superseded only once a rerun saves.
+        if self._offer_resume_after_failure(completed_if_nothing_left=True,
+                                            error=error_message) == 'completed':
+            # every wing had saved: the run's end is its completion
+            return
         
         QMessageBox.critical(
             self,
@@ -2015,8 +3096,96 @@ class ExecutionControlWidget(QWidget):
             f"Correlation execution failed:\n\n{error_message}"
         )
     
+    @staticmethod
+    def _plan_has_work(plan):
+        """True when a Resume of the plan has a wing to run."""
+        if not plan:
+            return False
+        wings = plan.get('wing_configs')
+        if not wings:
+            return True                                    # the database-only Resume
+        done = {d.get('position') for d in plan.get('done') or [] if isinstance(d, dict)}
+        return any(i not in done for i in range(1, len(wings) + 1))
+
+    def _offer_resume_after_failure(self, completed_if_nothing_left=False, error=None):
+        """After a run that failed - a wing failed inside the engine, or the
+        run raised - Resume is offered when it has a wing to run. When every
+        wing had finished (it failed after the last one saved), there is
+        nothing to resume: the run is complete and its results open."""
+        wrapper = self.engine_wrapper
+        if wrapper is None or getattr(wrapper, '_cancelled', False):
+            return
+        plan = self._resume_plan_from(wrapper)
+        if plan is None:
+            return
+        if self._plan_has_work(plan):
+            self._resume_plan = plan
+            self._switch_to_resume_mode()
+            if self._batched_log and not getattr(self, '_log_sealed', False):
+                self._batched_log.append_text("Resume is offered: the wings not finished run from their start")
+                self._batched_log.flush()
+            return
+        if completed_if_nothing_left:
+            self._log_sealed = False
+            self._on_execution_completed(self._completion_from(wrapper, error=error))
+            return 'completed'
+
+    @staticmethod
+    def _completion_from(wrapper, error=None):
+        """The completion summary of a run whose wings all saved, from its
+        wrapper's wing summaries (as the worker sends it); `error`, what the
+        run raised after them, is named in its status."""
+        wings = [w for w in (getattr(wrapper, '_wing_summaries', None) or []) if isinstance(w, dict)]
+        ran = [w for w in wings if not (w.get('skipped_wings') and not w.get('wings_executed'))]
+        last = ran[-1] if ran else (wings[-1] if wings else {})
+        return {
+            'pipeline_name': getattr(getattr(wrapper, 'pipeline_config', None), 'pipeline_name', None),
+            'total_wings_executed': len(wings),
+            'total_matches_all_wings': sum(w.get('total_matches', 0) or 0 for w in wings),
+            'execution_times': [w.get('execution_time', 0) for w in wings],
+            'wing_summaries': ran,
+            'skipped_wings': [s for w in wings for s in (w.get('skipped_wings') or [])],
+            'execution_complete': True,
+            'execution_id': last.get('execution_id'),
+            'database_path': last.get('database_path'),
+            'engine_type': last.get('engine_type', 'identity_based'),
+            'run_group_id': getattr(getattr(wrapper, 'pipeline_config', None), 'run_group_id', None),
+            'error_logged': str(error) if error else None,
+        }
+
+    def _restore_switch_interval(self):
+        """Put back the switch interval the run started with, if it is still
+        the run's (_RUN_SWITCH_INTERVAL_S). The worker restores it itself when
+        it ends; a worker killed by terminate() after CANCEL_WAIT_SECONDS never
+        runs that, which left the whole session at 1 ms."""
+        before = getattr(self, '_switch_interval_before', None)
+        self._switch_interval_before = None
+        if before is None:
+            return
+        try:
+            if abs(sys.getswitchinterval() - _RUN_SWITCH_INTERVAL_S) < 1e-9:
+                sys.setswitchinterval(before)
+        except (ValueError, TypeError):
+            pass
+
+    def _restore_gc(self):
+        """Turn the cyclic garbage collector back on if it was on when the
+        run started. The identity engine turns it off for each wing and puts
+        it back in a finally; a worker killed by terminate() after
+        CANCEL_WAIT_SECONDS never runs that, which left the collector off for
+        the rest of the session (D152-FREEZE)."""
+        before = getattr(self, '_gc_enabled_before', None)
+        self._gc_enabled_before = None
+        if before and not gc.isenabled():
+            gc.enable()
+
     def _cleanup_thread(self):
         """Cleanup worker thread"""
+        self._restore_switch_interval()
+        self._restore_gc()
+        # the run has ended: a step it left ticking (a failed or killed run)
+        # moves the bar no more
+        _halt_step_tickers()
         # Stop processing timer and heartbeat (Task 5)
         if self._processing_timer.isActive():
             self._processing_timer.stop()
@@ -2030,6 +3199,13 @@ class ExecutionControlWidget(QWidget):
         if self._trimming_timer.isActive():
             self._trimming_timer.stop()
         
+        # The run's last progress events are applied before the queue is
+        # emptied - at a Stop, the worker's finished signal runs this before
+        # the stop drains the queue (the re-review's low note). Not after the
+        # run's end: completion has already drained it and set the bar to its
+        # end, which a late event must not move.
+        if not getattr(self, '_run_finished', False):
+            self._drain_event_queue()
         # Clear event queue (Task 5)
         self._event_queue.clear()
         
@@ -2047,7 +3223,7 @@ class ExecutionControlWidget(QWidget):
         self.execute_btn.setText("RUN")
         
         # Reset cancel button to default state if not already in resume mode
-        if not self.cancel_btn.text().startswith("Resume"):
+        if not getattr(self, '_resume_offered', False):
             self._switch_to_cancel_mode()
         
         if self.worker_thread:
@@ -2063,6 +3239,8 @@ class ExecutionControlWidget(QWidget):
         Clean up resources after cancellation and re-enable controls (Requirement 8.5).
         This is called immediately after cancellation to ensure UI is responsive.
         """
+        self._restore_switch_interval()
+        self._restore_gc()
         # Stop all timers
         if self._processing_timer.isActive():
             self._processing_timer.stop()
@@ -2112,12 +3290,28 @@ class ExecutionControlWidget(QWidget):
             logger.error(f"Error queuing progress event: {e}", exc_info=True)
             # Continue processing - don't let one bad event break everything
     
-    def _process_event_queue(self):
+    def _drain_event_queue(self):
+        """Apply every progress event still queued, now, ignoring the throttle.
+
+        The run's last events - "[3/3] All wings executed successfully" above
+        all - are queued a few ms before the run ends. Completion, failure and
+        Stop then stop _processing_timer and empty the queue, so they were
+        never shown. Each of those paths drains the queue first."""
+        try:
+            for _ in range(1000):                   # 30 a batch; never loops forever
+                if self._event_queue.size() <= 0:
+                    break
+                self._process_event_queue(force=True)
+        except Exception as e:
+            logger.error(f"Error draining the progress event queue: {e}", exc_info=True)
+
+    def _process_event_queue(self, force=False):
         """
         Process batched events from queue.
-        
+
         This method is called by the processing timer to handle queued progress
         events in batches, applying throttling to limit UI update frequency.
+        force=True skips the throttle (_drain_event_queue).
         """
         try:
             queue_size = self._event_queue.size()
@@ -2129,9 +3323,9 @@ class ExecutionControlWidget(QWidget):
             # Adaptive throttling based on queue size
             interval = self._progress_throttler.get_adaptive_interval(queue_size)
             
-            if not self._progress_throttler.should_update():
+            if not force and not self._progress_throttler.should_update():
                 return
-            
+
             # Process up to 30 events per iteration (reduced from 50 to minimize UI blocking even further)
             events = self._event_queue.dequeue_batch(max_count=30)
             
@@ -2139,12 +3333,21 @@ class ExecutionControlWidget(QWidget):
                 # The most recent event of EACH kind: a wing-status event and
                 # an anchor event arriving in the same batch used to keep only
                 # the last one, so "Executing Wing 1 of 3" never showed.
+                #
+                # In arrival order, though: an anchor event queued BEFORE the
+                # batch's latest wing status belongs to the wing before it -
+                # applied after the status, wing N's final 1/1 put the bar at
+                # 97% of wing N+1 (D152-CEBAR review). Those are dropped; the
+                # status already places the bar where that wing ended.
                 latest = {}
                 for event in events:
                     if not isinstance(event, dict) or 'args' not in event:
                         logger.error(f"Invalid progress event: {event!r}")
                         continue
-                    latest[len(event.get('args', ()))] = event.get('args', ())
+                    args = event.get('args', ())
+                    if len(args) == 3:
+                        latest.pop(2, None)
+                    latest[len(args)] = args
                 for size in (3, 2):
                     args = latest.get(size)
                     if args is None:
@@ -2186,6 +3389,8 @@ class ExecutionControlWidget(QWidget):
         """
         # Skip empty or whitespace-only messages to prevent empty lines
         if message and message.strip():
+            if not self._run_log_takes(message):
+                return
             # Store message in memory-bounded buffer (Task 12)
             if hasattr(self, '_progress_message_buffer'):
                 self._progress_message_buffer.add_message(message)
@@ -2232,7 +3437,8 @@ class ExecutionControlWidget(QWidget):
     
     def _load_last_results(self):
         """Load results from database using enhanced loader dialog with robust error handling."""
-        output_dir = self.output_dir_input.text().strip()
+        self._open_log()
+        output_dir = self._output_dir_text()
         
         if not output_dir:
             QMessageBox.warning(
@@ -2537,6 +3743,8 @@ class ExecutionControlWidget(QWidget):
     
     def _on_engine_changed(self, index: int):
         """Handle engine selection change with integration features"""
+        # a stopped run's Resume belongs to the engine it ran on
+        self._drop_resume_plan()
         engine_type = self.engine_combo.itemData(index)
         
         # Update description and recommendations
@@ -2999,7 +4207,11 @@ class ExecutionControlWidget(QWidget):
         # This prevents duplicate output in the terminal
         self.stdout_redirector = OutputRedirector(self.log_output, None)
         self.stderr_redirector = OutputRedirector(self.log_output, None)
-        
+        # Debug lines and lines after the run's last one go to the app log
+        # (D152-CEBAR3)
+        self.stdout_redirector.gate = self._run_log_takes
+        self.stderr_redirector.gate = lambda text: self._run_log_takes(text, logging.WARNING)
+
         # Keep strong references to prevent garbage collection
         self.stdout_redirector.setParent(self)
         self.stderr_redirector.setParent(self)

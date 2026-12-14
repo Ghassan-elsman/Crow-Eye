@@ -49,6 +49,8 @@ export default function OverviewPanel({ overview, loading, onOpenProgram, onOpen
         <Tile v={fmtInt(t.pages)} l="browser / screen" />
         <Tile v={fmtInt(counts.ai_agent_file_versions)} l="saved file copies" />
         <Tile v={fmtInt(counts.ai_agent_processes)} l="processes" />
+        <Tile v={fmtInt(counts.ai_agent_memory)} l="instruction / memory files" />
+        <Tile v={fmtInt(counts.ai_agent_automations)} l="automations" />
         <Tile v={fmtInt(t.days)} l="active days" />
       </div>
 

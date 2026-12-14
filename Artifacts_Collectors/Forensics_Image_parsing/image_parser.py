@@ -393,7 +393,7 @@ class ImageParser:
                 f"The file appears to be {detected_format} format, but cannot be opened.\n\n"
                 f"Suggested actions:\n"
                 f"- Verify the file is not corrupted\n"
-                f"- Check if required libraries are installed (dissect.target)\n"
+                f"- Check if required libraries are installed (pyewf, pyvhdi, pyvmdk, pyfsntfs)\n"
                 f"- Try using forensic image verification tools\n"
                 f"- Check file permissions and accessibility"
             )

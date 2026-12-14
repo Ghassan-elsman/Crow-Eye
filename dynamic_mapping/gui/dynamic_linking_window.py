@@ -501,7 +501,8 @@ class DynamicLinkingWindow(QDialog):
             for db in dbs:
                 db_path = os.path.join(artifacts_dir, db)
                 try:
-                    conn = sqlite3.connect(db_path)
+                    from utils import evidence_db   # read-only (D152-PERF2)
+                    conn = evidence_db.connect(db_path)
                     cursor = conn.cursor()
                     cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
                     tables = {}
@@ -710,7 +711,8 @@ class DynamicLinkingWindow(QDialog):
                 db_path = os.path.join(artifacts_dir, val_db)
                 loading.add_log_message(f"Extracting from {val_db} > {val_table}")
                 
-                conn = sqlite3.connect(db_path)
+                from utils import evidence_db   # read-only (D152-PERF2)
+                conn = evidence_db.connect(db_path)
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
                 cursor.execute(f'SELECT "{val_col}", "{key_col}" FROM "{val_table}"')

@@ -7,7 +7,8 @@ import DateDropdown from './DateDropdown.jsx'
 import { IconDatabase } from './Icons.jsx'
 import InsightPanel from './InsightPanel.jsx'
 import AppDetailPanel from './AppDetailPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 
 
 const INSIGHT_TITLE = {
@@ -24,7 +25,6 @@ export default function App() {
   // A failed bridge call used to be swallowed by a .catch() that
   // substituted empty data, so "the query failed" and "this case has
   // no data" looked identical on screen.
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -32,7 +32,6 @@ export default function App() {
   const [draft, setDraft] = useState('')
 
   const [heatmaps, setHeatmaps] = useState(null)
-  const [heatLoading, setHeatLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [overviewLoading, setOverviewLoading] = useState(true)
 
@@ -49,37 +48,66 @@ export default function App() {
   const [appDetailLoading, setAppDetailLoading] = useState(false)
   const [openInsight, setOpenInsight] = useState(null)
 
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && heatmaps))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
+
   const debounce = useRef(null)
   const filterArgs = useMemo(() => ({ terms, mode, ...range }), [terms, mode, range])
   const activeDays = useMemo(
     () => new Set((heatmaps?.combined || []).filter(d => d.value > 0).map(d => d.day)),
     [heatmaps])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getSrumBounds').then((b) => {
       setBounds(b)
       if (b?.minDate) setRange({ start: b.minDate, end: b.maxDate })
-    }).catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+    }).catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(end)
+  }, [reloadKey])
 
   // heatmaps + overview reload on filter change
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setHeatLoading(false); setOverviewLoading(false); return }
+    if (bounds && !bounds.hasData) { setOverviewLoading(false); return }
     // Wait for bounds: they set the range, and loading before them read
     // the whole case once for nothing and then again for the range.
     if (!bounds) return
-    setHeatLoading(true); setOverviewLoading(true)
+    const endHeat = begin('heatmaps')
+    const endOverview = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedDay) firstDay.current = begin('day')
+    let fired = false
+    setOverviewLoading(true)
     setLoadErr('')
     setLoadMsg('Re-reading the case for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
+      fired = true
       latest('getSrumHeatmaps', JSON.stringify({ ...filterArgs }))
-        .then(setHeatmaps).catch((e) => { setHeatmaps({ providers: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setHeatLoading(false))
+        .then(setHeatmaps).catch((e) => { setHeatmaps({ providers: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(endHeat)
       latest('getSrumOverview', JSON.stringify({ ...filterArgs }))
-        .then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setOverviewLoading(false))
+        .then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => { setOverviewLoading(false); endOverview() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endHeat(); endOverview() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   // Open on the most recent activity: the last cell that carries anything.
   // The strip scrolls to its recent end, so a selection from years back would
@@ -88,19 +116,22 @@ export default function App() {
     if (!heatmaps || selectedDay) return
     const latest = [...(heatmaps.combined || [])].reverse().find(d => d.value > 0) || (heatmaps.combined || [])[(heatmaps.combined || []).length - 1]
     if (latest) setSelectedDay(latest.day)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [heatmaps])
 
   // day detail + day activity when the selected day or filters change
   useEffect(() => {
     if (!selectedDay) { setCompanion(null); setDayActivity(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setDayLoading(true)
     setLoadMsg('Loading the selected period…')
     Promise.all([
       latest('getSrumDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setCompanion),
       latest('getSrumDayActivity', JSON.stringify({ day: selectedDay, topN: 40, ...filterArgs })).then(setDayActivity),
     ]).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed'))
-      .finally(() => setDayLoading(false))
-  }, [selectedDay, filterArgs])
+      .finally(() => { setDayLoading(false); end() })
+  }, [selectedDay, filterArgs, reloadKey])
 
   // App modal, scoped to whatever period opened it.
   //
@@ -114,9 +145,9 @@ export default function App() {
     const scope = appRange || { start: selectedDay, end: selectedDay }
     latest('getSrumAppDetail', JSON.stringify({ app: selectedApp, ...scope, terms, mode }))
       .then(setAppDetail)
-      .catch((e) => { setAppDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
+      .catch((e) => { setAppDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry) })
       .finally(() => setAppDetailLoading(false))
-  }, [selectedApp, appRange, selectedDay, terms, mode])
+  }, [selectedApp, appRange, selectedDay, terms, mode, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -137,20 +168,13 @@ export default function App() {
     )
   }
 
-  // One polished loading screen for the whole initial load — until bounds AND the
-  // first heat-maps are in — instead of flashing a half-built dashboard.
-  if (bounds === null || !heatmaps) {
+  // One polished loading screen for the whole initial load — until bounds, the
+  // first heat-maps and the default day are in — instead of flashing a
+  // half-built dashboard. If the bounds fail it says so, with Retry.
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand">
-            <span className="brand-mark">SRUM</span>
-            <span className="brand-title">activity</span>
-          </div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Reading SRUM providers…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['SRUM', 'activity']} message="Reading SRUM providers…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
 
@@ -183,7 +207,7 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={heatLoading || overviewLoading || dayLoading} error={loadErr}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
           brand={['SRUM', 'activity']}
           message={loadMsg} />
         <div className="dash-left">

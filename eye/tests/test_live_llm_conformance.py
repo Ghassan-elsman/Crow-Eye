@@ -452,7 +452,7 @@ class LiveConformanceContract:
         history = [
             {"role": "user", "content": "The case number is CASE-88231."},
             {"role": "assistant", "content": "Noted, CASE-88231."},
-            {"role": "user", "content": "The examiner is Ghassan."},
+            {"role": "user", "content": "The examiner is Dana."},
             {"role": "assistant", "content": "Noted."},
         ]
         resp = self.router.generate(

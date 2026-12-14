@@ -23,6 +23,30 @@ from .data_structures import Identity, Anchor, EvidenceRow, CorrelationResults, 
 from .cancellation_support import EnhancedCancellationManager
 from .semantic_rule_evaluator import SemanticRuleEvaluator
 
+
+# normalize_identity_name's suffixes, in the order it tries them, compiled
+# once: re.search() with a pattern string looked each one up in re's cache
+# for every row - a tenth of a 5.6M-row feather's read (D152-CEBAR4)
+_NAME_SUFFIX_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    # Pattern 1: Date suffix (DD.MM.YYYY, YYYY-MM-DD, DD-MM-YYYY, YYYYMMDD)
+    r'[-_]?\d{2}\.\d{2}\.\d{4}$',
+    r'[-_]?\d{4}-\d{2}-\d{2}$',
+    r'[-_]?\d{2}-\d{2}-\d{4}$',
+    r'[-_]?\d{8}$',
+    # Pattern 2: Version suffix (v1.0, v2.3.1, _v1, Build 20240613)
+    r'[-_]?v?\d+\.\d+(\.\d+)?$',
+    r'[-_]v\d+$',
+    r'\s+Build\s+\d+$',
+    # Pattern 3: Number suffix (_1, _2, (1), (2), - Copy, - Copy (2))
+    r'[-_]\d+$',
+    r'\s*\(\d+\)$',
+    r'\s*-\s*Copy(\s*\(\d+\))?$',
+    # Pattern 4: x64, x86 suffixes
+    r'\s+x64$',
+    r'\s+x86$',
+))
+_RE_SPACES = re.compile(r'\s+')
+
 # Used 142 times in this module and never defined: every debug_mode path and
 # the legacy methods raised NameError.
 logger = logging.getLogger(__name__)
@@ -524,45 +548,13 @@ class IdentityCorrelationEngine:
         """
         if not name:
             return name, ""
-        
-        import re
-        
-        # Pattern 1: Date suffix (DD.MM.YYYY, YYYY-MM-DD, YYYYMMDD, DD-MM-YYYY)
-        date_patterns = [
-            r'[-_]?\d{2}\.\d{2}\.\d{4}$', # 23.09.2024, _23.09.2024
-            r'[-_]?\d{4}-\d{2}-\d{2}$', # 2024-09-23, _2024-09-23
-            r'[-_]?\d{2}-\d{2}-\d{4}$', # 23-09-2024, _23-09-2024
-            r'[-_]?\d{8}$', # 20240923, _20240923
-        ]
-        
-        # Pattern 2: Version suffix (v1.0, v2.3.1, _v1, Build 20240613)
-        version_patterns = [
-            r'[-_]?v?\d+\.\d+(\.\d+)?$', # v1.0, v2.3.1, 1.0, _1.0
-            r'[-_]v\d+$', # _v1, -v2
-            r'\s+Build\s+\d+$', # Build 20240613
-        ]
-        
-        # Pattern 3: Number suffix (_1, _2, (1), (2), - Copy, - Copy (2))
-        number_patterns = [
-            r'[-_]\d+$', # _1, -2
-            r'\s*\(\d+\)$', # (1), (2), " (1)"
-            r'\s*-\s*Copy(\s*\(\d+\))?$', # - Copy, - Copy (2)
-        ]
-        
-        # Pattern 4: x64, x86 suffixes
-        arch_patterns = [
-            r'\s+x64$', # x64
-            r'\s+x86$', # x86
-        ]
-        
-        # Try each pattern in order
-        all_patterns = date_patterns + version_patterns + number_patterns + arch_patterns
-        
+
+        # Try each suffix pattern in order (_NAME_SUFFIX_PATTERNS)
         base_name = name
         suffix = ""
-        
-        for pattern in all_patterns:
-            match = re.search(pattern, base_name, re.IGNORECASE)
+
+        for pattern in _NAME_SUFFIX_PATTERNS:
+            match = pattern.search(base_name)
             if match:
                 suffix = match.group(0)
                 base_name = base_name[:match.start()]
@@ -576,7 +568,7 @@ class IdentityCorrelationEngine:
         # This makes "Conference-LaTeX-template-UD" -> "Conference LaTeX template UD"
         base_name_cleaned = base_name.replace('-', ' ').replace('_', ' ')
         # Remove multiple consecutive spaces
-        base_name_cleaned = re.sub(r'\s+', ' ', base_name_cleaned).strip()
+        base_name_cleaned = _RE_SPACES.sub(' ', base_name_cleaned).strip()
         
         if self.debug_mode and (suffix or base_name != base_name_cleaned):
             logger.info(f"[Identity Normalization] '{name}' -> base='{base_name_cleaned}', suffix='{suffix}'")
@@ -714,8 +706,18 @@ class IdentityCorrelationEngine:
             artifact_type = feather_metadata.get('artifact_type', '') or ''
         artifact_type_normalized = str(artifact_type).replace(' ', '')
         
-        # Build lowercase key map for case-insensitive lookup
-        record_keys_lower = {k.lower(): k for k in record.keys()}
+        # Build lowercase key map for case-insensitive lookup - once for the
+        # rows of a table (their columns are the same), not for every row
+        # (D152-CEBAR4). It is only read.
+        columns = tuple(record)
+        cached = getattr(self, '_keys_lower_cache', None)
+        if cached is None:
+            cached = self._keys_lower_cache = {}
+        record_keys_lower = cached.get(columns)
+        if record_keys_lower is None:
+            if len(cached) > 256:
+                cached.clear()
+            record_keys_lower = cached[columns] = {k.lower(): k for k in columns}
         
         # STEP 1: Try artifact-specific field mappings if name/path not found yet
         # Requirements: 8.5 - Field prioritization
@@ -2982,7 +2984,20 @@ class IdentityBasedEngineAdapter:
         """
         self._output_dir = output_dir
         self._execution_id = execution_id
-    
+
+    def build_file_links(self, artifacts_dir: Optional[str] = None, rules=None, cancel=None,
+                         progress=None):
+        """The case's file and program links (round CE48-ID: "the
+        correlation agent works the Identity engine of the file or apps
+        interaction") into this run's correlation_results.db: proven links
+        stored with their link_kind, the run windows and changes nearby
+        links are computed from (engine/file_links.py). The pipeline calls
+        it after the Wings, when the case's Target_Artifacts folder is
+        known. A re-run adds only new rows. `progress(done, total)` hears
+        the rows read (D152-CEBAR3)."""
+        from .file_links import build_for_engine
+        return build_for_engine(self, artifacts_dir, rules=rules, cancel=cancel, progress=progress)
+
     def register_progress_listener(self, listener):
         """
         Register a progress listener for GUI updates.

@@ -60,7 +60,17 @@ except ImportError:                                          # imported as a pac
 
 logger = logging.getLogger(__name__)
 
-PARSER_VERSION = "MFT_Claw 2.0.0; digest map %d; semantic 1" % dm.FORMAT_VERSION
+# semantic 2: $FILE_NAME rows carry their record's sequence and the extension merge uses the
+# run's own links - one full parse puts both right in a case parsed before (2026-11-12).
+# semantic 3: the volume's $Secure is read and each security_id's owner stored
+# (ntfs_secure_owners). The security_id was already in the semantic digest; the
+# full parse makes a case's file rows and its owners table from the same run.
+# semantic 4 (round PR-B): a $DATA extent above VCN 0 gives no
+# row, and Sentinel keys mft_data_attributes on data_type too. One full parse
+# re-reads every record, so the VolumeName, Reparse:* and EA rows the server
+# refused under the old key (the unnamed $DATA row's identity) land at last;
+# a delta parse would never send an unchanged record's rows again.
+PARSER_VERSION = "MFT_Claw 2.0.0; digest map %d; semantic 4" % dm.FORMAT_VERSION
 MANIFEST_FORMAT = "crow-eye-ntfs-integrity/1"
 
 # ------------------------------------------------------------------ settings --
@@ -130,14 +140,14 @@ def read_settings(reader=None):
 
 # ------------------------------------------------- a caller's own options --
 # Sentinel's agent runs this parser with the settings of its signed policy, a
-# key and a map folder of its own (decisions 132, 133), because its run folder
+# key and a map folder of its own, because its run folder
 # is deleted after every cycle and its case database is new every cycle.
 RUN_OPTIONS = (
     'settings',        # dict over SETTING_DEFAULTS; None reads Settings
     'map_dir',         # where the digest maps live (default <case>/state)
     'secret',          # the map key, bytes; None: held by DPAPI (key_dir)
     'key_dir',         # where the DPAPI-held key lives (default: Crow-Eye's config)
-    'agent_id',        # part of the map's identity (decision 132)
+    'agent_id',        # part of the map's identity
     'pending',         # True: the new map waits as <map>.pending until commit_map()
     'db_rows_check',   # False: the case database is not the last parse's (agent)
 )
@@ -1164,7 +1174,7 @@ class IntegrityRun:
             if len(self._lsn_back) < 20:
                 self._lsn_back.append(rn)
         # A delta parse states its deletions whatever the D1 switch says:
-        # they are what the delta is, not a check (decision 132).
+        # they are what the delta is, not a check.
         if old is not None and (self.on['ntfs_integrity_digest_map'] or self.mode == 'delta'):
             ev = change_event(rn, old, h)
             if ev:

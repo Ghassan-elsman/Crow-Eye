@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Tuple
 from uba.engine import description as _description
 from uba.engine.attribution import Actor
 from uba.engine.models import (BehaviorEvent, EvidenceRef, CONF_ARTIFACT_ONLY,
-                               CONF_LOG_ONLY)
+                               CONF_LOG_ONLY, is_user_type)
 from uba.engine.user_rules import (DEFAULT_DERIVED_DESCRIPTION, DERIVED_FEATHER,
                                    KIND_DERIVED, KIND_TABLE)
 from uba.utils.db_access import table_columns, table_exists
@@ -527,11 +527,14 @@ class _NoSessions:
     """A preview labels nothing with sessions: building them reads the whole
     Security log, and the preview is about whether the rule matches."""
 
-    def context_for(self, _epoch):
+    def context_for(self, _epoch, sid=None):
         return ""
 
-    def user_at(self, _epoch):
+    def user_at(self, _epoch, sid=None):
         return ""
+
+    def session_at(self, _epoch, sid=None):
+        return None
 
 
 def preview_table_rule(artifacts_dir: str, rule: dict, limit: int = 25,
@@ -553,7 +556,7 @@ def preview_table_rule(artifacts_dir: str, rule: dict, limit: int = 25,
         except RuleRefused as e:
             return {"ok": False, "problems": [str(e)], "count": 0, "events": []}
         for ev in events:
-            if ev.actor_type == "User" and not ev.actor_sid and ev.actor_name:
+            if is_user_type(ev.actor_type) and not ev.actor_sid and ev.actor_name:
                 ev.actor_sid = resolver.sid_for_account(ev.actor_name)
         return {"ok": True, "problems": [], "count": len(events),
                 "matched_rows": info["matched_rows"], "capped": info["capped"],

@@ -1,0 +1,138 @@
+{
+ "version": 1,
+ "comment": "The kinds of work a program's time counts under in the Workday summary, the same list as the desktop engine's uba/config/work_kinds.json. Each app is a plain name and the programs it runs as: an executable's file name (case-insensitive, with or without .exe) or a Store package family's name (the part before the underscore, or the whole family). A program in no kind counts under 'Other programs' by its own name; a Windows helper is never work and folds under 'Windows programs'; the sign-in and lock screens are pauses, never work. An administrator's overrides (Settings, Work kinds) are merged over this list per tenant.",
+ "kinds": [
+  {"id": "messaging", "label": "Messaging", "apps": [
+   {"name": "WhatsApp", "programs": ["whatsapp.exe", "whatsapp.root.exe", "5319275a.whatsappdesktop", "whatsappdesktop"]},
+   {"name": "Telegram", "programs": ["telegram.exe", "telegramdesktop"]},
+   {"name": "Signal", "programs": ["signal.exe"]},
+   {"name": "Slack", "programs": ["slack.exe"]},
+   {"name": "Microsoft Teams chat", "programs": ["ms-teams.exe"]},
+   {"name": "Discord", "programs": ["discord.exe"]},
+   {"name": "Skype", "programs": ["skype.exe", "microsoft.skypeapp"]},
+   {"name": "Viber", "programs": ["viber.exe"]},
+   {"name": "Messenger", "programs": ["messenger.exe", "facebook.messenger"]}
+  ]},
+  {"id": "email", "label": "Email", "apps": [
+   {"name": "Outlook", "programs": ["outlook.exe", "olk.exe", "microsoft.outlookforwindows"]},
+   {"name": "Superhuman (email)", "programs": ["superhuman.exe"]},
+   {"name": "Thunderbird", "programs": ["thunderbird.exe"]},
+   {"name": "Windows Mail", "programs": ["hxoutlook.exe", "hxmail.exe", "microsoft.windowscommunicationsapps"]},
+   {"name": "eM Client", "programs": ["mailclient.exe"]}
+  ]},
+  {"id": "web", "label": "Web", "apps": [
+   {"name": "Chrome", "programs": ["chrome.exe"]},
+   {"name": "Edge", "programs": ["msedge.exe"]},
+   {"name": "Firefox", "programs": ["firefox.exe"]},
+   {"name": "Opera", "programs": ["opera.exe", "launcher.exe"]},
+   {"name": "Brave", "programs": ["brave.exe"]},
+   {"name": "Vivaldi", "programs": ["vivaldi.exe"]},
+   {"name": "Arc", "programs": ["arc.exe"]}
+  ]},
+  {"id": "documents", "label": "Documents", "apps": [
+   {"name": "Word", "programs": ["winword.exe"]},
+   {"name": "WPS Office", "programs": ["wps.exe", "wpscenter.exe", "wpscloudsvr.exe", "wpsoffice.exe", "ksolaunch.exe"]},
+   {"name": "LibreOffice", "programs": ["soffice.exe", "soffice.bin", "swriter.exe"]},
+   {"name": "Acrobat", "programs": ["acrobat.exe", "acrord32.exe"]},
+   {"name": "PDF reader", "programs": ["sumatrapdf.exe", "foxitpdfreader.exe", "foxitreader.exe"]},
+   {"name": "Notepad", "programs": ["notepad.exe", "microsoft.windowsnotepad"]},
+   {"name": "OneNote", "programs": ["onenote.exe", "onenoteim.exe"]},
+   {"name": "Notion", "programs": ["notion.exe"]}
+  ]},
+  {"id": "spreadsheets", "label": "Spreadsheets", "apps": [
+   {"name": "Excel", "programs": ["excel.exe"]},
+   {"name": "WPS Spreadsheets", "programs": ["et.exe"]},
+   {"name": "LibreOffice Calc", "programs": ["scalc.exe"]}
+  ]},
+  {"id": "presentations", "label": "Presentations", "apps": [
+   {"name": "PowerPoint", "programs": ["powerpnt.exe"]},
+   {"name": "WPS Presentation", "programs": ["wpp.exe"]},
+   {"name": "LibreOffice Impress", "programs": ["simpress.exe"]}
+  ]},
+  {"id": "meetings", "label": "Meetings", "apps": [
+   {"name": "Zoom", "programs": ["zoom.exe"]},
+   {"name": "Microsoft Teams", "programs": ["teams.exe", "msteams", "msteams.exe"]},
+   {"name": "Webex", "programs": ["webexmta.exe", "ciscocollabhost.exe"]},
+   {"name": "Google Meet", "programs": ["meet.exe"]}
+  ]},
+  {"id": "development", "label": "Development", "apps": [
+   {"name": "Visual Studio Code", "programs": ["code.exe"]},
+   {"name": "Visual Studio", "programs": ["devenv.exe"]},
+   {"name": "JetBrains IDE", "programs": ["idea64.exe", "pycharm64.exe", "webstorm64.exe", "rider64.exe", "clion64.exe", "goland64.exe"]},
+   {"name": "Terminal", "programs": ["windowsterminal.exe", "wt.exe", "microsoft.windowsterminal"]},
+   {"name": "Command Prompt", "programs": ["cmd.exe"]},
+   {"name": "PowerShell", "programs": ["powershell.exe", "pwsh.exe"]},
+   {"name": "Git", "programs": ["git.exe", "githubdesktop.exe"]},
+   {"name": "Notepad++", "programs": ["notepad++.exe"]},
+   {"name": "Cursor", "programs": ["cursor.exe"]}
+  ]},
+  {"id": "design", "label": "Design", "apps": [
+   {"name": "Photoshop", "programs": ["photoshop.exe"]},
+   {"name": "Illustrator", "programs": ["illustrator.exe"]},
+   {"name": "Figma", "programs": ["figma.exe"]},
+   {"name": "Canva", "programs": ["canva.exe"]},
+   {"name": "GIMP", "programs": ["gimp-2.10.exe", "gimp.exe"]},
+   {"name": "Paint", "programs": ["mspaint.exe", "microsoft.paint"]},
+   {"name": "AutoCAD", "programs": ["acad.exe"]}
+  ]},
+  {"id": "writing_aids", "label": "Translation & writing aids", "apps": [
+   {"name": "Grammarly", "programs": ["grammarly.desktop.exe", "grammarly.exe", "grammarlyforwindows.exe"]},
+   {"name": "Reverso (translation)", "programs": ["reverso.exe", "reversocontext.exe"]},
+   {"name": "DeepL (translation)", "programs": ["deepl.exe"]},
+   {"name": "Google Translate", "programs": ["translate.exe"]},
+   {"name": "ChatGPT", "programs": ["chatgpt.exe", "openai.chatgpt-desktop"]},
+   {"name": "Claude", "programs": ["claude.exe"]},
+   {"name": "Copilot", "programs": ["copilot.exe", "microsoft.copilot"]}
+  ]},
+  {"id": "utilities", "label": "Utilities", "apps": [
+   {"name": "Calculator", "programs": ["calculator.exe", "calculatorapp.exe", "calc.exe", "microsoft.windowscalculator"]},
+   {"name": "Snipping Tool", "programs": ["snippingtool.exe", "screenclippinghost.exe", "microsoft.screensketch"]},
+   {"name": "Photos", "programs": ["photos.exe", "microsoft.windows.photos"]},
+   {"name": "File archiver", "programs": ["winrar.exe", "7zfm.exe", "7zg.exe", "winzip64.exe"]},
+   {"name": "Settings", "programs": ["systemsettings.exe"]},
+   {"name": "Media player", "programs": ["vlc.exe", "wmplayer.exe", "microsoft.zunevideo", "microsoft.zunemusic"]},
+   {"name": "Clock", "programs": ["microsoft.windowsalarms", "time.exe"]}
+  ]},
+  {"id": "remote_access", "label": "Remote access", "apps": [
+   {"name": "Remote Desktop", "programs": ["mstsc.exe", "msrdc.exe"]},
+   {"name": "AnyDesk", "programs": ["anydesk.exe"]},
+   {"name": "TeamViewer", "programs": ["teamviewer.exe"]},
+   {"name": "RustDesk", "programs": ["rustdesk.exe"]},
+   {"name": "Chrome Remote Desktop", "programs": ["remoting_host.exe", "remoting_desktop.exe"]},
+   {"name": "VPN client", "programs": ["openvpn-gui.exe", "forticlient.exe", "vpnui.exe"]}
+  ]},
+  {"id": "other", "label": "Other programs", "apps": []}
+ ],
+ "games": {"label": "Games", "apps": [
+   {"name": "Cyberpunk2077", "programs": ["cyberpunk2077.exe"]},
+   {"name": "Warframe", "programs": ["warframe.x64.exe", "warframe.exe"]},
+   {"name": "PioneerGame", "programs": ["pioneergame.exe"]},
+   {"name": "Counter-Strike 2", "programs": ["cs2.exe"]},
+   {"name": "Dota 2", "programs": ["dota2.exe"]},
+   {"name": "VALORANT", "programs": ["valorant-win64-shipping.exe", "valorant.exe"]},
+   {"name": "League of Legends", "programs": ["league of legends.exe", "leagueclient.exe"]},
+   {"name": "Fortnite", "programs": ["fortniteclient-win64-shipping.exe"]},
+   {"name": "Minecraft", "programs": ["minecraft.exe", "minecraftlauncher.exe"]},
+   {"name": "Roblox", "programs": ["robloxplayerbeta.exe"]},
+   {"name": "Grand Theft Auto V", "programs": ["gta5.exe", "gta5_enhanced.exe"]},
+   {"name": "Red Dead Redemption 2", "programs": ["rdr2.exe"]},
+   {"name": "Elden Ring", "programs": ["eldenring.exe"]},
+   {"name": "Baldur's Gate 3", "programs": ["bg3.exe", "bg3_dx11.exe"]},
+   {"name": "Apex Legends", "programs": ["r5apex.exe", "r5apex_dx12.exe"]},
+   {"name": "Overwatch", "programs": ["overwatch.exe"]},
+   {"name": "Destiny 2", "programs": ["destiny2.exe"]},
+   {"name": "The Witcher 3", "programs": ["witcher3.exe"]},
+   {"name": "Starfield", "programs": ["starfield.exe"]},
+   {"name": "Rocket League", "programs": ["rocketleague.exe"]},
+   {"name": "PUBG", "programs": ["tslgame.exe"]},
+   {"name": "Genshin Impact", "programs": ["genshinimpact.exe"]}
+ ]},
+ "helpers": {
+  "label": "Windows programs",
+  "programs": ["svchost.exe", "dllhost.exe", "rundll32.exe", "runtimebroker.exe", "applicationframehost.exe", "shellhost.exe", "explorer.exe", "taskhostw.exe", "backgroundtaskhost.exe", "msedgewebview2.exe", "sihost.exe", "ctfmon.exe", "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe", "conhost.exe", "dwm.exe", "smartscreen.exe", "openwith.exe", "pickerhost.exe", "consent.exe", "werfault.exe", "wermgr.exe", "systemsettingsbroker.exe", "securityhealthsystray.exe", "widgets.exe", "microsoft.windows.shellexperiencehost", "microsoft.windows.startmenuexperiencehost", "microsoftwindows.client.cbs", "microsoft.windows.search"]
+ },
+ "pauses": {
+  "label": "The sign-in or lock screen",
+  "programs": ["logonui.exe", "lockapp.exe", "microsoft.lockapp"]
+ }
+}

@@ -19,14 +19,17 @@ const SOURCE_LABELS = {
   'srum_net': 'Network Data Usage (SRUM)',
   'mft_usn': 'MFT/USN Journal Ops',
   'browser': 'Browser Activity',
-  'ai_agents': 'AI Agent Steps'
+  'ai_agents': 'AI Agent Steps',
+  'processes': 'Process Starts (snapshot)',
+  'process_connections': 'Connections Opened (snapshot)',
+  'imported': 'Imported Evidence'
 };
 
 /**
  * HeatmapView — Calendar grid showing per-day forensic artifact density.
  * Click any active day to load detailed lane data for that day ± 3 days.
  */
-function HeatmapView({ globalBounds, data, state, setLoading, setLoadingMessage }) {
+function HeatmapView({ globalBounds, data, state, loadError, onRetry }) {
   const { setTimeRange, setViewModeOverride } = state;
   const aggregated = data?.aggregated;
 
@@ -145,49 +148,10 @@ function HeatmapView({ globalBounds, data, state, setLoading, setLoadingMessage 
     return result;
   }, [globalBounds, dailyTotals]);
 
-  // Still loading?
-  if (!aggregated || Object.keys(aggregated).length === 0) {
-    return (
-      <div className="empty-state">
-        <div className="loading__spinner" />
-        <div style={{ marginTop: 12, fontSize: 13 }}>Aggregating forensic data...</div>
-      </div>
-    );
-  }
-
-  const maxCount = Math.max(...days.map(d => d.count), 1);
-
-  // Click handler: zoom to day ± 3 days (7 days total)
-  // Task 10.1: All date manipulation uses UTC methods
-  const handleDayClick = (dateObj) => {
-    if (setLoading) setLoading(true);
-    if (setLoadingMessage) setLoadingMessage('Loading detailed forensic artifacts for selected range...');
-
-    setTimeout(() => {
-      // Force UTC-normalized start/end range
-      const s = new Date(Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate(), 0, 0, 0));
-      const e = new Date(Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate(), 23, 59, 59, 999));
-      
-      // Use toISOString() for consistent UTC transmission
-      setTimeRange({ start: s.toISOString(), end: e.toISOString() });
-      setViewModeOverride('24h');
-    }, 10);
-  };
-
-  // Month names
-  const mos = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
-  // Safe date formatter - Task 10.1: Uses UTC methods
-  const fmtDate = (d) => {
-    try {
-      if (!d || isNaN(d.getTime())) return 'Unknown';
-      // Task 10.1: getUTCMonth, getUTCDate, getUTCFullYear ensure UTC display
-      return `${mos[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
-    } catch { return 'Unknown'; }
-  };
-
   // Group days by month for better visual layout
   // Task 10.1: Uses UTC methods for month/year extraction
+  // Above the early returns below: a hook after them changed the hook count
+  // when the view went from "failed" or "loading" to the calendar.
   const months = useMemo(() => {
     const map = {};
     days.forEach(d => {
@@ -201,6 +165,58 @@ function HeatmapView({ globalBounds, data, state, setLoading, setLoadingMessage 
     });
     return Object.values(map);
   }, [days]);
+
+  // The counts failed to load: say so, with a Retry. The spinner used to
+  // stay up for good.
+  if (!aggregated && loadError) {
+    return (
+      <div className="empty-state">
+        <div className="load-failed">{loadError}</div>
+        {onRetry ? <button className="load-retry" onClick={onRetry}>Retry</button> : null}
+      </div>
+    );
+  }
+
+  // Still loading? (An empty answer is a case with no daily counts, shown as
+  // an empty calendar - not a spinner that never stops.)
+  if (!aggregated) {
+    return (
+      <div className="empty-state">
+        <div className="loading__spinner" />
+        <div style={{ marginTop: 12, fontSize: 13 }}>Aggregating forensic data...</div>
+      </div>
+    );
+  }
+
+  const maxCount = Math.max(...days.map(d => d.count), 1);
+
+  // Click handler: zoom to day ± 3 days (7 days total)
+  // Task 10.1: All date manipulation uses UTC methods
+  //
+  // It no longer turns the loading screen on itself: App's loadDetailData
+  // does, and only when the day has to be fetched. Set here, a cached day
+  // (answered at once) flashed the screen for a frame or two.
+  const handleDayClick = (dateObj) => {
+    // Force UTC-normalized start/end range
+    const s = new Date(Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate(), 0, 0, 0));
+    const e = new Date(Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate(), 23, 59, 59, 999));
+
+    // Use toISOString() for consistent UTC transmission
+    setTimeRange({ start: s.toISOString(), end: e.toISOString() });
+    setViewModeOverride('24h');
+  };
+
+  // Month names
+  const mos = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  // Safe date formatter - Task 10.1: Uses UTC methods
+  const fmtDate = (d) => {
+    try {
+      if (!d || isNaN(d.getTime())) return 'Unknown';
+      // Task 10.1: getUTCMonth, getUTCDate, getUTCFullYear ensure UTC display
+      return `${mos[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    } catch { return 'Unknown'; }
+  };
 
   return (
     <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
@@ -259,7 +275,7 @@ function HeatmapView({ globalBounds, data, state, setLoading, setLoadingMessage 
             {(() => {
               const src = hoveredDay.sources || {};
 
-              const forensicKeys = ['prefetch', 'lnk', 'amcache', 'shimcache', 'recyclebin', 'registry_others', 'browser', 'ai_agents'];
+              const forensicKeys = ['prefetch', 'lnk', 'amcache', 'shimcache', 'recyclebin', 'registry_others', 'browser', 'ai_agents', 'processes', 'process_connections', 'imported'];
               const systemKeys = ['SystemLogs', 'ApplicationLogs', 'SecurityLogs', 'srum_app', 'srum_net', 'mft_usn'];
 
               const renderGroup = (title, keys, color) => {

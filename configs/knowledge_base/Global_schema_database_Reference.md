@@ -940,6 +940,12 @@ before these columns existed.
 | `modified_filetime` | INTEGER |
 | `accessed_filetime` | INTEGER |
 | `mft_modified_filetime` | INTEGER |
+| `mft_sequence_number` | INTEGER |
+
+`mft_sequence_number` is the sequence number of the record that held the name when it was read. A
+re-parse keeps the names of a record's earlier occupants beside the current ones: the record's
+current names are the rows whose `mft_sequence_number` equals `mft_records.mft_sequence_number`
+(one less for a deleted record). NULL on rows from cases parsed before the column existed.
 
 
 ### Table: `mft_data_attributes`
@@ -953,6 +959,25 @@ before these columns existed.
 | `resident` | INTEGER |
 | `size` | INTEGER |
 | `data_type` | TEXT |
+
+
+### Table: `ntfs_secure_owners`
+
+The owner of each security descriptor in the volume's `$Secure` metafile: one row per
+`security_id`, read through the `$SII` index from the `$SDS` stream (live), or by scanning a
+collected `$Secure_$SDS` (offline). Join `mft_standard_info.security_id` (with `volume_letter`) to
+name a file's owner - the account that owns the file, not who last used it. Every descriptor's
+hash is checked; an id that does not check out is absent rather than guessed.
+
+| Column | Type |
+|---|---|
+| `volume_letter` | TEXT |
+| `security_id` | INTEGER |
+| `owner_sid` | TEXT |
+| `owner_name` | TEXT |
+| `sds_offset` | INTEGER |
+| `source` | TEXT |
+| `parsed_at` | TEXT |
 
 
 ### Table: `ntfs_integrity_findings`
@@ -1026,6 +1051,13 @@ an "integrity check disabled" line for each.
 | `usn_reason` | TEXT |
 | `usn_source_info` | TEXT |
 | `usn_file_attributes` | TEXT |
+| `usn_filename` | TEXT |
+| `usn_frn` | TEXT |
+| `usn_parent_frn` | TEXT |
+| `usn_security_id` | INTEGER |
+| `usn_journal_id` | INTEGER |
+| `usn_major_version` | INTEGER |
+| `usn_record_length` | INTEGER |
 | `has_mft_record` | INTEGER |
 | `has_usn_event` | INTEGER |
 | `correlation_confidence` | TEXT |
@@ -1174,6 +1206,13 @@ For sizes use `mft_bytes`, `usn_bytes` and `vss_allocated` on `partitions`.
 | `created_on` | TIMESTAMP |
 | `modified_on` | TIMESTAMP |
 | `accessed_on` | TIMESTAMP |
+| `recovered_beyond_valid_length` | INTEGER |
+
+`recovered_beyond_valid_length` is 1 on a row parsed from bytes read past the .pf file's NTFS
+valid data length (image extraction only): the collected copy is zeros there, as the volume says,
+and the Prefetch file's own clusters past it were read from the image and parsed. 0 on every
+other row. The custody record and the Prefetch parse status name each such file with its size,
+valid data length and the SHA-256 of the recovered bytes.
 
 
 ## Database: `recyclebin_analysis.db`
@@ -1627,12 +1666,13 @@ Hosts and protocols assigned to an Internet Explorer security zone. A host moved
 
 ### Table: `app_permissions`
 
-Which applications hold consent for microphone, camera or location, and when each last used it.
+Which applications hold consent for microphone, camera or location, and when each last used it. Two stores: the machine's (SOFTWARE hive, `user_name` = `(machine-wide)`, the label every machine-wide table carries; an older case's empty cells are relabelled on its next parse) and each user's own (NTUSER, `user_name` = the hive's owner), which holds most last-use times. A per-user row whose owner could not be resolved reads `(unattributed...)`. `capability` uses Windows' names: `webcam` is the camera. To ask who used the camera, filter `capability = 'webcam' AND user_name NOT LIKE '(%'` (people only, not the machine store or an unresolved owner) and read `last_used_start` / `last_used_stop`; the machine store's rows are `user_name = '(machine-wide)'`.
 
 | Column | Type |
 |---|---|
 | `capability` | TEXT |
 | `app` | TEXT |
+| `user_name` | TEXT |
 | `packaged` | INTEGER |
 | `permission` | TEXT |
 | `last_used_start` | TEXT |
@@ -1761,6 +1801,14 @@ never recorded, not that it was missed.
 | `error_control` | INTEGER |
 | `status` | TEXT |
 | `parsed_at` | TEXT |
+| `service_dll` | TEXT |
+
+`service_dll` is the service's `Parameters\ServiceDll`, or the service key's own `ServiceDll` when
+`Parameters` holds none (DoSvc keeps it there), exactly as the hive holds it (unexpanded, e.g.
+`%SystemRoot%\System32\qmgr.dll`): the code a svchost-hosted service runs, which its `image_path`
+(`svchost.exe -k <group>`) does not name. Values come from the active ControlSet (`Select\Current`).
+`''` = parsed, no ServiceDll anywhere; NULL = a row written before the column was filled. An older case
+database gains the column on its next parse, and a re-parse fills it only where it is NULL.
 
 
 ### Persistence / ASEP tables
@@ -1912,6 +1960,14 @@ Persistence and execution evidence: what runs, as whom, when it last ran and whe
 | `last_completed` | TEXT |
 | `last_result` | INTEGER |
 | `parsed_at` | TEXT |
+| `handler_clsid` | TEXT |
+| `handler_path` | TEXT |
+
+A COM-handler task (most of Windows' own under `\Microsoft\Windows\`) has no `command`: what it runs
+is the COM handler `handler_clsid` names, and `handler_path` is that CLSID's `InprocServer32` (or
+`LocalServer32`) server from the machine-wide registrations, as written (it may keep `%SystemRoot%`).
+Empty when the task is an exec task, or when the CLSID registers no server path (a handler hosted by a
+service through its `AppID`).
 
 ### Table: `AutoStartPrograms`
 
@@ -2023,9 +2079,21 @@ Persistence and execution evidence: what runs, as whom, when it last ran and whe
 | `time_basis` | TEXT |
 | `node_slot` | INTEGER |
 | `bag_views` | TEXT |
+| `bag_last_written` | TEXT |
+| `archive_format` | TEXT |
 | `parsed_at` | TEXT |
 | `user_name` | TEXT |
 | `value_name` | TEXT |
+
+`node_slot` is present only when the folder's view was actually displayed
+("has explored"); a folder merely traversed to reach a deeper target appears in
+the tree with no `node_slot`. `bag_last_written` is the `Bags\<node_slot>` key
+write time (when the view was configured / the folder was displayed), distinct
+from `last_written` (the BagMRU node time) and from the shell item's own FAT
+dates. `archive_format` names the archive format when an archive was browsed as
+a folder (zip, and - since the Sept-2023 Win11 libarchive update - 7z/rar/tar/
+tgz...), else `''`. A ShellBag records that the *shell* rendered a folder's view,
+not that a *person* did it - scripts, RPA and AI agents mint identical bags.
 
 `value_name` is the value the item is stored under in its BagMRU key (`"0"`,
 `"15"`). `registry_path` is the **parent** key, so the item's own key is
@@ -2244,6 +2312,8 @@ be tied to it.
 
 
 ### Table: `ApplicationArtifacts`
+
+What remote-access, archive and sync tools leave in each user's hive (PuTTY, WinSCP, WinRAR, 7-Zip, TeamViewer, FileZilla, VNC), and which accounts OneDrive is signed in with: `application` = `OneDrive`, `artifact` = `account`, `name` = `<account key>\<value>` (Personal, Business1, Business2... one per tenant), `key_path` = `Software\Microsoft\OneDrive\Accounts\<account key>`. Only UserEmail, UserName, DisplayName (the tenant's name), ConfiguredTenantId, cid, UserFolder and Business (1 = a work or school account) are read; no token or sign-in secret is ever stored.
 
 | Column | Type |
 |---|---|
@@ -3269,6 +3339,13 @@ The `!!name!time!hex![services]` form is used exclusively by `srum_app_timeline`
 `hosted_services` exists only on that table. Adding the column to the four tables above produced a
 column empty on every row, because none of them reference an AppId of that form.
 
+The time columns are three different measures. `foreground_cycle_time` and `background_cycle_time` are CPU cycle
+counts, never a time. `face_time` is in 100-nanosecond units (/ 10,000,000 = seconds) summed over every process of
+the program in the record's hour, so it can exceed 3,600 s; it is never a duration, never time in front and never
+active use, and is shown only as a labelled raw sum. Time in front and active use come only from
+`srum_app_timeline` (`in_focus_s`, `keyboard_input_s`, `mouse_input_s`; active when keyboard + mouse reach 10% of
+the focus). A record stamped T covers about [T - 1 h, T].
+
 | Column | Type |
 |---|---|
 | `id` | INTEGER |
@@ -3625,6 +3702,27 @@ and are never decrypted here; `encryption_version` is `v10`/`v11`/`v20`/`dpapi`/
 | `transition` | TEXT |
 | `from_visit_url` | TEXT |
 | `visit_id` | INTEGER |
+| `visit_source` | TEXT |
+| `visit_source_raw` | INTEGER |
+| `transition_raw` | INTEGER |
+| `transition_qualifiers` | TEXT |
+| `snapshot` | TEXT |
+
+`visit_source` is where Chromium says the visit came from, read from the History DB's `visit_source`
+table, as a word: `browsed` (no row there: the visit was made in this profile), `synced` (another
+device of the same account), `extension`, `imported_firefox` / `imported_ie` / `imported_safari` /
+`imported_os_migration`, `agent` (the browser's built-in AI agent, Gemini in Chrome), or
+`source_<n>` for a value newer than this list. Empty when the History DB has no `visit_source` table,
+and NULL on rows parsed before the column existed. Query it by word (`visit_source = 'agent'`).
+`visit_source_raw` is Chromium's own number for the same thing (1 where the table exists without a row
+for the visit; NULL when the History has no `visit_source` table, and on rows parsed before the column
+existed). `transition` is the core type word (link, typed, form_submit ...); `transition_raw` is the
+whole Chromium transition mask, unsigned 32-bit. `transition_qualifiers` names the mask's high bits,
+comma-separated with no space, in bit order: `blocked`, `forward_back`, `from_address_bar`,
+`home_page`, `from_api` (a navigation made through an API, an extension or automation, not a click),
+`chain_start`, `chain_end`, `client_redirect`, `server_redirect`; empty for none. `snapshot` is the
+version of the Chromium `Snapshots\<version>\` copy the row was read from (the copy the browser takes
+of a profile at an upgrade), NULL for a live profile's row.
 
 ### Table: `browser_downloads`
 
@@ -3696,8 +3794,13 @@ and are never decrypted here; `encryption_version` is `v10`/`v11`/`v20`/`dpapi`/
 | Column | Type |
 |---|---|
 | `user_text` | TEXT |
+| `url_id` | TEXT |
 | `hit_count` | INTEGER |
 | `miss_count` | INTEGER |
+
+`url_id` is the predictor row's own `id`, a TEXT GUID in Chromium (it was
+declared INTEGER before round PR-B; an older case keeps that declaration and
+still stores the GUID as text).
 
 ### Table: `browser_cache`
 
@@ -3711,6 +3814,15 @@ and are never decrypted here; `encryption_version` is `v10`/`v11`/`v20`/`dpapi`/
 | `content_encoding` | TEXT |
 | `extracted_body_path` | TEXT |
 | `cache_format` | TEXT |
+| `cache_key` | TEXT |
+
+`cache_key` is the entry's whole cache key as the browser stored it (on a
+`blockfile_scan` row, the string the scan recovered). Chromium double-keys its
+cache: `1/0/_dk_<top-frame site> <frame site> <url>`, with `_dk_s_` for a
+subframe document and `_dk_cn_` for a cross-site main-frame navigation; a
+byte-range request's entry is prefixed `Range_`, and a single-keyed entry is
+`_sk_<url>`. `url` is only the resource, the key's last field, whole; the top-frame site that loaded it is in
+`cache_key`, so one resource fetched under two sites is two rows.
 
 `cache_format` says what a row actually is. `blockfile` and `firefox_cache2` rows
 are real cache entries walked from the index, so they carry a status and headers.
@@ -3742,6 +3854,74 @@ stream — which is why these columns were empty before 2026-09.
 | `content_type` | TEXT |
 | `content_encoding` | TEXT |
 | `server_headers` | TEXT |
+| `cache_name` | TEXT |
+
+`scope` is the origin the CacheStorage belongs to and `cache_name` the name of
+the cache (`caches.open(name)`) the entry sits in, both decoded from the
+folder's `index.txt`, a CacheStorageIndex protobuf. Both are empty when the
+folder has no index.
+
+### Table: `browser_indexeddb`
+
+One LevelDB record of an IndexedDB database. Every version of a key is its own
+row, deletes included (`is_deleted` 1).
+
+| Column | Type |
+|---|---|
+| `origin` | TEXT |
+| `database_name` | TEXT |
+| `object_store` | TEXT |
+| `key` | TEXT |
+| `value` | TEXT |
+| `blob_path` | TEXT |
+| `is_deleted` | INTEGER |
+| `index_id` | INTEGER |
+| `key_hex` | TEXT |
+| `seq` | INTEGER |
+
+`key` is a display: non-printable bytes shown as dots, cut at 2048 characters,
+so two different keys can print alike. `key_hex` is the whole raw LevelDB key in
+lower-case hex, never cut; `index_id` is its KeyPrefix's index id (1 a data
+record, 2 an exists-entry, 3 a blob entry, 30 and above an index of the store);
+`seq` is the record's own LevelDB sequence number (a higher one is a later
+write). Firefox rows have `key_hex` only.
+
+### Table: `browser_extension_storage`
+
+| Column | Type |
+|---|---|
+| `extension_id` | TEXT |
+| `store_kind` | TEXT |
+| `key` | TEXT |
+| `value` | TEXT |
+| `is_deleted` | INTEGER |
+| `seq` | INTEGER |
+| `key_hex` | TEXT |
+
+As in `browser_indexeddb`: `key` is the display, `key_hex` the raw key in hex,
+`seq` the entry's own LevelDB sequence.
+
+### Table: `browser_network_state`
+
+| Column | Type |
+|---|---|
+| `source` | TEXT |
+| `host_or_key` | TEXT |
+| `detail` | TEXT |
+| `expiry` | TEXT |
+| `partition_key` | TEXT |
+| `key_hex` | TEXT |
+| `seq` | INTEGER |
+
+`source` is `alt_svc`, `broken_alt_svc` (Network Persistent State), `hsts`
+(TransportSecurity) or `reporting_nel` (the Reporting and NEL LevelDB).
+`partition_key` is the network partition of an `alt_svc` / `broken_alt_svc`
+entry, readable: the top-frame site of its network anonymization key, with
+`(cross-site)` when the key's cross-site flag is set, or an older profile's
+`isolation` sites. NULL when the entry has no partition. Chromium keeps one entry
+per host and partition, so one host can have several rows. `key_hex` and `seq`
+are filled on `reporting_nel` rows: the raw LevelDB key in hex and the entry's
+own sequence.
 
 ### Table: `browser_sessions`
 
@@ -3799,16 +3979,15 @@ typed into a form and never submitted.
 
 Other tables in this database:
 - Chromium extras: `browser_favicons`, `browser_bookmarks`, `browser_reading_list`,
-  `browser_extensions`, `browser_extension_storage` (crypto-wallet / password-
-  manager LevelDB vaults — values preserved verbatim), `browser_preferences`,
-  `browser_indexeddb`, `browser_push` (`app_id`, `origin` and `sender_id` split
+  `browser_extensions` (`state` TEXT: `enabled`, `disabled:<n>` from Chromium's
+  `disable_reasons`, or the stored value as text),
+  `browser_preferences`, `browser_push` (`app_id`, `origin` and `sender_id` split
   out of the GCM registration key), `browser_media_router`.
 - Web Data extras: `browser_addresses` (saved addresses; field values joined from
   `address_type_tokens`), `browser_payments` (card / bank / IBAN metadata + the
   encrypted PAN blob, never the plaintext number), `browser_search_engines`
   (`keywords`; `is_default` from Preferences).
-- Network / behavioural: `browser_network_state` (alt-svc, HSTS, Reporting/NEL),
-  `browser_dips` (bounce-tracking interaction/storage times), `browser_media_history`
+- Network / behavioural: `browser_dips` (bounce-tracking interaction/storage times), `browser_media_history`
   (playback / watch time), `browser_top_sites`.
 - Firefox set: `browser_gecko_history`, `browser_gecko_downloads`,
   `browser_gecko_bookmarks`, `browser_gecko_cookies`, `browser_gecko_formhistory`,
@@ -3987,6 +4166,237 @@ What the agent was allowed and set up to do: `permissions.allow` / `deny`, MCP
 servers (environment variable names only), plugins and skills, approval and
 sandbox modes, computer-use configuration. `scope`: `user`, `user local`,
 `project <path>`, `desktop agent session <id>`, `computer use`.
+
+### Table: `ai_agent_memory`
+
+| Column | Type |
+|---|---|
+| `agent` | TEXT |
+| `user_name` | TEXT |
+| `scope` | TEXT |
+| `kind` | TEXT |
+| `name` | TEXT |
+| `description` | TEXT |
+| `path` | TEXT |
+| `version` | INTEGER |
+| `is_current` | INTEGER |
+| `version_source` | TEXT |
+| `saved_at` | TEXT |
+| `session_id` | TEXT |
+| `size` | INTEGER |
+| `sha256` | TEXT |
+| `created` | TEXT |
+| `modified` | TEXT |
+| `line_count` | INTEGER |
+| `headings` | TEXT |
+| `heading_count` | INTEGER |
+| `content` | TEXT |
+| `content_length` | INTEGER |
+| `content_cut` | INTEGER |
+| `secret_kinds` | TEXT |
+| `secrets` | TEXT |
+| `parsed_at` | TEXT |
+| `user_sid` | TEXT |
+
+What an AI agent remembers or is told, one row per file version: CLAUDE.md /
+AGENTS.md / GEMINI.md and the Copilot, Cursor, Windsurf and Cline rules
+(`kind` `instructions`), Claude Code's auto-memory (`memory`, `memory_index`),
+sub-agents, commands, skills, output styles, workflows and prompt files.
+`scope` `user`, `project` or `enterprise`. `version` 1, 2 ... in time order,
+`is_current` 1 for the file on disk, `version_source` `disk` or `file-history`
+(`session_id`, `saved_at`). `content` masked and cut at
+`ai_agents_memory_chars` (`content_cut`, `content_length` the whole file's);
+`sha256`, `size` and `secret_kinds` describe the whole file. `secrets` is empty
+on the desktop.
+
+### Table: `ai_agent_automations`
+
+| Column | Type |
+|---|---|
+| `agent` | TEXT |
+| `user_name` | TEXT |
+| `kind` | TEXT |
+| `name` | TEXT |
+| `trigger` | TEXT |
+| `matcher` | TEXT |
+| `action` | TEXT |
+| `program` | TEXT |
+| `program_dir` | TEXT |
+| `scope` | TEXT |
+| `path` | TEXT |
+| `enabled` | INTEGER |
+| `created` | TEXT |
+| `modified` | TEXT |
+| `last_run` | TEXT |
+| `run_as` | TEXT |
+| `evidence` | TEXT |
+| `created_by_session` | TEXT |
+| `created_by_step` | TEXT |
+| `caused_sessions` | TEXT |
+| `secret_kinds` | TEXT |
+| `secrets` | TEXT |
+| `parsed_at` | TEXT |
+| `user_sid` | TEXT |
+
+What runs without a person starting it: `kind` `hook` (`trigger` the event,
+`matcher` as written), `scheduled_task` (Claude Code's
+`.claude\scheduled_tasks.json`, `trigger` the cron), `windows_task`, `run_key`
+and `service` (only when the command starts an AI CLI or a script that does;
+`evidence` names the Tasks XML, TaskCache, Run key or script), `mcp_server`
+(`trigger` `on demand`), `plugin`, `ci_workflow`. `run_as` SYSTEM / the profile
+/ the SID. `program_dir` is the folder the action's program starts from ('' when
+from the PATH). `created_by_session` and `created_by_step` name the step that
+wrote or registered it; `caused_sessions` the sessions a scheduled task started.
+
+
+## Database: `processes.db`
+
+Written by `Process_Claw` (live only: a process list exists only on a running
+system). One snapshot of what was running, read with the rights Windows grants
+for listing (no process memory is read). Times are naive UTC
+`YYYY-MM-DD HH:MM:SS`; `parsed_at` is the snapshot's time. A second snapshot
+into the same case adds only what is new: a process alive across snapshots is
+one row, identity (`pid`, `process_create_time`). Knowledge:
+`processes_knowledge.md`.
+
+### Table: `process_snapshots`
+
+| Column | Type |
+|---|---|
+| `snapshot_id` | TEXT |
+| `taken_at` | TEXT |
+| `finished_at` | TEXT |
+| `trigger` | TEXT |
+| `trigger_ref` | TEXT |
+| `boot_time` | TEXT |
+| `os_build` | TEXT |
+| `process_count` | INTEGER |
+| `module_count` | INTEGER |
+| `connection_count` | INTEGER |
+| `not_read_count` | INTEGER |
+| `throttle_level` | INTEGER |
+| `duration_ms` | INTEGER |
+| `collector_version` | TEXT |
+| `not_read` | TEXT |
+| `parsed_at` | TEXT |
+
+One row per snapshot. `trigger` is why it was taken (`scheduled`, or what asked
+for it, with `trigger_ref` naming that request). `boot_time` is when the system
+started: the System process's (pid 4) creation time from the process list, the
+same value as its row's `process_create_time`. The counts are the distinct
+processes, modules and connections the snapshot saw; `not_read_count` how many
+processes refused at least one field (a `none` command line is not a refusal).
+`not_read` is what the snapshot as a whole could not read, `field:reason`
+joined by `;`: `connections:<reason>` when a TCP or UDP table could not be
+read (each of the four is read on its own, so the others' rows are kept; all
+four are read right after the process list, before any process is opened), and
+`connections:exited` when a pid was found reused and its connection rows were
+left out. Then `connection_count` is NULL (unknown, never a count that looks
+complete). Empty `not_read`: a complete snapshot. `throttle_level` is the
+Sentinel agent's load level when it ran (NULL on the desktop). `duration_ms` is
+how long the snapshot took.
+
+### Table: `processes`
+
+| Column | Type |
+|---|---|
+| `pid` | INTEGER |
+| `ppid` | INTEGER |
+| `process_create_time` | TEXT |
+| `parent_create_time` | TEXT |
+| `image_path` | TEXT |
+| `image_name` | TEXT |
+| `command_line` | TEXT |
+| `command_line_state` | TEXT |
+| `user_sid` | TEXT |
+| `user_name` | TEXT |
+| `logon_session_id` | TEXT |
+| `session_id` | INTEGER |
+| `integrity_level` | TEXT |
+| `elevated` | INTEGER |
+| `architecture` | TEXT |
+| `protection` | TEXT |
+| `services` | TEXT |
+| `thread_count` | INTEGER |
+| `handle_count` | INTEGER |
+| `working_set_bytes` | INTEGER |
+| `private_bytes` | INTEGER |
+| `not_read` | TEXT |
+| `parsed_at` | TEXT |
+
+One row per process. `process_create_time` is when it started;
+`parent_create_time` is the start of the process now holding `ppid`, filled only
+when that process still runs and started no later than the child (a reused
+parent pid is told apart by it).
+`command_line_state` is `redacted` (known secret patterns are replaced by
+`[redacted]`; positional passwords such as `net user bob <pw> /add` are not
+caught; an ordinary line is kept byte-identical), `full`, `off` (not read),
+`none` (the process has no command line: Windows answers not found and the
+process has no PEB - System, Registry, Memory Compression; not a refusal), or
+`not_read:<reason>` (a process with a PEB answering not found says
+`not_read:not_found`).
+`user_name` is `DOMAIN\user`;
+`logon_session_id` the token's logon session (hex). `integrity_level` is
+`untrusted`, `low`, `medium`, `medium_plus`, `high`, `system` or `protected`.
+`architecture` `x64`, `x86`, `arm64`. `protection` `none`, or `PPL`/`PP` and the
+signer (`PPL Lsa`, `PP WinSystem`). `services` the Win32 services hosted, by
+name, comma-separated. `not_read` lists what Windows refused, `field:reason`
+joined by `;` (`modules:protected`, `token:access_denied`, ...); a refusal is
+recorded, never forced. Reason `isolated`: a secure (VBS) process such as
+Secure System or LsaIso, not asked for its command line or modules; its
+`command_line`, `modules` and `image_path` items say `isolated`
+(`modules:protected` stays), and every other item keeps its real reason
+(`token:access_denied`, ...). Reason `exited`: the process ended, or its pid
+belonged to another process when opened (its creation time is not the
+list's); the row keeps the list's identity and nothing more is read.
+`modules:partial`: the module walk stopped part-way (the images found are
+kept).
+
+`thread_count`, `handle_count`, `working_set_bytes` and `private_bytes` are
+volatile: values at first sight, from the snapshot that first saw the process.
+They are outside the row's identity, and the Sentinel server leaves them out of
+its row hash, so a process that only changed these is not a new row.
+
+### Table: `process_modules`
+
+| Column | Type |
+|---|---|
+| `pid` | INTEGER |
+| `process_create_time` | TEXT |
+| `module_path` | TEXT |
+| `base_address` | TEXT |
+| `size_bytes` | INTEGER |
+| `mapped_as` | TEXT |
+| `parsed_at` | TEXT |
+
+Every image (EXE, DLL) mapped into a process, found by walking its address
+space (not the loader list). `base_address` is hex (`0x7ffa...`). `mapped_as`
+is `image`, `image_no_file` when Windows says the mapped file is no longer on
+disk, or `image_unnamed` (with no `module_path`) when Windows would not name
+the mapping. Protected and isolated processes have no rows here
+(`modules:protected`, `modules:isolated`).
+
+### Table: `process_connections`
+
+| Column | Type |
+|---|---|
+| `pid` | INTEGER |
+| `process_create_time` | TEXT |
+| `protocol` | TEXT |
+| `local_address` | TEXT |
+| `local_port` | INTEGER |
+| `remote_address` | TEXT |
+| `remote_port` | INTEGER |
+| `state` | TEXT |
+| `connection_create_time` | TEXT |
+| `parsed_at` | TEXT |
+
+The TCP and UDP endpoints each process owned. `protocol` `tcp4`, `tcp6`,
+`udp4`, `udp6`. `state` is the TCP state (`LISTEN`, `ESTABLISHED`,
+`TIME_WAIT`, ...); NULL for UDP, which also has no remote end.
+`connection_create_time` is when the endpoint was opened (NULL when Windows
+does not say). A pid found reused has no rows here (they would belong to the
+new process; the snapshot's `not_read` says `connections:exited`).
 
 
 ## `last_written` and `time_basis`

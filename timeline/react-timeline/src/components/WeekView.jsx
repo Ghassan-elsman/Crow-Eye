@@ -4,6 +4,7 @@
 import { memo, useMemo } from 'react';
 import { getForensicName, getPrimaryTimestamp, getForensicTimestamps, cleanForensicDate } from '../utils/formatters';
 import { heuristicFlatten } from '../utils/dataUtils';
+import { laneRegistryTables } from '../utils/laneSources';
 import { IconBarChart } from './Icons';
 
 function WeekView({ data, state }) {
@@ -53,14 +54,23 @@ function WeekView({ data, state }) {
           const day = dayArray.find(da => da.iso === row.day);
           if (day) {
             const count = row.count || 0;
+            // The keys are getAggregatedCounts' own: SystemLogs, ApplicationLogs,
+            // SecurityLogs, srum_app, srum_net, mft_usn, prefetch, lnk, amcache,
+            // shimcache, recyclebin, registry_others, browser, ai_agents,
+            // processes, process_connections, imported. There is no `bam` key - BAM and DAM
+            // are in registry_others - and process_connections is not an
+            // execution, so it is not counted here; nor is imported evidence,
+            // which has no Week row of its own. The registry key was read as
+            // `registry`, which the bridge never sends, so the registry bar got
+            // nothing from these counts.
             if (source.includes('Logs')) day.sessions += count;
             else if (source.startsWith('srum')) day.srum += count;
             else if (source.startsWith('mft')) day.mft += count;
-            else if (['prefetch', 'bam', 'lnk'].includes(source)) day.exec += count;
+            else if (['prefetch', 'lnk', 'processes'].includes(source)) day.exec += count;
             else if (source === 'amcache') day.amcache += count;
             else if (source === 'shimcache') day.shimcache += count;
             else if (source === 'recyclebin') day.recyclebin += count;
-            else if (source === 'registry') day.registry += count;
+            else if (source === 'registry_others') day.registry += count;
             else if (source === 'browser') day.browser += count;
             else if (source === 'ai_agents') day.ai += count;
           }
@@ -115,6 +125,9 @@ function WeekView({ data, state }) {
     count(data.bam, 'exec');
     count(data.dam, 'exec');
     count(data.lnk, 'exec');
+    // The live process snapshot: a process start places a program running.
+    // A connection opening is not an execution, and is not counted here.
+    count(data.processes, 'exec');
     
     if (data.srum_net) {
       count(data.srum_net.connectivity, 'srum');
@@ -132,8 +145,11 @@ function WeekView({ data, state }) {
     count(data.ai_agents, 'ai');
     count(data.recyclebin, 'recyclebin');
     
+    // The registry tables the lane draws (laneRegistryTables): getRegistryData
+    // sends each BAM row again as its `bam` table, and counted here it was one
+    // execution above and one more registry entry - one row, two counts.
     if (data.registry) {
-      Object.values(data.registry).forEach(table => count(table, 'registry'));
+      laneRegistryTables(data).forEach(table => count(data.registry[table], 'registry'));
     }
     
     if (data.sessions) {

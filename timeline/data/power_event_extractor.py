@@ -157,7 +157,10 @@ class PowerEventExtractor:
         
         # Create connection
         try:
-            conn = sqlite3.connect(self.event_log_db_path, timeout=30.0)
+            # read-only, plain mode=ro: a connection kept between uses is never
+            # immutable (D152-PERF2 N3)
+            from utils import evidence_db
+            conn = evidence_db.live_connect(self.event_log_db_path, timeout=30.0)
             conn.row_factory = sqlite3.Row
             self._connection = conn
             logger.debug("Created event log database connection")

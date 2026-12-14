@@ -25,6 +25,7 @@ import re
 from collections import defaultdict
 from typing import Dict, List
 
+from uba.edition import private_module
 from uba.engine.models import BehaviorEvent, EvidenceRef, CONF_ARTIFACT_ONLY
 from uba.engine.extractors.artifacts import (
     _mk, _rows, _hive_actor, _time_phrase, _usb_volumes, CAVEAT_MRU_KEY_TIME,
@@ -47,7 +48,7 @@ def sync_clients() -> List[dict]:
         with open(_CONFIG, "r", encoding="utf-8") as f:
             return json.load(f).get("clients", [])
     except (OSError, ValueError) as e:
-        logger.warning("UBA: cloud sync client list not read: %s", e)
+        logger.warning("UBA: cloud sync client list not read (%s)", type(e).__name__)
         return []
 
 
@@ -320,18 +321,50 @@ CAVEAT_INPUT = (
     "reached the program, not that a hand was on the keyboard.")
 
 
+def _never_front(ctx) -> set:
+    """The programs never counted as left open in front (the lock and
+    sign-in screens), lower case: Crow-Eye Sentinel's lists with the case's
+    rules where they are present, else the sign-in and lock screens the work
+    kinds name (uba/config/work_kinds.json "pauses")."""
+    computer_own = private_module("computer_own")
+    if computer_own is None:
+        from uba.engine import workday
+        names = (workday.load_work_kinds().get("pauses") or {}).get("programs") or ()
+        return set(str(x).strip().lower() for x in names if str(x).strip())
+    r = computer_own._rules(getattr(ctx, "case_rules", None))
+    return set(str(x).lower() for x in (r.never_front_use or ())) | set(
+        str(x).lower() for x in (r.sign_in_screen or ()))
+
+
 def input_activity(ctx, rules) -> List[BehaviorEvent]:
     """One activity per account per SRUM write: which programs received
     keyboard or mouse input in that stretch, and for how long."""
-    from uba.engine.who_drove import InputWindows, input_words, typed
+    from uba.engine.input_windows import InputWindows, input_words, typed, active, IDLE_WORDS
     rule = rules[0]
     windows = InputWindows.load(ctx.pool)
+    not_front = _never_front(ctx)
+    not_front |= set(x[:-4] for x in not_front if x.endswith(".exe"))
+
+    def idle_front(w):
+        # in front with no input at all, never the lock or sign-in screen
+        app = str(w["app"] or "").lower()
+        return (w["fg"] and w["focus"] > 0 and app not in not_front
+                and (app[:-4] if app.endswith(".exe") else app) not in not_front
+                and str(w.get("family") or "").lower() not in not_front)
+
     groups = defaultdict(list)
     for w in windows.rows:
-        if typed(w) and w["sid"]:
+        # a window with input, or one in front with none at all: the
+        # latter is a program left open in front, idle (round UBA-R4,
+        # revision 2, H)
+        if w["sid"] and (typed(w) or idle_front(w)):
             groups[(w["sid"], w["end"])].append(w)
     events = []
     for (sid, end), rows in sorted(groups.items(), key=lambda kv: kv[0][1]):
+        # a stretch with input is told by its input, as before; one with
+        # none is the idle line of the programs in front
+        if any(typed(w) for w in rows):
+            rows = [w for w in rows if typed(w)]
         # One line per program: SRUM can hold several rows for one program in
         # one stretch; their seconds add up.
         merged = {}
@@ -346,10 +379,24 @@ def input_activity(ctx, rules) -> List[BehaviorEvent]:
         start = min(w["start"] for w in ws)
         actor = ctx.resolver.from_sid(sid, "the input record (SRUM App Timeline)")
         who = actor[1] or ws[0]["user"] or "An account"
-        apps = "; ".join("{} {}".format(w["app_label"] or w["app"], input_words(w)) for w in ws[:5])
+        def words(w):
+            name = w["app_label"] or w["app"]
+            if not typed(w):
+                return "{} {} ({:.0f} min in front, no keyboard or mouse input)".format(
+                    name, IDLE_WORDS, w["focus"] / 60.0)
+            if w["focus"] > 0 and not active(w):
+                return "{} {}, {}".format(name, input_words(w), IDLE_WORDS)
+            return "{} {}".format(name, input_words(w))
+        apps = "; ".join(words(w) for w in ws[:5])
         more = len(ws) - 5
-        text = "{} used the keyboard or mouse between {} and {}: {}{}".format(
-            who, start.strftime("%H:%M"), end.strftime("%H:%M"), apps,
+        lead_words = ("used the keyboard or mouse" if any(typed(w) for w in ws)
+                      else "had a program " + IDLE_WORDS)
+        # a stretch that ends past midnight names the next day (round
+        # UBA-R4, revision 5, ruling 7)
+        next_day = "" if end.date() == start.date() else (
+            " the next day" if (end.date() - start.date()).days == 1 else " on " + end.strftime("%Y-%m-%d"))
+        text = "{} {} between {} and {}{}: {}{}".format(
+            who, lead_words, start.strftime("%H:%M"), end.strftime("%H:%M"), next_day, apps,
             "; and {} more program{}".format(more, "" if more == 1 else "s") if more > 0 else "")
         ts = start.strftime("%Y-%m-%d %H:%M:%S")
         ev = _mk(rule, ctx, ts, actor, text,
@@ -359,6 +406,9 @@ def input_activity(ctx, rules) -> List[BehaviorEvent]:
                  caveat=CAVEAT_INPUT, count=len(ws), ts_end=end.strftime("%Y-%m-%d %H:%M:%S"),
                  details={"programs": [{"app": w["app_label"] or w["app"],
                                         "keyboard_s": w["keyboard"], "mouse_s": w["mouse"],
+                                        # the input total too, which the full edition's active
+                                        # falls back on (revision 5, ruling 12)
+                                        "input_s": w["input"],
                                         "focus_s": w["focus"]} for w in ws[:20]],
                           "keyboard_s": sum(w["keyboard"] for w in ws),
                           "mouse_s": sum(w["mouse"] for w in ws)})

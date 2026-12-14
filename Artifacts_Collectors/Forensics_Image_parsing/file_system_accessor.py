@@ -1,7 +1,8 @@
 """
 File System Accessor
 
-Abstraction layer for file system access via the dissect ecosystem.
+Abstraction layer for file system access: Crow-Eye's partition table reader and the
+libyal file system readers, or pycdlib for ISO.
 Provides consistent interface regardless of image format.
 """
 
@@ -33,19 +34,42 @@ try:
 except (ImportError, ValueError):
     PathUtils = None
 
-# Optional imports - gracefully handle missing dependencies
+# Partition tables and file systems are read by Crow-Eye's own MBR parser and the LGPL
+# libyal readers (pyvsgpt, pyfsntfs, pyfsfat, pyfsext), not by the AGPL dissect.target.
+# Every caller keeps the surface it had: fs_info.get / exists, and an
+# entry's scandir / stat / lstat / readlink / open(stream).
 try:
-    from dissect.target.volume import open as open_volume
-    from dissect.target.filesystem import open as open_fs
-    DISSECT_AVAILABLE = True
-except ImportError:
-    DISSECT_AVAILABLE = False
-    _log.warning("Warning: dissect not available - file system access will be limited")
+    if __package__ or "." in __name__:
+        from .partition_tables import read_partition_table
+        from .file_systems import open_filesystem
+        from .disk_streams import slice_of
+    else:
+        from partition_tables import read_partition_table
+        from file_systems import open_filesystem
+        from disk_streams import slice_of
+except (ImportError, ValueError):
+    from partition_tables import read_partition_table
+    from file_systems import open_filesystem
+    from disk_streams import slice_of
+
+
+def partition_table_of(img_info):
+    """(scheme, [TableEntry]) of a disk stream, read once per stream: every partition opened
+    on it, and the warnings a damaged table gives, come from one reading."""
+    cached = getattr(img_info, "_crow_partition_table", None)
+    if cached is not None:
+        return cached
+    table = read_partition_table(img_info)
+    try:
+        img_info._crow_partition_table = table
+    except Exception:
+        pass
+    return table
 
 
 class FileSystemAccessor:
     """
-    Abstraction layer for file system access via dissect or pycdlib.
+    Abstraction layer for file system access via the libyal readers or pycdlib.
     
     Provides consistent interface for navigating and reading files
     from forensic images regardless of the underlying format.
@@ -79,37 +103,42 @@ class FileSystemAccessor:
             self.current_partition_offset = 0
             return True
             
+        self.close_filesystem()
+        self.last_error = None
         try:
-            # Step 1: Attempt standard volume system discovery (MBR/GPT)
+            # The partition the table lists at this offset, with its size; a volume image (no
+            # table) or an offset no entry starts at is read from there to the disk's end.
+            size, label = None, "the partition at byte %d" % partition_offset
             try:
-                vs = open_volume(self.img_info)
-                for vol in vs.volumes:
-                    if vol.offset == partition_offset:
-                        self.fs_info = open_fs(vol)
-                        self.current_partition_offset = partition_offset
-                        _log.info(f"Successfully opened partition via Volume System at offset {partition_offset}")
-                        return True
+                _scheme, entries = partition_table_of(self.img_info)
+                for entry in entries:
+                    if entry.offset == partition_offset:
+                        size, label = entry.size, "partition %d" % entry.number
+                        break
+            except Exception as e:
+                _log.debug(f"Partition table not read at offset {partition_offset}: {e}")
+            if partition_offset == 0 and size is None:
+                label = "the volume"
+            stream = slice_of(self.img_info, partition_offset, size, label)
+            self.fs_info = open_filesystem(stream, label)
+            self.current_partition_offset = partition_offset
+            _log.info(f"Opened the {self.fs_info.__type__.upper()} file system of {label} "
+                      f"at offset {partition_offset}")
+            return True
+        except Exception as e:
+            self.last_error = str(e)
+            _log.error(f"Could not open a file system at offset {partition_offset}: {e}")
+            return False
+
+    def close_filesystem(self):
+        """Let go of the file system opened last (its reader, not the image)."""
+        fs = getattr(self, "fs_info", None)
+        if fs is not None and not getattr(self, "is_pycdlib", False) and hasattr(fs, "close"):
+            try:
+                fs.close()
             except Exception:
                 pass
-            
-            # Step 2: Fallback to Direct Filesystem Mounting (Volume-Only Image Parity)
-            # If standard discovery failed or this is a raw volume mount (offset 0)
-            self.img_info.seek(partition_offset)
-            try:
-                # Deterministically attempt to open as a raw filesystem
-                self.fs_info = open_fs(self.img_info)
-                self.current_partition_offset = partition_offset
-                _log.info(f"Successfully opened direct filesystem at offset {partition_offset}")
-                return True
-            except Exception as e:
-                _log.debug(f"Direct filesystem mount failed at {partition_offset}: {e}")
-                
-            _log.error(f"Could not identify a valid filesystem at offset {partition_offset}")
-            return False
-            
-        except Exception as e:
-            _log.error(f"Critical failure during partition mount at {partition_offset}: {e}")
-            return False
+        self.fs_info = None
     
     def list_directory(self, path: str = "/") -> List[FileMetadata]:
         """
@@ -250,31 +279,13 @@ class FileSystemAccessor:
             entry = self.fs_info.get(base_path)
             bytes_read_total = 0
             
-            # Open the stream (named or default)
+            # Open the stream (named or default). entry.open(name) opens the named stream -
+            # on a folder too. A named stream that is not there is an error: falling back to
+            # the file's own data would pass its content off as the stream's.
             try:
-                # Dissect's entry.open() takes 'name' as first positional arg
-                # in its NtfsFilesystemEntry implementation.
                 source_stream = entry.open(stream_name)
             except Exception as e:
-                # Fallback: if it's NTFS, try to find the attribute manually
-                source_stream = None
-                if stream_name and hasattr(entry, 'attr'):
-                    try:
-                        attrs = entry.attr() if callable(entry.attr) else entry.attr
-                        for attr in attrs:
-                            # Use hasattr/getattr safely as some underlying objects vary
-                            if getattr(attr, 'name', '') == stream_name:
-                                source_stream = attr.open()
-                                break
-                    except:
-                        pass
-                
-                if not source_stream:
-                    # Final attempt: default open
-                    try:
-                        source_stream = entry.open()
-                    except:
-                        raise IOError(f"Could not open stream '{stream_name or 'DATA'}' on {base_path}: {e}")
+                raise IOError(f"Could not open stream '{stream_name or 'DATA'}' on {base_path}: {e}")
 
             with source_stream as src_file, open(dest_path, 'wb') as dest_file:
                 # Determine logical size for compaction limits
@@ -364,6 +375,13 @@ class FileSystemAccessor:
             return bytes_read_total
         
         except Exception as e:
+            # A copy that failed part-way is not a copy: nothing is left for a parser to read
+            # as if it were the file.
+            try:
+                if os.path.exists(dest_path):
+                    os.remove(dest_path)
+            except OSError as rm_exc:
+                _log.warning(f"Partial copy {dest_path} could not be removed: {rm_exc}")
             raise IOError(f"Failed to stream file {path}: {e}")
 
     def read_directory_recursive(self, image_dir_path: str, local_dest_root: str) -> int:
@@ -390,7 +408,6 @@ class FileSystemAccessor:
             os.makedirs(local_dest_root, exist_ok=True)
             
             for root_path, dirs, files in dir_entry.walk():
-                # root_path is a string in this version of dissect
                 rel_path = root_path[len(image_dir_path):].lstrip('/')
                 current_dest_dir = os.path.join(local_dest_root, rel_path.replace('/', os.sep))
                 os.makedirs(current_dest_dir, exist_ok=True)
@@ -542,7 +559,7 @@ class FileSystemAccessor:
         Extract metadata from a directory entry.
         
         Args:
-            entry: dissect FilesystemEntry
+            entry: a file_systems.Entry
             parent_path: Parent directory path
             
         Returns:
@@ -574,7 +591,6 @@ class FileSystemAccessor:
         
         is_directory = entry.is_dir()
         
-        # Dissect might not natively expose DOS attributes on all file systems easily through generic stat
         # We will set them to False as a fallback. 
         is_hidden = False
         is_system = False
@@ -595,5 +611,5 @@ class FileSystemAccessor:
     
     def close(self):
         """Close the file system."""
-        self.fs_info = None
+        self.close_filesystem()
         self.img_info = None

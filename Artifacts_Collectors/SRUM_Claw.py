@@ -155,7 +155,7 @@ def insert_srum_rows(conn, sql, rows, tally, state):
     The identity is every stored column except ``user_name`` (the per-run
     ``id`` is never written by the INSERT). ``user_name`` is not evidence: it
     is this run's lookup of ``user_sid``, and the live parse resolves it
-    (CROW-PC\\Ghass) where the offline parse of the same SRUDB.dat - Crow-Claw's
+    (WORKSTATION-01\\analyst) where the offline parse of the same SRUDB.dat - Crow-Claw's
     collected copy - can only show the SID. With it in the identity a live
     parse followed by the offline import of the same database stored about
     half of every usage and timeline table again.
@@ -315,10 +315,11 @@ def format_time_duration(seconds):
 
 
 def format_cpu_time(cycle_time):
-    """Format CPU cycle time into human-readable format
-    
-    CPU cycle time in SRUM is stored in 100-nanosecond units.
-    Convert to milliseconds for readability.
+    """Format a SRUM time stored in 100-nanosecond units (the application
+    usage face_time) into a human-readable form, via milliseconds.
+
+    The cycle columns (foreground_cycle_time, background_cycle_time) are CPU
+    cycle counts, not times: they are shown with format_number.
     """
     try:
         cycle_time = int(cycle_time) if cycle_time else 0
@@ -608,7 +609,7 @@ def ensure_auto_inc_id_columns(cursor) -> None:
     AutoIncId is assigned when SRUM inserts a record, so a late flush of an older
     interval still gets a higher number: Crow-Eye Sentinel marks what it has read
     by it (P4). Shared by the live and the offline parser, and written as five
-    statements on purpose: Sentinel's extract-schema.js reads a list of (name,
+    statements on purpose: a schema reader reads a list of (name,
     type) pairs in a parser as a table definition.
     """
     try:
@@ -635,7 +636,7 @@ def ensure_timeline_build_columns(cursor) -> None:
     """Add pe_link_time and pe_checksum to a timeline table that predates them.
 
     Shared by the live and the offline parser. Written as two statements on
-    purpose: Sentinel's extract-schema.js reads a list of (name, type) pairs
+    purpose: a schema reader reads a list of (name, type) pairs
     in a parser as a table definition.
     """
     try:
@@ -851,9 +852,9 @@ class SRUMApplicationRecord:
         app_path (str): Full path to application
         user_sid (str): Windows Security Identifier
         user_name (str): Resolved username (or SID if resolution fails)
-        foreground_cycle_time (int): CPU cycles in foreground
-        background_cycle_time (int): CPU cycles in background
-        face_time (int): Time application was in foreground
+        foreground_cycle_time (int): CPU cycle count in foreground (a count, not a time)
+        background_cycle_time (int): CPU cycle count in background (a count, not a time)
+        face_time (int): Time the application was in front, in 100-nanosecond units
         foreground_context_switches (int): Context switches while in foreground
         background_context_switches (int): Context switches while in background
         foreground_bytes_read (int): Bytes read in foreground

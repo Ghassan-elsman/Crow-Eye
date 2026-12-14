@@ -1298,14 +1298,23 @@ class ParserInvoker:
 
             output_path = result.get('output_path') or os.path.join(
                 self.target_artifacts_dir, 'USN_journal.db')
-            
+            warnings = ["USN parser requires live volume access"] if not result.get('success') else []
+            # Rows of this journal an earlier parse stored under another
+            # volume's label, moved to its own (never deleted): said in the
+            # parse status, with the count.
+            for old, n in sorted((result.get('relabelled') or {}).items()):
+                warnings.append("%d journal_events row(s) of %s stored under volume %s by an earlier "
+                                "parse were moved (re-labelled) to its own volume %s"
+                                % (n, os.path.basename(str(usn_file_path or "the journal")), old,
+                                   result.get('volume')))
+
             return ParserResult(
                 success=result.get('success', False),
                 artifact_type='USN',
                 records_parsed=result.get('records', 0),
                 output_path=output_path,
                 errors=[result.get('error')] if result.get('error') else [],
-                warnings=["USN parser requires live volume access"] if not result.get('success') else [],
+                warnings=warnings,
                 execution_time=time.time() - start_time
             )
         except Exception as e:
@@ -1668,6 +1677,19 @@ class ParserInvoker:
             logger.warning("Custody record not written: %s", e)
 
     @staticmethod
+    def _record_shares(total, files):
+        """A directory parser's records split over its files so that they SUM
+        to what it read: `total // files` each gave 0 to every file when it
+        read fewer records than files (Prefetch: 85 rows from 86 files summed
+        to 0) and lost any remainder. The remainder goes one each to the first
+        files."""
+        total = max(int(total or 0), 0)
+        if files <= 0:
+            return []
+        base, extra = divmod(total, files)
+        return [base + (1 if i < extra else 0) for i in range(files)]
+
+    @staticmethod
     def _tag(result, artifact):
         """Stamp a result with the artifact it belongs to (see pair_results)."""
         result.artifact_id = getattr(artifact, "artifact_id", None)
@@ -1766,6 +1788,16 @@ class ParserInvoker:
                         warnings=["No parser for this file type"], skipped=True), artifact))
                 processed_count += len(artifacts_by_type[artifact_type])
                 continue
+            # $Secure_$SDS is read by the MFT parse of the $MFT beside it (file
+            # owners); on its own it is said as skipped, never parsed as an MFT.
+            if artifact_type == 'MFT_Secure':
+                for artifact in artifacts_by_type[artifact_type]:
+                    results.append(self._tag(ParserResult(
+                        success=False, artifact_type='MFT_Secure', records_parsed=0, output_path="",
+                        warnings=["Read with the $MFT beside it (file owners), not on its own"],
+                        skipped=True), artifact))
+                processed_count += len(artifacts_by_type[artifact_type])
+                continue
 
             type_artifacts = artifacts_by_type[artifact_type]
             
@@ -1820,13 +1852,15 @@ class ParserInvoker:
                     # Use parser's success status directly - no post-parse validation needed
                     # Bug Fix: Removed _validate_parsed_files call that could incorrectly flag valid output as invalid
                     file_results = [result.success] * len(type_artifacts)
-                    
+                    shares = self._record_shares(result.records_parsed if result.success else 0,
+                                                 len(type_artifacts))
+
                     # Create one result per artifact with per-file validation
-                    for artifact, file_success in zip(type_artifacts, file_results):
+                    for artifact, file_success, share in zip(type_artifacts, file_results, shares):
                         artifact_result = ParserResult(
                             success=file_success,  # Per-file success status
                             artifact_type=result.artifact_type,
-                            records_parsed=result.records_parsed // len(type_artifacts) if result.records_parsed > 0 and file_success else 0,
+                            records_parsed=share if file_success else 0,
                             output_path=result.output_path if file_success else "",
                             errors=result.errors.copy() if not file_success else [],
                             warnings=result.warnings.copy() if file_success else [],

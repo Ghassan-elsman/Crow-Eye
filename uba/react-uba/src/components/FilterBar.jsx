@@ -1,52 +1,89 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CLASS_STYLE, SEVERITY_STYLE, CONFIDENCE_TIER, APP_STATE_STYLE, DRIVERS, DRIVER_GROUPS, chipStyle,
+  CLASS_STYLE, SEVERITY_STYLE, CONFIDENCE_TIER, APP_STATE_STYLE, DRIVER_GROUPS, chipStyle,
+  laneGroupOn, toggleLane, HELD_STYLE,
+  ACTION_GROUPS, kindsOfGroups, groupsOn, groupOf, activityLabel, ACTOR_COLOR,
 } from '../styles/tokens.js'
+import { activeCount, resetFilters } from '../filters.js'
+import {
+  ZONES, CLOCKS, WORK_HOURS, localToUtc, utcToLocalInput, dayBoundsUtc, workingHoursUtc, fmtDay,
+} from '../timepref.js'
+import { useTime } from '../timeContext.js'
+import { useEdition } from '../edition.js'
+import { word } from '../editionParts.js'
 
 const CLASSES = ['user', 'application', 'system']
 const SEVERITIES = ['routine', 'notable', 'suspicious', 'critical']
 const CONFIDENCES = ['corroborated', 'log-only', 'artifact-only', 'presence', 'inference']
 
-// "Driven by": a group is on when no driver filter is set or all its drivers
-// are in it. Off removes them; all on again clears the filter.
-function groupOn(drivers, g) {
-  return !drivers.length || g.drivers.every((d) => drivers.includes(d))
-}
-function toggleGroup(drivers, g) {
-  const base = drivers.length ? drivers : DRIVERS
-  const next = groupOn(drivers, g)
-    ? base.filter((d) => !g.drivers.includes(d))
-    : [...new Set([...base, ...g.drivers])]
-  return DRIVERS.every((d) => next.includes(d)) ? [] : DRIVERS.filter((d) => next.includes(d))
-}
-
 function toggle(list, value) {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
 }
 
-// 'YYYY-MM-DD HH:MM:SS' (store) <-> 'YYYY-MM-DDTHH:MM' (datetime-local input)
-function toInput(store) {
+// 'YYYY-MM-DD HH:MM:SS' (store, UTC) <-> 'YYYY-MM-DDTHH:MM' (datetime-local
+// input, in the chosen zone). The input shows and takes the chosen zone's wall
+// clock; what is stored and sent is UTC (timepref.localToUtc).
+function toInput(store, pref, machine) {
   if (!store) return ''
-  return store.slice(0, 16).replace(' ', 'T')
+  return utcToLocalInput(store, pref, machine)
 }
-function fromInput(val, endOfMinute) {
+function fromInput(val, endOfMinute, pref, machine) {
   if (!val) return ''
-  return val.replace('T', ' ') + (endOfMinute ? ':59' : ':00')
+  return localToUtc(val + (endOfMinute ? ':59' : ':00'), pref, machine)
 }
 
-export default function FilterBar({ filters, onChange, users, apps, rules, summary, origin, onClearOrigin }) {
-  const [search, setSearch] = useState(filters.search)
+// How many activities of the whole case each action group holds.
+function groupCounts(seenRows) {
+  const out = {}
+  for (const g of ACTION_GROUPS) out[g.id] = 0
+  for (const r of seenRows || []) {
+    const id = groupOf(r.activity)
+    if (id) out[id] += r.events || 0
+  }
+  return out
+}
 
+// The two lanes of work no person drove (round UA; round 7, R8): each chip
+// opens its lane (the store's `actor`, event_store lanes), never a label alone.
+// Their words are the full edition's (editionParts.js).
+const OWN_KINDS = [
+  { key: 'computer', label: word('windows_itself', 'Windows'), color: ACTOR_COLOR.computer,
+    title: word('windows_lane_title', 'Windows Update, Defender, the search indexer, the NTFS files') },
+  { key: 'apps', label: word('apps_by_themselves', 'Apps'), color: ACTOR_COLOR.apps,
+    title: "An installed program's own work: updaters, sync clients, vendor helpers, scheduled tasks" },
+]
+
+export default function FilterBar({
+  filters, onChange, users, apps, rules, summary, caseSummary, origin, onClearOrigin,
+}) {
+  const [search, setSearch] = useState(filters.search)
+  const time = useTime()
+  const edition = useEdition()
+  const { pref, machine } = time
+
+  // The search box is applied 300 ms after the last key, merged into the
+  // filters as they are THEN: it captured them as they were at the key, so
+  // a chip pressed meanwhile was lost, and a box cleared just before Reset
+  // all put the old filters back after it (round D152-DAYBARS). Reset all
+  // cancels a search still waiting.
+  const latest = useRef(filters)
+  latest.current = filters
+  const pending = useRef(null)
   useEffect(() => {
     const t = setTimeout(() => {
-      if (search !== filters.search) onChange({ ...filters, search })
+      pending.current = null
+      const now = latest.current
+      if (search !== now.search) onChange({ ...now, search })
     }, 300)
-    return () => clearTimeout(t)
+    pending.current = t
+    return () => { clearTimeout(t); if (pending.current === t) pending.current = null }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search])
 
+  // A person by the account name the evidence gave them; the SID (the person
+  // key) in the tooltip, and as the name only where no name was resolved.
   const actorOptions = [
-    ...users.map((u) => ({ value: u.username, label: u.username, sid: u.sid })),
+    ...users.map((u) => ({ value: u.username, label: u.username || u.sid, sid: u.sid })),
     { value: '', label: 'Unattributed' },
   ]
   // A person is picked by name or, from an initial filter, by SID (the person
@@ -64,18 +101,26 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
 
   const clearTime = () => onChange({ ...filters, start: '', end: '' })
 
-  // Quick time presets derived from the case's overall span.
+  // Quick time presets derived from the case's overall span. A day is the
+  // chosen zone's midnight to midnight, sent as UTC.
   const span = summary && summary.time_span
+  const dayRange = (d) => {
+    const b = dayBoundsUtc(d, pref, machine)
+    return { start: b.start, end: b.last }
+  }
+  // The day the range is on now, when it is one day of the chosen zone.
+  const rangeDay = filters.start && filters.end
+    && fmtDay(filters.start, pref, machine) === fmtDay(filters.end, pref, machine)
+    ? fmtDay(filters.start, pref, machine) : ''
   const applyPreset = (val) => {
     if (!val || !span || !span.start || !span.end) { clearTime(); return }
     if (val === 'all') return clearTime()
-    if (val === 'first') {
-      const d = span.start.slice(0, 10)
-      return onChange({ ...filters, start: `${d} 00:00:00`, end: `${d} 23:59:59` })
-    }
-    if (val === 'last') {
-      const d = span.end.slice(0, 10)
-      return onChange({ ...filters, start: `${d} 00:00:00`, end: `${d} 23:59:59` })
+    if (val === 'first') return onChange({ ...filters, ...dayRange(fmtDay(span.start, pref, machine)) })
+    if (val === 'last') return onChange({ ...filters, ...dayRange(fmtDay(span.end, pref, machine)) })
+    if (val === 'work') {
+      // The working hours of the day on screen, or of the last day of activity.
+      const d = rangeDay || fmtDay(span.end, pref, machine)
+      return onChange({ ...filters, ...workingHoursUtc(d, pref, machine), order: 'asc' })
     }
     if (val === 'lasthour') {
       const end = span.end
@@ -87,21 +132,19 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
   }
   const presetValue = !filters.start && !filters.end ? 'all' : 'custom'
 
+  // Windows' lane and the applications' own lane, counted by the row's lane
+  // (summary by_lane), so a chip's number is what it shows (round 7, R8)
+  const laneCounts = Object.fromEntries(((caseSummary || summary || {}).by_lane || [])
+    .map((c) => [c.actor, c.events]))
   // How many filters narrow the view now; Reset all clears them (the reading
   // order is a preference, not a filter, and stays).
-  const active = [
-    filters.actors.length || sids.length, filters.apps.length, filters.rules.length,
-    filters.classes.length, filters.severities.length, filters.confidences.length,
-    (filters.drivers || []).length, (filters.app_states || []).length,
-    filters.search, filters.start || filters.end,
-  ].filter(Boolean).length
+  // (filters.js filterChips: own_kinds among them, so a label picked from a
+  // tile shows and counts here)
+  const active = activeCount(filters)
   const resetAll = () => {
+    if (pending.current) { clearTimeout(pending.current); pending.current = null }
     setSearch('')
-    onChange({
-      ...filters, actors: [], actor_sids: [], apps: [], rules: [], classes: [], severities: [],
-      confidences: [], drivers: [], app_states: [], search: '', start: '', end: '',
-      include_session_user: false,
-    })
+    onChange(resetFilters(latest.current))
   }
 
   return (
@@ -127,30 +170,27 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
         <div className="fb-field">
           <span className="filter-label">Time</span>
           <select className="preset-select" value={presetValue}
-            onChange={(e) => applyPreset(e.target.value)} title="Quick time range">
+            onChange={(e) => applyPreset(e.target.value)} title="Quick time range" aria-label="Quick time range">
             <option value="all">All time</option>
             {presetValue === 'custom' && <option value="custom">Custom range</option>}
             <option value="first">First day</option>
             <option value="last">Last day</option>
             <option value="lasthour">Last hour of activity</option>
+            <option value="work">Working hours ({String(WORK_HOURS.from).padStart(2, '0')}:00 to {WORK_HOURS.to}:00)</option>
           </select>
-          <input type="datetime-local" value={toInput(filters.start)} title="From"
-            onChange={(e) => onChange({ ...filters, start: fromInput(e.target.value, false) })} />
+          <input type="datetime-local" value={toInput(filters.start, pref, machine)}
+            title={'From, in ' + time.words(filters.start)} aria-label={'From, in ' + time.words(filters.start)}
+            onChange={(e) => onChange({ ...filters, start: fromInput(e.target.value, false, pref, machine) })} />
           <span className="range-sep">→</span>
-          <input type="datetime-local" value={toInput(filters.end)} title="To"
-            onChange={(e) => onChange({ ...filters, end: fromInput(e.target.value, true) })} />
+          <input type="datetime-local" value={toInput(filters.end, pref, machine)}
+            title={'Until, in ' + time.words(filters.end)} aria-label={'Until, in ' + time.words(filters.end)}
+            onChange={(e) => onChange({ ...filters, end: fromInput(e.target.value, true, pref, machine) })} />
+          <span className="fb-zone" title="The range is typed and shown in this zone, and sent as UTC">
+            {time.words(filters.start || filters.end || (span && span.end))}
+          </span>
           {(filters.start || filters.end) && (
             <button type="button" className="fb-mini" onClick={clearTime} title="Clear time range">Clear</button>
           )}
-        </div>
-        <div className="fb-field">
-          <span className="filter-label">Order</span>
-          <select className="preset-select" value={filters.order || 'desc'}
-            title="Read the story newest-first or oldest-first"
-            onChange={(e) => onChange({ ...filters, order: e.target.value })}>
-            <option value="desc">Newest first</option>
-            <option value="asc">Oldest first</option>
-          </select>
         </div>
         <div className="fb-spacer" />
         <span className={'fb-count' + (active ? ' on' : '')}>
@@ -160,21 +200,84 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
           title="Clear every filter (the reading order stays)">Reset all</button>
       </div>
 
-      {/* ---- 2. What drove it, its kind, how serious ---- */}
+      {/* ---- 2. Which actions: the action groups ---- */}
+      <ActionsRow filters={filters} onChange={onChange} caseSummary={caseSummary || summary}>
+        <div className="fb-field fb-order">
+          <span className="filter-label">Order</span>
+          <select className="preset-select" value={filters.order || 'desc'}
+            title="Read the story newest-first or oldest-first" aria-label="Reading order"
+            onChange={(e) => onChange({ ...filters, order: e.target.value })}>
+            <option value="desc">Newest first</option>
+            <option value="asc">Oldest first</option>
+          </select>
+        </div>
+        <TimeSegments time={time} />
+      </ActionsRow>
+
+      {/* ---- 3. What drove it, its kind, how serious ---- */}
       <div className="fb-row">
+        {/* the slim edition's two lanes (edition.js): one shows only its own */}
+        {edition.slim && (
+          <div className="fb-seg" role="group" aria-label="Lane">
+            <span className="fb-seg-label">Lane</span>
+            {(edition.lanes || []).map((l) => {
+              const on = (filters.lanes || []).length === 1 && filters.lanes[0] === l.key
+              return (
+                <button key={l.key} type="button" className={'tgl' + (on ? ' on' : '')} aria-pressed={on}
+                  style={chipStyle(l.color, on)} data-lane-filter={l.key}
+                  title={(on ? 'Show everything again' : 'Show only: ') + l.label}
+                  onClick={() => onChange({ ...filters, lanes: on ? [] : [l.key] })}>
+                  <span className="tgl-dot" />{l.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {!edition.slim && (
         <div className="fb-seg">
-          <span className="fb-seg-label">Driven by</span>
+          <span className="fb-seg-label">{word('driven_by', 'Lanes')}</span>
           {DRIVER_GROUPS.map((g) => {
-            const on = groupOn(filters.drivers || [], g)
+            /* a toggle hides its lane (round 7, R1), never a driver word */
+            const on = laneGroupOn(filters.lanes || [], g.key)
             return (
               <button key={g.key} type="button" className={'tgl' + (on ? ' on' : '')} aria-pressed={on}
                 style={chipStyle(g.color, on)} title={(on ? 'Hide: ' : 'Show: ') + g.title}
-                onClick={() => onChange({ ...filters, drivers: toggleGroup(filters.drivers || [], g) })}>
+                onClick={() => onChange({ ...filters, lanes: toggleLane(filters.lanes || [], g.key) })}>
                 <span className="tgl-dot" />{g.label}
               </button>
             )
           })}
+          {/* the held lane: its own toggle, a lane key of its own (round
+              UBA-R4, revision 21, item 5) */}
+          {(() => {
+            const on = laneGroupOn(filters.lanes || [], 'held')
+            return (
+              <button key="held" type="button" className={'tgl' + (on ? ' on' : '')} aria-pressed={on}
+                style={chipStyle(HELD_STYLE.color, on)} title={(on ? 'Hide: ' : 'Show: ') + HELD_STYLE.title}
+                onClick={() => onChange({ ...filters, lanes: toggleLane(filters.lanes || [], 'held') })}>
+                <span className="tgl-dot" />{HELD_STYLE.label}
+              </button>
+            )
+          })()}
         </div>
+        )}
+        {!edition.slim && (
+        <div className="fb-seg">
+          <span className="fb-seg-label">{word('by_itself', 'Own work')}</span>
+          {OWN_KINDS.map((k) => {
+            const on = (filters.lanes || []).length === 1 && filters.lanes[0] === k.key
+            const n = laneCounts[k.key]
+            return (
+              <button key={k.key} type="button" className={'chip dot' + (on ? ' on' : '')} aria-pressed={on}
+                style={chipStyle(k.color, on)} data-own-kind={k.key}
+                title={(on ? 'Show everything again' : 'Show only: ') + k.title}
+                onClick={() => onChange({ ...filters, lanes: on ? [] : [k.key] })}>
+                {k.label}{n !== undefined ? <span className="chip-n">{n.toLocaleString()}</span> : null}
+              </button>
+            )
+          })}
+        </div>
+        )}
         <div className="fb-seg">
           <span className="fb-seg-label">Kind</span>
           {CLASSES.map((c) => {
@@ -203,7 +306,7 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
         </div>
       </div>
 
-      {/* ---- 3. Whose, which program, which rule, how sure ---- */}
+      {/* ---- 4. Whose, which program, which rule, how sure ---- */}
       <div className="fb-row">
         <div className="fb-seg">
           <span className="fb-seg-label">Certainty</span>
@@ -226,7 +329,8 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
             const on = actorOn(a)
             return (
               <button key={a.value || 'none'} type="button" className={'chip dot' + (on ? ' on' : '')} aria-pressed={on}
-                style={chipStyle(a.value ? '#4f8eff' : '#8c95ab', on)} title={a.sid ? a.sid : undefined}
+                style={chipStyle(a.value ? '#4f8eff' : '#8c95ab', on)}
+                title={a.sid ? `Account: ${a.label}\nSID: ${a.sid}` : 'Activity no account is named for'}
                 onClick={() => toggleActor(a)}>
                 {a.label}
               </button>
@@ -264,6 +368,95 @@ export default function FilterBar({ filters, onChange, users, apps, rules, summa
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+// The Actions row: Sign-ins, Devices, Browser... Each chip drives the
+// `activities` filter with every kind its group stands for (tokens.js
+// ACTION_GROUPS), the case's own kinds included. Counts are the whole case's,
+// so a chip that is off still says what it would show.
+function ActionsRow({ filters, onChange, caseSummary, children }) {
+  const seenRows = (caseSummary && caseSummary.by_activity) || []
+  const seen = seenRows.map((r) => r.activity)
+  const counts = groupCounts(seenRows)
+  const acts = filters.activities || []
+  const on = groupsOn(acts, seen)
+  const loose = acts.length > 0 && on.length === 0
+  const toggleGroup = (id) => {
+    const next = on.includes(id) ? on.filter((g) => g !== id) : [...on, id]
+    onChange({ ...filters, activities: kindsOfGroups(next, seen) })
+  }
+  return (
+    <div className="fb-row">
+      <div className="fb-seg fb-actions" role="group" aria-label="Actions">
+        <span className="fb-seg-label">Actions</span>
+        {ACTION_GROUPS.map((g) => {
+          const isOn = on.includes(g.id)
+          const kinds = kindsOfGroups([g.id], seen)
+          const words = [...new Set(kinds.map((k) => activityLabel(k)))].join(', ')
+          const n = counts[g.id] || 0
+          return (
+            <button key={g.id} type="button" className={'chip sel' + (isOn ? ' on' : '') + (n ? '' : ' zero')}
+              aria-pressed={isOn} data-group={g.id}
+              title={`${isOn ? 'Showing' : 'Show only'} ${g.words}: ${words}`}
+              onClick={() => toggleGroup(g.id)}>
+              {g.words}<span className="chip-n">{n.toLocaleString()}</span>
+            </button>
+          )
+        })}
+        {(on.length > 0 || loose) && (
+          <button type="button" className="fb-mini" onClick={() => onChange({ ...filters, activities: [] })}
+            title="Show every kind of action again">
+            {loose ? `${acts.length} kind${acts.length === 1 ? '' : 's'} picked: clear` : 'All actions'}
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+// The zone times are read in (UTC, the machine's, mine) and the clock (24h,
+// AM/PM). Display only: what is stored and sent stays UTC. Saved with the
+// bridge's setTimePref, so the window opens the way it was left.
+function TimeSegments({ time }) {
+  const { pref, machine, setPref } = time
+  const unknown = !machine || !machine.known
+  const zoneTitle = (z) => {
+    if (z.id !== 'machine') return z.title
+    if (unknown) {
+      return "The evidence machine's time zone is not known"
+        + (machine && machine.reason ? ': ' + machine.reason : '.') + ' Times stay in UTC.'
+    }
+    return `${z.title}: ${machine.name || 'its zone'}, `
+      + (machine.years ? machine.dst_note : machine.dst ? 'daylight saving applied date by date' : (machine.dst_note || 'no daylight-saving rule'))
+  }
+  return (
+    <div className="fb-seg fb-time" role="group" aria-label="Time zone and clock">
+      <span className="fb-seg-label">Zone</span>
+      <span className="seg" role="radiogroup" aria-label="Time zone">
+        {ZONES.map((z) => {
+          const on = pref.zone === z.id
+          return (
+            <button key={z.id} type="button" role="radio" aria-checked={on}
+              className={'seg-opt' + (on ? ' on' : '')}
+              title={zoneTitle(z)} onClick={() => setPref({ ...pref, zone: z.id })}>
+              {z.words}
+            </button>
+          )
+        })}
+      </span>
+      <span className="seg" role="radiogroup" aria-label="Clock">
+        {CLOCKS.map((c) => {
+          const on = pref.clock === c.id
+          return (
+            <button key={c.id} type="button" role="radio" aria-checked={on}
+              className={'seg-opt' + (on ? ' on' : '')} title={c.title}
+              onClick={() => setPref({ ...pref, clock: c.id })}>{c.words}</button>
+          )
+        })}
+      </span>
     </div>
   )
 }

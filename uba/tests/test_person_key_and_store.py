@@ -15,6 +15,7 @@ from uba.engine.attribution import ActorResolver
 from uba.engine.behavior_engine import BehaviorEngine
 from uba.engine.extractors.context import ExtractorContext
 from uba.engine.rule_loader import DEFAULT_RULES_PATH, load_rules
+from uba.edition import FULL_ONLY_RULES, SLIM, edition
 from uba.utils.db_access import DbPool
 
 ALICE = "S-1-5-21-111-222-333-1001"
@@ -225,6 +226,10 @@ def test_find_4688_bisect_matches_a_linear_scan(artifacts_dir):
 
 # --------------------------------------------------------------------------- store
 def test_rule_count_is_the_rules_file(artifacts_dir):
+    if edition() == SLIM:
+        pytest.skip("the slim edition (public repository, desktop EXE) neither loads nor runs "
+                    "the full edition's rules %s, so it runs fewer rules than the rules file "
+                    "lists" % (FULL_ONLY_RULES,))
     with open(DEFAULT_RULES_PATH, encoding="utf-8") as fh:
         raw = json.load(fh)
     loaded = load_rules()

@@ -873,7 +873,7 @@ graph TD
 3.  **`CaseConfigurationFileManager`**: Manages low-level case config file operations.
 
 **Key Methods**:
--   `__init__(self, cases_directory: str = "cases")`: Initializes with a root directory for case configs.
+-   `__init__(self, cases_directory: Optional[str] = None)`: Initializes with a root directory for case configs. The default is `resolve_cases_directory()`: the configs folder's `cases/` (per-user in the installed app), never the working folder.
 -   `_load_templates()`, `_create_default_templates()`, `_save_templates()`: Manages configuration templates.
 -   `get_file_info(self, file_path: Path, case_id: str, file_type: str) -> ConfigurationFileInfo`: Retrieves file metadata and validity.
 -   `_calculate_file_checksum(self, file_path: Path) -> str`: Calculates SHA-256 checksum.
@@ -908,7 +908,7 @@ graph TD
 4.  **`CaseConfigurationManager`**: The core high-level case config manager.
 
 **Key Methods**:
--   `__init__(self, cases_directory: str = "cases")`: Initializes sub-managers and change tracking.
+-   `__init__(self, cases_directory: Optional[str] = None)`: Initializes sub-managers and change tracking. The default is `resolve_cases_directory()` (see above).
 -   `add_change_listener(self, listener: Callable[[ConfigurationChangeEvent], None])`, `_notify_change_listeners(...)`: Observer pattern for case config changes.
 -   `switch_to_case(self, case_id: str, auto_create: bool = True) -> bool`: Switches active case, loads its configs.
 -   `get_current_case_id() -> Optional[str]`: Returns current case ID.
@@ -947,7 +947,7 @@ graph TD
 4.  **`CaseSpecificConfigurationManager`**: Manages case-specific configurations.
 
 **Key Methods**:
--   `__init__(self, cases_directory: str = "cases")`: Initializes with the root cases directory.
+-   `__init__(self, cases_directory: Optional[str] = None)`: Initializes with the root cases directory. The default is `resolve_cases_directory()` (see above).
 -   `create_case_directory(self, case_id: str) -> Path`: Creates the directory structure for a new case.
 -   `get_case_directory(self, case_id: str) -> Path`: Returns path to a case directory.
 -   `case_exists(self, case_id: str) -> bool`: Checks if a case exists.

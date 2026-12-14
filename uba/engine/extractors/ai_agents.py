@@ -9,7 +9,7 @@ Two rules:
 
 The session record is the agent's own, written as it worked, so a command in
 it is proof that the agent ran it, not a person at the keyboard. The turn's
-details name the agent (`agent_transcript`), which who_drove.py reads as
+details name the agent (`agent_transcript`), which the full edition reads as
 automation; Crow-Eye Sentinel names it an AI agent.
 
 Prompts and commands are quoted as the parser kept them (secrets masked at
@@ -24,7 +24,7 @@ from typing import Dict, List
 from uba.engine.models import BehaviorEvent, EvidenceRef
 from uba.engine.extractors.artifacts import _mk, _rows, _hive_actor
 from uba.utils.db_access import table_columns
-from uba.utils.timeparse import normalize_ts
+from uba.utils.timeparse import _CANONICAL_RE, normalize_ts
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,7 @@ def ai_agent_sessions(ctx, rules) -> List[BehaviorEvent]:
             s[0] += 1
             s[1] += int(r[13] or 0)
             s[2] += int(r[14] or 0)
+    days = _session_days(ctx, rows)
     events = []
     for (rowid, agent, user, sid, parent, title, project, model, version, approval,
          first, last, prompts, commands, changes, tools) in rows:
@@ -103,30 +104,109 @@ def ai_agent_sessions(ctx, rules) -> List[BehaviorEvent]:
         changes = int(changes or 0) + sub_chg
         actor = _hive_actor(ctx, "the AI agent's session record", owner=user or None)
         who = actor[1] or user or "A user"
-        parts = []
-        if prompts:
-            parts.append("made {}".format(_plural(int(prompts), "request")))
-        if commands:
-            parts.append("ran {}".format(_plural(commands, "command")))
-        if changes:
-            parts.append("changed files {}".format(_plural(changes, "time")))
-        if n_sub:
-            parts.append("started {}".format(_plural(n_sub, "sub-agent")))
-        text = "{} worked with {} in {} {}".format(who, agent, _folder(project), _span(first, last))
-        if title:
-            text += " ('{}')".format(_short(title, 80))
-        if parts:
-            text += ": " + ", ".join(parts)
+        details = {"agent": agent, "session_id": sid, "project": project or "",
+                   "title": title or "", "model": model or "", "agent_version": version or "",
+                   "approval_mode": approval or "", "prompts": int(prompts or 0),
+                   "commands": commands, "file_changes": changes, "sub_agents": n_sub,
+                   "tool_calls": int(tools or 0), "user": user or ""}
+        evidence = [EvidenceRef(db="ai_agents", table="ai_agent_sessions", rowids=[rowid], count=1)]
+        per_day = days.get((agent, user, sid))
+        # whenever the session's record spans more than the day its steps
+        # are on, one day too (revision 5, ruling 10); a session within one
+        # day keeps its own line, already inside that day
+        spans_days = str(normalize_ts(last) or ts)[:10] != ts[:10]
+        if per_day and (len(per_day) > 1 or spans_days):
+            # one line per day the session has steps, clipped to that day,
+            # with that day's counts (round UBA-R4, revision 2, C; the
+            # lead's Q6): a day of its span with no step gets no line
+            multi = True
+            for day in sorted(per_day):
+                d = per_day[day]
+                text = _session_text(who, agent, project, d["first"], d["last"], title, d["prompts"],
+                                     d["commands"], d["changes"], 0)
+                if multi:
+                    text += " (one day of a session from {} to {})".format(
+                        str(normalize_ts(first) or first)[:10], str(normalize_ts(last) or last)[:10])
+                events.append(_mk(
+                    rule, ctx, d["first"], actor, text, evidence, ts_end=d["last"], caveat=CAVEAT_TRANSCRIPT,
+                    app_name=agent,
+                    details=dict(details, day=day, day_prompts=d["prompts"], day_commands=d["commands"],
+                                 day_file_changes=d["changes"], day_sub_agents=0,
+                                 quarters=d.get("quarters") or {},
+                                 session_first=str(normalize_ts(first) or first or ""),
+                                 session_last=str(normalize_ts(last) or last or ""))))
+            continue
+        text = _session_text(who, agent, project, first, last, title, int(prompts or 0), commands, changes, n_sub)
+        quarters = {}
+        for d in (per_day or {}).values():
+            quarters.update(d.get("quarters") or {})
         events.append(_mk(
-            rule, ctx, ts, actor, text,
-            [EvidenceRef(db="ai_agents", table="ai_agent_sessions", rowids=[rowid], count=1)],
+            rule, ctx, ts, actor, text, evidence,
             ts_end=normalize_ts(last) or ts, caveat=CAVEAT_TRANSCRIPT, app_name=agent,
-            details={"agent": agent, "session_id": sid, "project": project or "",
-                     "title": title or "", "model": model or "", "agent_version": version or "",
-                     "approval_mode": approval or "", "prompts": int(prompts or 0),
-                     "commands": commands, "file_changes": changes, "sub_agents": n_sub,
-                     "tool_calls": int(tools or 0), "user": user or ""}))
+            details=dict(details, quarters=quarters, session_first=ts,
+                         session_last=str(normalize_ts(last) or ts))))
     return events
+
+
+def _session_text(who, agent, project, first, last, title, prompts, commands, changes, n_sub):
+    parts = []
+    if prompts:
+        parts.append("made {}".format(_plural(int(prompts), "request")))
+    if commands:
+        parts.append("ran {}".format(_plural(int(commands), "command")))
+    if changes:
+        parts.append("changed files {}".format(_plural(int(changes), "time")))
+    if n_sub:
+        parts.append("started {}".format(_plural(n_sub, "sub-agent")))
+    text = "{} worked with {} in {} {}".format(who, agent, _folder(project), _span(first, last))
+    if title:
+        text += " ('{}')".format(_short(title, 80))
+    if parts:
+        text += ": " + ", ".join(parts)
+    return text
+
+
+def _session_days(ctx, sessions):
+    """{(agent, user, top session id): {day: {"first", "last", "prompts",
+    "commands", "changes"}}} from the steps (a sub-agent's under the session
+    that started it), one grouped read of ai_agent_steps."""
+    out = {}
+    if not ctx.pool.has_table("ai_agents", "ai_agent_steps"):
+        return out
+    top = {}
+    for r in sessions:
+        agent, user, sid, parent = r[1], r[2], r[3], r[4]
+        top[(agent, user, sid)] = parent or sid
+    rows = _rows(ctx, "ai_agents",
+                 "SELECT agent, user_name, session_id, ts, role, kind FROM ai_agent_steps "
+                 "WHERE kind IN ('prompt', 'command', 'file_write', 'file_edit')")
+    for agent, user, sid, ts, role, kind in rows:
+        t = normalize_ts(ts)
+        if not t:
+            continue
+        key = (agent, user, top.get((agent, user, sid), sid))
+        day = out.setdefault(key, {}).setdefault(t[:10], {"first": t, "last": t, "prompts": 0, "commands": 0,
+                                                          "changes": 0, "quarters": {}})
+        if t < day["first"]:
+            day["first"] = t
+        if t > day["last"]:
+            day["last"] = t
+        # per 15 minutes (every zone's offset is a whole quarter hour): the
+        # counts and the first and last step, so a view in any zone regroups
+        # the session by its own day (round UBA-R4, revision 6, ruling 2)
+        q = "{}{:02d}".format(t[:14], (int(t[14:16]) // 15) * 15) if len(t) >= 16 and t[14:16].isdigit() else t[:16]
+        quarter = day["quarters"].setdefault(q, [0, 0, 0, t, t])
+        quarter[3], quarter[4] = min(quarter[3], t), max(quarter[4], t)
+        if kind == "prompt" and role == "user":
+            day["prompts"] += 1
+            quarter[0] += 1
+        elif kind == "command":
+            day["commands"] += 1
+            quarter[1] += 1
+        elif kind in ("file_write", "file_edit"):
+            day["changes"] += 1
+            quarter[2] += 1
+    return out
 
 
 def _flush(rule, ctx, turn, events):
@@ -207,6 +287,102 @@ def _sender(turn) -> str:
     return ""
 
 
+TURN_GAP_SECONDS = 10 * 60
+
+
+def _ts_epoch(ts):
+    from uba.utils.timeparse import epoch_seconds
+    return epoch_seconds(normalize_ts(ts) or "")
+
+
+class _FastEpoch:
+    """_ts_epoch, with the app-wide 'YYYY-MM-DD HH:MM:SS' form (every step
+    time AI_Agent_Claw writes) read as its day's midnight - parsed once per
+    day, by _ts_epoch itself - plus the time of day. Any other value, a field
+    out of range, or a day _ts_epoch does not read, takes _ts_epoch's path
+    (D152-PERF2: 343,000 parses were 3.5 s of the turns)."""
+
+    __slots__ = ("_days",)
+
+    def __init__(self):
+        self._days = {}
+
+    def __call__(self, ts):
+        if type(ts) is str and len(ts) == 19:
+            if _CANONICAL_RE.match(ts):
+                h, m, s = int(ts[11:13]), int(ts[14:16]), int(ts[17:19])
+                if h < 24 and m < 60 and s < 60:
+                    day = ts[:10]
+                    midnight = self._days.get(day, False)
+                    if midnight is False:
+                        midnight = self._days[day] = _ts_epoch(day + " 00:00:00")
+                    if midnight is not None:
+                        return midnight + (h * 3600 + m * 60 + s)
+        return _ts_epoch(ts)
+
+
+def _gap(last, ts) -> float:
+    """Seconds from a turn's last step to this one (0 when either is unread)."""
+    a, b = _ts_epoch(last), _ts_epoch(ts)
+    return (b - a) if a is not None and b is not None else 0.0
+
+
+class _Epochs:
+    """_ts_epoch of the step times in the order they are read, each string
+    parsed once while it repeats: the steps come sorted by session and time,
+    so a turn's last step and the next one are mostly the same few strings,
+    and _gap parsed both for every step (D152-PERF)."""
+
+    __slots__ = ("_last", "_prev", "parsed", "_epoch")
+
+    def __init__(self):
+        self._last = self._prev = (object(), None)
+        self.parsed = 0
+        self._epoch = _FastEpoch()
+
+    def __call__(self, ts):
+        last = self._last
+        if last[0] == ts and type(last[0]) is type(ts):
+            return last[1]
+        prev = self._prev
+        if prev[0] == ts and type(prev[0]) is type(ts):
+            self._prev, self._last = last, prev        # the most recent first
+            return prev[1]
+        value = self._epoch(ts)
+        self.parsed += 1
+        self._prev, self._last = last, (ts, value)
+        return value
+
+    def gap(self, last, ts) -> float:
+        """_gap(last, ts), from the kept epochs."""
+        a, b = self(last), self(ts)
+        return (b - a) if a is not None and b is not None else 0.0
+
+
+
+# The columns a turn reads only from the step that opens it (who sent the
+# prompt, its text, sub-agent or not, the session's name). They sit after
+# `text` and `output` in the row, so reading them walks every overflow page of
+# both: asked for every step, they were 2.4 GB of a 2.9 GB case's reads
+# (D152-PERF2). They are asked for the steps that open a turn that is told.
+HEAVY_CHUNK = 500
+
+
+def _heavy(ctx, rowids, has_origin, has_session_name):
+    """{rowid: (is_sidechain, text[:600], origin, session_name)} of the steps."""
+    out = {}
+    ids = sorted(rowids)
+    sql = ("SELECT rowid, is_sidechain, substr(text, 1, 600), {}, {} FROM ai_agent_steps "
+           "WHERE rowid IN ({{}})".format("origin" if has_origin else "''",
+                                          "session_name" if has_session_name else "''"))
+    for i in range(0, len(ids), HEAVY_CHUNK):
+        part = ids[i:i + HEAVY_CHUNK]
+        for rowid, side, text, origin, session_name in _rows(
+                ctx, "ai_agents", sql.format(",".join("?" * len(part))), part):
+            out[rowid] = (side, text, origin, session_name)
+    return out
+
+
 def ai_agent_turns(ctx, rules) -> List[BehaviorEvent]:
     rule = rules[0]
     if not ctx.pool.has_table("ai_agents", "ai_agent_steps"):
@@ -215,18 +391,24 @@ def ai_agent_turns(ctx, rules) -> List[BehaviorEvent]:
     conn = ctx.pool.get("ai_agents")
     have = {c.lower() for c in table_columns(conn, "ai_agent_steps")} if conn is not None else set()
     has_origin = "origin" in have
+    # The steps in the order the turns are cut, with the columns every step
+    # needs (all before `text` in the row); the ones only a turn's first step
+    # needs are read after, for the turns that are told (_heavy). The table
+    # is read in its own order (NOT INDEXED), its pages forward, then sorted:
+    # found through the acts index, each step was a read of its own page at
+    # random, 40 s on a 2.9 GB case not yet in memory against 10 s forward
+    # (D152-PERF2). The ORDER BY is the whole order, so the plan changes
+    # nothing in it.
     rows = _rows(ctx, "ai_agents",
                  "SELECT rowid, agent, user_name, session_id, step_id, ts, role, kind, command, "
-                 "target, cwd, is_sidechain, substr(text, 1, 600), {}, {} FROM ai_agent_steps "
+                 "target, cwd FROM ai_agent_steps NOT INDEXED "
                  "WHERE kind IN ('prompt', 'notice', 'command', 'file_write', 'file_edit') "
-                 "ORDER BY agent, user_name, session_id, ts, rowid".format(
-                     "origin" if has_origin else "''",
-                     "session_name" if "session_name" in have else "''"))
-    events: List[BehaviorEvent] = []
+                 "ORDER BY agent, user_name, session_id, ts, rowid")
+    turns = []
     seen: Dict[str, set] = defaultdict(set)   # a resumed or forked session repeats steps
     turn = None
-    for (rowid, agent, user, session, step_id, ts, role, kind, command, target, cwd,
-         side, text, origin, session_name) in rows:
+    epochs = _Epochs()
+    for (rowid, agent, user, session, step_id, ts, role, kind, command, target, cwd) in rows:
         key = (agent, user, session)
         # A prompt starts a turn whoever sent it: the person, the main agent
         # (to its sub-agent), another agent session, a scheduled task or a
@@ -243,23 +425,27 @@ def ai_agent_turns(ctx, rules) -> List[BehaviorEvent]:
         seen[agent].add(step_id)
         if repeat and not (starts or woken):
             continue
-        if turn is None or turn["key"] != key or starts or woken:
-            if turn is not None:
-                _flush(rule, ctx, turn, events)
+        # a step more than TURN_GAP_SECONDS after the turn's last is a new
+        # turn of its own (round UBA-R4, revision 2, C), as a new request is
+        gap = turn is not None and turn["key"] == key and epochs.gap(turn["last"], ts) > TURN_GAP_SECONDS
+        if turn is None or turn["key"] != key or starts or woken or gap:
+            # its first step's own columns are filled in below (_heavy)
             turn = {"key": key, "agent": agent, "user": user, "session": session,
-                    "sidechain": int(side or 0), "cwd": cwd or "", "first": ts, "last": ts,
-                    "prompt": text if starts and not repeat else "",
+                    "opened_by": (rowid, starts, repeat),
+                    "cwd": cwd or "", "first": ts, "last": ts,
                     "prompt_rowid": rowid if starts and not repeat else None,
-                    "prompt_role": role if starts else "", "origin": origin if starts else "",
-                    "session_name": session_name or "",
+                    "prompt_role": role if starts else "",
                     "woken": woken, "commands": [], "files": []}
+            turns.append(turn)
             if starts or woken:
                 continue
         if role != "assistant":
             continue
         if ts and (not turn["first"] or ts < turn["first"]):
             turn["first"] = ts
-        if ts and ts > turn["last"]:
+        # A turn whose first step had no time starts with last = None: the
+        # comparison raised TypeError and the case lost every AI turn.
+        if ts and (not turn["last"] or ts > turn["last"]):
             turn["last"] = ts
         if cwd and not turn["cwd"]:
             turn["cwd"] = cwd
@@ -267,6 +453,16 @@ def ai_agent_turns(ctx, rules) -> List[BehaviorEvent]:
             turn["commands"].append((command, rowid))
         elif kind in ("file_write", "file_edit") and target:
             turn["files"].append((target, rowid))
-    if turn is not None:
-        _flush(rule, ctx, turn, events)
+    # Only a turn that ran a command or changed a file is told (_flush).
+    told = [t for t in turns if t["commands"] or t["files"]]
+    heavy = _heavy(ctx, {t["opened_by"][0] for t in told}, has_origin, "session_name" in have)
+    events: List[BehaviorEvent] = []
+    for t in told:
+        rowid, starts, repeat = t.pop("opened_by")
+        side, text, origin, session_name = heavy.get(rowid, (None, None, None, None))
+        t["sidechain"] = int(side or 0)
+        t["prompt"] = text if starts and not repeat else ""
+        t["origin"] = origin if starts else ""
+        t["session_name"] = session_name or ""
+        _flush(rule, ctx, t, events)
     return events

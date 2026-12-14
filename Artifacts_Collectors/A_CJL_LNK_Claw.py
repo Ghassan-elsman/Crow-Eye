@@ -23,6 +23,19 @@ except ImportError:
     print(" [!] Please install olefile: pip install olefile")
     sys.exit(1)
 
+
+def _source_read():
+    """Crow-Claw's shared reader (crow_claw/core/source_read.py): a live
+    shortcut or Jump List is read with its last-access time held (D152-FIX
+    D1). Imported on first use: loading this parser does not load
+    Crow-Claw, but the first call does (importing source_read runs the
+    crow_claw.core package, its collector and copy rungs included)."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        from crow_claw.core import source_read
+    return source_read
+
 # Constants for magic numbers
 FILETIME_THRESHOLD = 10000000000000000  # Threshold for Windows FILETIME detection
 UNIX_TIMESTAMP_LIMIT = 2147483647       # Unix timestamp limit for 32-bit systems
@@ -2039,8 +2052,13 @@ def extract_artifacts_from_file(filepath, appids=None, known_guids=None):
         if "automaticdestinations-ms" in filename.lower():
             appid_hex = filename.split('.')[0].lower()
             app_info = appids.get(appid_hex, ("Unknown", "Unknown"))
-            if olefile.isOleFile(filepath):
-                ole = olefile.OleFileIO(filepath)
+            # Read once through the shared reader (the access time held);
+            # olefile is given the bytes, never the path, which it would open
+            # through an ordinary handle.
+            import io
+            ole_data = _source_read().read_source(filepath)
+            if ole_data[:len(olefile.MAGIC)] == olefile.MAGIC:
+                ole = olefile.OleFileIO(io.BytesIO(ole_data))
                 destlist_entries = []
                 dest_header = {}
                 if ole.exists('DestList'):
@@ -2104,9 +2122,8 @@ def extract_artifacts_from_file(filepath, appids=None, known_guids=None):
             appid_hex = filename.split('.')[0].lower()
             app_info = appids.get(appid_hex, ("Unknown", "Unknown"))
             try:
-                with open(filepath, 'rb') as f:
-                    data = f.read()
-                
+                data = _source_read().read_source(filepath)
+
                 # Requirement 13A: Parse CustomDestinations Global Header
                 global_header = parse_custom_destinations_global_header(data)
                 
@@ -2216,8 +2233,7 @@ def extract_artifacts_from_file(filepath, appids=None, known_guids=None):
                 
         # 3. LNK Files
         elif filename.lower().endswith(".lnk"):
-            with open(filepath, 'rb') as f:
-                data = f.read()
+            data = _source_read().read_source(filepath)
             lnk_parser = LnkStreamParser(data, known_guids=known_guids)
             entry = clean_entry.copy()
             entry.update(lnk_parser.parsed_data)
@@ -2283,7 +2299,9 @@ def get_user_profiles():
 def safe_copy(src, dst):
     try:
         if not os.path.exists(src) or os.path.exists(dst): return False
-        shutil.copy2(src, dst)
+        # Through the shared reader: copying the live shortcut does not stamp
+        # its last-access time (shutil.copy2 read it through a plain handle).
+        _source_read().copy_source(src, dst)
         return os.path.exists(dst)
     except Exception:
         return False

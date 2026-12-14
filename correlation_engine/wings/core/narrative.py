@@ -1,7 +1,7 @@
 """A Wing's narrative: the sentence its author writes for how a match reads.
 
-The person who understood the detection phrases how it is told (cu-narr,
-0x20d3; Sentinel 21.3). The Wing carries the template; a match fills it, only
+The person who understood the detection phrases how it is told. The
+Wing carries the template; a match fills it, only
 from the match's own records, and nothing else is added.
 
     narrative.problems(template, feather_ids)   what is wrong with a template
@@ -27,7 +27,7 @@ hold is shown as "[no <name>]" - never guessed.
 NO WORD OF INTENT. A narrative says what the records show - who, which
 program, when, what followed - never why. The words the author writes (the
 template outside its placeholders) are checked against INTENT, the same list
-Sentinel's narratives use (sentinel_server/analysis/drift_narrative.INTENT),
+Crow-Eye Sentinel's narratives use,
 and a template holding one is refused. What a record itself says is quoted as
 evidence, not checked: a file named "plan to hide.zip" is a file name.
 """
@@ -38,8 +38,8 @@ from typing import Any, Dict, Iterable, List, Optional
 __all__ = ["INTENT", "NarrativeError", "FIRE_FIELDS", "MAX_CHARS", "problems", "check", "render",
            "placeholders"]
 
-# Kept identical to Sentinel's analysis/drift_narrative.INTENT (decision 607),
-# so a template the desktop accepts is one Sentinel's server accepts too.
+# Kept identical to Crow-Eye Sentinel's own list, so a template the desktop
+# accepts is one Sentinel accepts too.
 INTENT = re.compile(
     r"\b(meant|means to|mean to|tried|tries|trying|try to|attempt\w*|"
     r"wanted|wants|want to|intend\w*|in order to|so as to|so that|"

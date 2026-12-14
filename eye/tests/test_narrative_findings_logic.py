@@ -7,6 +7,9 @@ Regression: an INCONCLUSIVE sub-question must become a `negative` finding — ne
 result keyword-matches it (the `or conclusion` clause used to defeat the
 inconclusive guard). An `answered` sub-question with matching evidence stays
 `proven`.
+
+Round DM (R7): a cited `db:table:rowid` proves a behaviour only when a tool really
+returned that row, so the tool rows here carry their database/table/row_id.
 """
 
 import logging
@@ -57,7 +60,8 @@ class TestFourLevelHierarchy(unittest.TestCase):
         checklist = [{"q": raw_q, "status": "answered", "kind": "question", "why": ""}]
         all_tool_results = [
             {"tool_name": "query_database", "success": True,
-             "result": {"columns": ["v"], "data": [{"v": "run key persistence x.exe"}]},
+             "result": {"columns": ["v"], "data": [{"database": "reg.db", "table": "run", "row_id": 1, "v": "run key persistence x.exe"},
+                                                          {"database": "reg.db", "table": "run", "row_id": 2, "v": "logon"}]},
              "parameters": {"sql_query": "SELECT v FROM reg", "database_name": "reg.db"}},
         ]
         trace = {"sub_questions": [{
@@ -96,7 +100,7 @@ class TestFourLevelHierarchy(unittest.TestCase):
         checklist = [{"q": raw_q, "status": "answered", "kind": "question", "why": ""}]
         all_tool_results = [
             {"tool_name": "query_database", "success": True,
-             "result": {"columns": ["v"], "data": [{"v": "persistence x.exe run key"}]},
+             "result": {"columns": ["v"], "data": [{"database": "reg.db", "table": "run", "row_id": 1, "v": "persistence x.exe run key"}]},
              "parameters": {"sql_query": "SELECT v FROM reg", "database_name": "reg.db"}},
         ]
         trace = {"sub_questions": [{
@@ -166,7 +170,7 @@ class TestMapChecklistForSimpleQuestions(unittest.TestCase):
         raw_q = "is x.exe malisous??"
         all_tool_results = [
             {"tool_name": "query_database", "success": True,
-             "result": {"columns": ["v"], "data": [{"v": "run key persistence x.exe"}]},
+             "result": {"columns": ["v"], "data": [{"database": "reg.db", "table": "run", "row_id": 1, "v": "run key persistence x.exe"}]},
              "parameters": {"sql_query": "SELECT v FROM reg", "database_name": "reg.db"}},
         ]
         map_checklist = QueryProcessor._build_map_checklist([], raw_q, all_tool_results)

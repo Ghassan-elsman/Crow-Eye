@@ -90,9 +90,13 @@ class TheToolIsRegisteredEverywhere(unittest.TestCase):
 
 
 def _find_case():
+    """The newest parsed case under CROW_EYE_CASE_ROOT, or None.
+
+    Only there (D152-FIX2, test privacy): %TEMP% and ./cases hold real case
+    data - collection working copies, cases parsed there - and a test never
+    goes looking for it. Unset, the behaviour checks skip."""
     explicit = os.environ.get("CROW_EYE_CASE_ROOT")
-    roots = [explicit] if explicit else [os.path.join(REPO, "cases"),
-                                         os.environ.get("TEMP", "")]
+    roots = [explicit] if explicit else []
     found = []
     for base in roots:
         if not base or not os.path.isdir(base):

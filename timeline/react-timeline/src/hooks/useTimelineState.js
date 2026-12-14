@@ -44,6 +44,10 @@ const DEFAULT_ARTIFACTS = {
   event_logs: true,
   browser: true,
   ai_agents: true,
+  processes: true,
+  // Imported evidence: a real toggle now (laneSources pillOf), on by default
+  // as its marks always were.
+  imported: true,
   // Two start OFF. A registry key's write time is an
   // upper bound on every value under it, so these are shown only when
   // the analyst asks - otherwise ~2,200 of them cluster on install day

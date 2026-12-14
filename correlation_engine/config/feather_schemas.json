@@ -117,7 +117,7 @@
   "Shellbags": {
     "artifact_type": "Registry",
     "primary_timestamp_column": "modified_date",
-    "secondary_timestamp_columns": ["created_date", "accessed_date"],
+    "secondary_timestamp_columns": ["created_date", "accessed_date", "bag_last_written"],
     "identity_columns_preferred": ["file_name", "parent_path"],
     "table_kind": "user_activity"
   },

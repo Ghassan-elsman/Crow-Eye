@@ -1,4 +1,4 @@
-"""The one place Eye's tools reach a case's evidence (Sentinel 17.1).
+"""The one place Eye's tools reach a case's evidence.
 
 ``CaseDataSource`` is what every tool goes through: tables, columns and
 schema, read-only queries, the full-text search, single rows, time windows and
@@ -176,6 +176,14 @@ class CaseDataSource(Protocol):
     #       a row filter written in SQLite SQL (timeline/data/artifact_map
     #       ROW_FILTERS) in this source's dialect, or None when it cannot be
     #       translated - the tool then runs without it and says so.
+    #   list_time_window(database, table, list_column, start, end, columns=(),
+    #                    name_from=(), same_as=None, limit=100) -> (rows, total)
+    #       the times held in a JSON-list column (artifact_map
+    #       LIST_TIME_COLUMNS: a .pf's run_times), one row per entry in
+    #       [start, end], shaped as time_window's; an entry equal to the row's
+    #       ``same_as`` column is left out (that column already gives it). A
+    #       source without it: query_timeline leaves the list out and says so
+    #       (``list_times_not_split``).
 
 
 # ----------------------------------------------------- the dialect, told --

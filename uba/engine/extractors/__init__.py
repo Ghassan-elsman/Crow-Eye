@@ -7,6 +7,8 @@ from uba.engine.extractors import files as _files
 from uba.engine.extractors import browser as _browser
 from uba.engine.extractors import story_rules as _story
 from uba.engine.extractors import ai_agents as _ai
+from uba.engine.extractors import data_rules as _data
+from uba.engine.extractors import signals as _signals
 
 # name -> callable(ctx, rules) -> list[BehaviorEvent]
 # 'rules' is the list of rule dicts sharing that extractor (most extractors
@@ -20,6 +22,9 @@ EXTRACTORS = {
     "usb_file_copy": _story.usb_file_copy,
     "files_collected": _story.files_collected,
     "input_activity": _story.input_activity,
+    # Built-in rules written as data: the "data" block of the rule in
+    # behavior_rules.json says what to read (extractors/data_rules.py).
+    "data_rule": _data.data_rule,
     # AI agent sessions (ai_agents.db): the session, and each request's commands.
     "ai_agent_sessions": _ai.ai_agent_sessions,
     "ai_agent_turns": _ai.ai_agent_turns,
@@ -98,4 +103,11 @@ EXTRACTORS = {
     "browser_crypto_wallet": _browser.browser_crypto_wallet,
     "browser_open_tabs": _browser.browser_open_tabs,
     "browser_media_playback": _browser.browser_media_playback,
+    # 2026-11-12 audit: user-activity tables no rule read.
+    "browser_bookmarks": _browser.browser_bookmarks,
+    "file_dialog_program": _artifacts.file_dialog_program,
+    "usb_storage_connection": _artifacts.usb_storage_connection,
+    # Round CE48-2 (Signal over noise step 2): one extractor, two signal
+    # rules - program_first_seen and persistence_first_seen (signals.py).
+    "first_seen_signals": _signals.first_seen,
 }

@@ -36,9 +36,14 @@ _ids = itertools.count(1)
 _sections = {}          # token -> [reason, started, alive]
 _pending = {}           # key -> fn, insertion-ordered
 _listeners = []         # called with (busy: bool) when the state flips
+# tokens of the sections that write INTO the case's evidence (Target_Artifacts):
+# a parse, a re-parse, an import, the MFT/USN correlation. A Database Search,
+# a File Browser copy or a case open is a writer (it excludes the GUI's other
+# work) but writes no evidence (is_writing_case, round D152-PERF2 N1).
+_case_writers = set()
 
 
-def begin(reason, alive=None, writer=True):
+def begin(reason, alive=None, writer=True, writes_case=False):
     """Mark work as running. Returns the token to hand to end().
 
     `writer=True` (the default) means the section writes the case or fills its
@@ -46,11 +51,16 @@ def begin(reason, alive=None, writer=True):
     import, correlation. `writer=False` marks a read-only section (loading
     already-written data into the GUI, counting rows for a badge): it still
     makes the app "busy", but read-only views may open alongside it (is_writing).
+
+    `writes_case=True` marks a section that writes the evidence databases
+    themselves (is_writing_case): a reader then never opens one immutable.
     """
     with _lock:
         was = _busy_locked()
         token = next(_ids)
         _sections[token] = [str(reason or "Working"), time.monotonic(), alive, bool(writer)]
+        if writes_case:
+            _case_writers.add(token)
     if not was:
         _notify(True)
     return token
@@ -61,6 +71,7 @@ def end(token):
     if token is None:
         return
     with _lock:
+        _case_writers.discard(token)
         if _sections.pop(token, None) is None:
             return
         idle = not _busy_locked()
@@ -70,8 +81,8 @@ def end(token):
 
 
 @contextlib.contextmanager
-def busy(reason, alive=None, writer=True):
-    token = begin(reason, alive, writer)
+def busy(reason, alive=None, writer=True, writes_case=False):
+    token = begin(reason, alive, writer, writes_case)
     try:
         yield token
     finally:
@@ -89,6 +100,7 @@ def _prune_locked():
                 dead = True          # e.g. the worker's C++ object is gone
         if dead:
             _sections.pop(token, None)
+            _case_writers.discard(token)
 
 
 def _busy_locked(exclude=None):
@@ -110,6 +122,15 @@ def is_busy(exclude=None):
 def _writing_locked(exclude=None):
     _prune_locked()
     return any(_sections[t][3] for t in _sections if t != exclude)
+
+
+def is_writing_case():
+    """Is a section running that writes the case's evidence databases - a
+    parse, a re-parse, an import, the MFT/USN correlation (begin's
+    writes_case)? utils/evidence_db then opens no reader immutable."""
+    with _lock:
+        _prune_locked()
+        return any(t in _sections for t in _case_writers)
 
 
 def is_writing(exclude=None):
@@ -259,6 +280,7 @@ def reset():
     with _lock:
         _sections.clear()
         _pending.clear()
+        _case_writers.clear()
 
 
 def format_elapsed(seconds):

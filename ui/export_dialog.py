@@ -151,7 +151,8 @@ def source_rows(src):
     if not src.get("sql"):
         return
     import sqlite3
-    conn = sqlite3.connect("file:%s?mode=ro" % src["db"].replace("\\", "/"), uri=True, timeout=10)
+    from utils import evidence_db   # read-only, a network share too (D152-PERF2)
+    conn = evidence_db.live_connect(src["db"], timeout=10)   # streamed: plain mode=ro (N3)
     try:
         cur = conn.execute(src["sql"], src.get("params") or ())
         while True:

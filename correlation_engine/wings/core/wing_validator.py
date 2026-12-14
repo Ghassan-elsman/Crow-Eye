@@ -33,7 +33,7 @@ class WingValidator:
         category = getattr(wing, 'wing_category', None)
         errors.extend(category_problems(category, wing.semantic_rules, wing.feathers,
                                         behaviour=behaviour_fields_of(wing)))
-        # Where its rows may come from: declared, never assumed (14.2).
+        # Where its rows may come from: declared, never assumed.
         errors.extend(host_scope_problems(getattr(wing, 'host_scope', None)))
 
         # A Behaviour Wing names no Feathers and has no correlation window

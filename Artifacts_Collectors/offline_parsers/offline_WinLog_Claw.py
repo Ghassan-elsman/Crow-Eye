@@ -859,11 +859,13 @@ def image_zone_converter(case_path, scanned_dir):
         hive = _offline_system_hive(case_path, [scanned_dir])
         if not hive:
             return None, "local time; UTC not given - no single SYSTEM hive in the case"
-        from Registry import Registry
-        reg = Registry.Registry(hive)
-        current = reg.open("Select").value("Current").value()
-        key = reg.open("ControlSet%03d\\Control\\TimeZoneInformation" % current)
-        vals = {v.name(): v.value() for v in key.values()}
+        # Crow-Eye's own hive reader; a dirty SYSTEM is read
+        # as its logs leave it.
+        from Artifacts_Collectors.crow_regf import Registry
+        with Registry.Registry(hive) as reg:
+            current = reg.open("Select").value("Current").value()
+            key = reg.open("ControlSet%03d\\Control\\TimeZoneInformation" % current)
+            vals = {v.name(): v.value() for v in key.values()}
         convert = windows_zone_to_utc(vals.get("Bias", 0), vals.get("StandardBias", 0),
                                       vals.get("DaylightBias", 0), vals.get("StandardStart"),
                                       vals.get("DaylightStart"))

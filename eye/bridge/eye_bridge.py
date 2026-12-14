@@ -119,6 +119,17 @@ def safe_json_dumps(obj):
 
 logger = logging.getLogger(__name__)
 
+
+def default_reports_dir() -> str:
+    """Where an Eye report goes when no case is set: reports/ in Crow-Eye's
+    per-user folder (utils.path_utils.get_user_data_dir, %APPDATA%\\CrowEye).
+    Never the working folder, which from the shortcut is the install folder.
+    The folder is only named here; the export makes it once approved."""
+    import os
+    from utils.path_utils import get_user_data_dir
+    return os.path.join(os.path.abspath(get_user_data_dir()), "reports")
+
+
 class QueryWorker(QThread):
     """
     Background worker thread to run ContextManager queries without blocking the GUI.
@@ -436,8 +447,12 @@ class EYEBridge(QObject):
     # The window's log readers too: each reads a whole .jsonl from the case's
     # EYE_Logs when the window opens, and a long investigation's dialogue log
     # (up to 4 KB per tool result) grows past what the GUI thread should parse.
+    # The Narrative Map's read and commit too: a commit can wait for the case lock
+    # (up to 15 s while another program holds it), and the window must never wait
+    # with it (round DM, 11).
     _ASYNC_SLOTS = frozenset(("query_database", "get_step_history", "get_dialogue_history",
-                              "get_gep_turns", "get_reasoning_turns"))
+                              "get_gep_turns", "get_reasoning_turns",
+                              "commitMapEdit", "getNarrativeMap"))
     
     def __init__(
         self,
@@ -459,8 +474,18 @@ class EYEBridge(QObject):
         """
         super().__init__(parent)
         from PyQt5.QtCore import QThreadPool
-        self._async_pool = QThreadPool(self)
+        # No Qt parent: QThreadPool's destructor waits for every running call, and
+        # a commit may wait up to 15 s for the case lock. Closing the Eye window
+        # must not wait with it (round DM, 12): when the window goes, the pool is
+        # parked until its calls end (visualizations.async_bridge._RETIRED), and
+        # each call still ends sealed or cleanly refused.
+        self._async_pool = QThreadPool()
         self._async_pool.setMaxThreadCount(2)
+        if parent is not None:
+            try:
+                parent.destroyed.connect(lambda *_a, p=self._async_pool: EYEBridge._park_pool(p))
+            except Exception as e:
+                logger.debug(f"EYEBridge: could not watch the parent window: {e}")
         self._finished.connect(self._deliver_async, Qt.QueuedConnection)
         self.context_manager = context_manager
         self.database_service = database_service
@@ -496,7 +521,20 @@ class EYEBridge(QObject):
         except ValueError:
             args = [args_json]
         from visualizations.async_bridge import _Call
-        self._async_pool.start(_Call(self, method, request_id, args))
+        # Off the GUI thread a commit may wait for the case lock (the plain slot,
+        # on the GUI thread, never does).
+        target = "_commit_map_edit_waiting" if method == "commitMapEdit" else method
+        self._async_pool.start(_Call(self, target, request_id, args))
+
+    @staticmethod
+    def _park_pool(pool):
+        """The window closed: keep its pool (queued commits included) until its
+        calls end, without waiting for them."""
+        from PyQt5.QtCore import QTimer
+        from visualizations import async_bridge as ab
+        if pool not in ab._RETIRED:
+            ab._RETIRED.add(pool)
+            QTimer.singleShot(250, ab._sweep_retired)
 
     def wait_for_async_calls(self, msecs=30000):
         """Tests and window shutdown: wait for the calls in flight."""
@@ -2120,7 +2158,8 @@ class EYEBridge(QObject):
         Runs on the main thread - from the UI's Export button (``source="ui"``)
         or from ``_show_hitl_dialog`` when the model asked (``source="model"``).
         With a case set on the ReportEngine the report goes into the case's
-        ``Reports`` folder (and its index); otherwise into ``<cwd>/reports``.
+        ``Reports`` folder (and its index); otherwise into the per-user
+        folder's ``reports`` (default_reports_dir), made only once approved.
         The path shown in the dialog is the path written, and every written
         file gets an ``export written`` line in the custody ledger.
         """
@@ -2168,8 +2207,12 @@ class EYEBridge(QObject):
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = f"forensic_report_{timestamp}{file_extension}"
             
-            # The case's Reports folder when a case is set, else <cwd>/reports
+            # The case's Reports folder when a case is set, else the per-user
+            # folder's reports/ (never the working folder: from the shortcut
+            # that is the install folder). The latter is made only once the
+            # user approves the export.
             case_dir = getattr(self.report_engine, "case_directory", None)
+            reports_dir = None
             if case_dir:
                 from eye.services.case_directory_manager import CaseDirectoryManager
                 case_manager = CaseDirectoryManager(case_dir)
@@ -2179,8 +2222,7 @@ class EYEBridge(QObject):
                 destination_path = case_manager.get_report_path(
                     case_number, "Forensic_Report", file_extension.lstrip("."))
             else:
-                reports_dir = os.path.join(os.getcwd(), "reports")
-                os.makedirs(reports_dir, exist_ok=True)
+                reports_dir = default_reports_dir()
                 destination_path = os.path.join(reports_dir, filename)
 
             # Names are stamped to the second, and the write below replaces
@@ -2214,7 +2256,9 @@ class EYEBridge(QObject):
             if dialog.was_approved():
                 # User approved - proceed with export
                 logger.info(f"Export approved by user. Writing to {destination_path}")
-                
+                if reports_dir:
+                    os.makedirs(reports_dir, exist_ok=True)
+
                 # Write the file at exactly the approved path (the engine also
                 # indexes it when a case is set) and use the path it reports.
                 if format_type_lower == "html":
@@ -2552,7 +2596,7 @@ class EYEBridge(QObject):
         # Path to custom semantic rules file
         # Where SemanticMappingManager reads them, not the working folder
         from utils.path_utils import PathUtils
-        rules_file = PathUtils.get_executable_dir() / "configs" / "semantic_rules_custom.json"
+        rules_file = PathUtils.get_user_configs_dir() / "semantic_rules_custom.json"
         
         # Ensure configs directory exists
         rules_file.parent.mkdir(parents=True, exist_ok=True)
@@ -2592,7 +2636,7 @@ class EYEBridge(QObject):
         
         # Paths to semantic rules files
         from utils.path_utils import PathUtils
-        custom_rules_file = PathUtils.get_executable_dir() / "configs" / "semantic_rules_custom.json"
+        custom_rules_file = PathUtils.get_user_configs_dir() / "semantic_rules_custom.json"
         default_rules_file = PathUtils.get_app_root() / "configs" / "semantic_rules_default.json"
         
         # Try to update in custom rules first
@@ -3461,7 +3505,9 @@ class EYEBridge(QObject):
                 try:
                     for r in (nms.recent_audit(limit=200) or []):
                         gep = r.get("gep", {}) or {}
-                        actor = "Eye" if r.get("actor") == "eye" else "Investigator"
+                        # The evidence rule's own rows are the rule's, never the
+                        # investigator's (they follow a change by either).
+                        actor = {"eye": "Eye", "rule": "Rule (evidence rule)"}.get(r.get("actor"), "Investigator")
                         detail = (
                             f"{r.get('reason', '') or '(no reason)'}\n"
                             f"GEP  R9:{gep.get('r9','-')}  R10:{gep.get('r10','-')}  R11:{gep.get('r11','-')}\n"
@@ -4377,23 +4423,27 @@ class EYEBridge(QObject):
         detail panel. Invoked from the Compliance window's 'view in map' links.
 
         The bridge object is shared across the Eye windows' QWebChannels, so
-        emitting ``narrative_map_focus`` reaches the map window's React (mirroring
-        how ``narrative_map_updated`` live-updates it). The focus is deferred so a
-        freshly-opened map window has a moment to mount before it selects the card.
+        emitting ``narrative_map_focus`` reaches an open map window's React (mirroring
+        how ``narrative_map_updated`` live-updates it). A window that is still
+        opening never hears that signal, so the request is also kept with the map and
+        handed to the page in ``getNarrativeMap()`` (``focus``) when it loads - not
+        fired after a fixed delay and lost.
         """
         cid = card_id or ""
+        svc = self._narrative_map_service()
+        if svc is not None and hasattr(svc, "request_focus"):
+            try:
+                svc.request_focus(cid)
+            except Exception as e:
+                logger.debug(f"focus_narrative_map: could not keep the focus: {e}")
         try:
             self.narrative_map_window_requested.emit()
         except Exception as e:
             logger.debug(f"focus_narrative_map: could not request map window: {e}")
         try:
-            from PyQt5.QtCore import QTimer
-            QTimer.singleShot(350, lambda: self.narrative_map_focus.emit(cid))
-        except Exception:
-            try:
-                self.narrative_map_focus.emit(cid)
-            except Exception as e:
-                logger.debug(f"focus_narrative_map: could not emit focus: {e}")
+            self.narrative_map_focus.emit(cid)
+        except Exception as e:
+            logger.debug(f"focus_narrative_map: could not emit focus: {e}")
 
     # ── Narrative Map ──────────────────────────────────────────
     def _narrative_map_service(self):
@@ -4411,23 +4461,75 @@ class EYEBridge(QObject):
                                            "reason": "", "authoredBy": "eye"},
                                "narratives": [], "evidence": {}, "links": [], "audit": []})
         try:
-            return svc.load_graph_json()
+            payload = svc.load_graph_json()
+            # The page that loads the map takes the pending focus with it.
+            if hasattr(svc, "clear_focus"):
+                svc.clear_focus()
+            return payload
         except Exception as e:
             logger.error(f"getNarrativeMap failed: {e}")
             return json.dumps({"verdict": {"id": "verdict", "title": "Overall verdict",
                                            "reason": "", "authoredBy": "eye"},
                                "narratives": [], "evidence": {}, "links": [], "audit": []})
 
+    @staticmethod
+    def _as_investigator(event_json):
+        """A change made in the map window is the investigator's, whatever the page
+        sends: the actor, a new card's author and a note's author are set here (the
+        Eye writes only through the agentic loop, never through this slot)."""
+        event = json.loads(event_json) if isinstance(event_json, str) else dict(event_json or {})
+        if not isinstance(event, dict):
+            return event
+        event["actor"] = "investigator"
+        obj = event.get("object")
+        if isinstance(obj, dict):
+            obj = dict(obj)
+            obj["authoredBy"] = "investigator"
+            obj.pop("editedBy", None)
+            event["object"] = obj
+        note = event.get("note")
+        if isinstance(note, dict):
+            note = dict(note)
+            note["by"] = "investigator"
+            event["note"] = note
+        return event
+
     @pyqtSlot(str, result=str)
     def commitMapEdit(self, event_json: str):
         """Validate + apply + seal one Narrative Map mutation. Returns
         {ok, seal_hash, ...}. On success, pushes narrative_map_updated so any open
-        map window (and other views) live-refresh."""
+        map window (and other views) live-refresh. Always written as the
+        investigator (see ``_as_investigator``).
+
+        Called on the GUI thread it never waits for a lock (round DM, 12): when the
+        case lock or another change is busy, the change is handed to a worker that
+        waits for it, and the answer is ``{"pending": true}``; the map windows hear
+        the result through ``narrative_map_updated``. Through ``callAsync`` it runs
+        on a worker and waits (``_commit_map_edit_waiting``)."""
+        return self._commit_map_edit(event_json, wait=0.0)
+
+    def _commit_map_edit_waiting(self, event_json: str):
+        return self._commit_map_edit(event_json, wait=None)
+
+    def _commit_map_edit(self, event_json, wait=None):
         svc = self._narrative_map_service()
         if svc is None:
             return json.dumps({"ok": False, "error": "no case / narrative map service"})
         try:
-            res = svc.commit(event_json)
+            try:
+                event = self._as_investigator(event_json)
+            except Exception as e:
+                return json.dumps({"ok": False, "error": f"bad event json: {e}"})
+            try:
+                res = svc.commit(event, wait=wait) if wait is not None else svc.commit(event)
+            except TypeError:
+                res = svc.commit(event)           # a service without the wait bound
+            if wait is not None and not res.get("ok") and res.get("busy"):
+                from visualizations.async_bridge import _Call
+                self._async_pool.start(_Call(self, "_commit_map_edit_waiting", "", [event_json]))
+                return safe_json_dumps({"pending": True, "message":
+                                        "The case is busy; the change is written as soon as the case lock "
+                                        "is free."})
             if res.get("ok"):
                 # Push the FULL graph (not just a patch) so every open map view —
                 # this window, a second window, the embedded view — reconciles to
@@ -4435,6 +4537,10 @@ class EYEBridge(QObject):
                 # changed-card pulse, and the audit row is appended.
                 self.emit_narrative_map_changed(change=res.get("change"),
                                                 audit=res.get("audit"))
+                # Each row the evidence rule sealed after this change, with its own
+                # change and audit row.
+                for row in res.get("rule_rows") or []:
+                    self.emit_narrative_map_changed(change=row.get("change"), audit=row.get("audit"))
             return safe_json_dumps(res)
         except Exception as e:
             logger.error(f"commitMapEdit failed: {e}")
@@ -4517,7 +4623,10 @@ class EYEBridge(QObject):
         if svc is None:
             return
         try:
-            envelope = {"kind": "graph", "graph": json.loads(svc.load_graph_json())}
+            graph = json.loads(svc.load_graph_json())
+            # The audit seq of the map this push carries: the window ignores a push
+            # older than the map it already shows (pushes can arrive out of order).
+            envelope = {"kind": "graph", "seq": graph.get("seq"), "graph": graph}
             if change:
                 envelope["change"] = change
             if audit:

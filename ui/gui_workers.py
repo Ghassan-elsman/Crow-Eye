@@ -161,7 +161,14 @@ class DataLoadingWorker(QThread):
             else:
                 self.loading_error.emit(self.data_type, "Loading cancelled by user")
                 logger.info(f"Data loading cancelled for {self.data_type}")
-                
+
+        except FileNotFoundError as e:
+            # A database the case does not hold (that artifact was not
+            # parsed) is normal: one INFO line, no traceback. A real database
+            # fault below stays an ERROR with its traceback.
+            error_msg = f"Data loading failed: {str(e)}"
+            self.loading_error.emit(self.data_type, error_msg)
+            logger.info(f"Nothing to load for {self.data_type}: {e}")
         except Exception as e:
             error_msg = f"Data loading failed: {str(e)}"
             self.loading_error.emit(self.data_type, error_msg)

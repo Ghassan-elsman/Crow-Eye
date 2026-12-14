@@ -36,8 +36,12 @@ from visualizations.insights import (insight as _insight,
                                        plain as _plain,
                                        subject as _subject)
 from visualizations.raw_record import raw_record as _raw
+# the user_name a machine-wide registry row carries (the parsers' one label)
+from Artifacts_Collectors.user_identity import MACHINE_WIDE_LABEL
 import time
 import sqlite3
+
+from utils import evidence_db
 import logging
 from typing import List, Dict, Optional
 
@@ -286,7 +290,8 @@ class ShellItemsBridge(AsyncBridge):
             return []
         for attempt in range(3):
             try:
-                conn = sqlite3.connect(p)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                conn = evidence_db.connect(p)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute(sql, params)
@@ -362,6 +367,16 @@ class ShellItemsBridge(AsyncBridge):
             rec["size"] = g("file_size") or ""
             rec["registryPath"] = g("registry_path") or ""
             rec["parentPath"] = g("parent_path") or ""
+            # When this folder's Explorer view was configured (the Bags\<slot>
+            # key write time) - the "it was displayed" moment, distinct from the
+            # shell item's own FAT times and from lastWritten (the BagMRU node).
+            rec["viewWritten"] = g("bag_last_written") or ""
+            # An archive browsed as a folder (zip + the 2023 libarchive formats).
+            rec["archiveFormat"] = g("archive_format") or ""
+            # The folder was actually displayed (its BagMRU node carries a
+            # NodeSlot) vs only traversed on the way to a deeper target. node_slot
+            # may legitimately be 0, so test for presence, not truthiness.
+            rec["explored"] = g("node_slot") not in (None, "")
             drive = g("drive_letter") or _drive_of(rec["path"])
             # When Explorer recorded the folder: the bag key's own write time.
             # The FAT modified time inside the shell item is the FOLDER's time,
@@ -540,7 +555,7 @@ class ShellItemsBridge(AsyncBridge):
             rec["registryPath"] = g("key_path") or ""
             rec["note"] = "known folder redirected to %s (%s; no time recorded)" % (
                 target or "?", g("hive") or "registry")
-            if rec["user"] == "(machine-wide)":
+            if rec["user"] == MACHINE_WIDE_LABEL:
                 rec["user"] = ""
             drive = _drive_of(rec["path"])
             rec["when"] = ""
@@ -603,6 +618,10 @@ class ShellItemsBridge(AsyncBridge):
                 (" from " + start) if start else "",
                 (" until " + stop) if stop and stop != start else "",
                 ("; permission " + _clean_str(g("permission"))) if _clean_str(g("permission")) else "")
+            # the machine's ConsentStore carries the machine-wide label
+            # (round UBA-R2, 2026-12-01; '' before): no user, as shellfolders
+            if rec["user"] == MACHINE_WIDE_LABEL:
+                rec["user"] = ""
             drive = _drive_of(rec["path"])
             rec["when"] = start or stop
 
@@ -876,8 +895,10 @@ class ShellItemsBridge(AsyncBridge):
         vols, places, files = {}, {}, {}
         days, users, targets = set(), set(), set()
         network = removable = mac_mismatch = 0
+        explored = listed_only = archives = 0
         # Who matched, not just how many - see visualizations/insights.py.
         network_subj, removable_subj, mac_subj = [], [], []
+        explored_subj, archive_subj = [], []
         for x in recs:
             by_src[x["source"]] += 1
             d = _daypart(x["when"])
@@ -900,6 +921,21 @@ class ShellItemsBridge(AsyncBridge):
                 mac_subj.append(_subject(
                     x["path"] or x["target"], x["id"],
                     "modified %s, key written %s" % (x["modified"], x["lastWritten"])))
+            if x["source"] == "shellbags":
+                # Explored (NodeSlot present = the folder's view was rendered) vs
+                # listed-only (traversed on the way to a deeper target). A bag is
+                # not proof a person browsed - see the "who drove it" wing.
+                if x.get("explored"):
+                    explored += 1
+                    explored_subj.append(_subject(
+                        x["path"] or x["target"], x["id"],
+                        "view configured %s" % (x.get("viewWritten") or "unknown")))
+                else:
+                    listed_only += 1
+                if x.get("archiveFormat"):
+                    archives += 1
+                    archive_subj.append(_subject(
+                        x["path"] or x["target"], x["id"], x.get("archiveFormat")))
             if x["volume"]:
                 key = (x["volume"], x["volType"] or "local")
                 vols[key] = vols.get(key, 0) + 1
@@ -916,7 +952,8 @@ class ShellItemsBridge(AsyncBridge):
         return json.dumps({
             "totals": {"items": len(recs), "targets": len(targets),
                        "sources": sum(1 for s in SOURCES if by_src[s]), "activeDays": len(days),
-                       "network": network, "removable": removable, "users": len(users)},
+                       "network": network, "removable": removable, "users": len(users),
+                       "explored": explored, "listedOnly": listed_only, "archives": archives},
             "bySource": [{"source": s, "n": by_src[s]} for s in SOURCES],
             "topPlaces": top(places, "place", 12),
             "topFiles": top(files, "file", 10),
@@ -927,6 +964,8 @@ class ShellItemsBridge(AsyncBridge):
                 # A count of distinct users, not of records.
                 "users": _plain(len(users)),
                 "macMismatch": _insight(mac_mismatch, mac_subj),
+                "explored": _insight(explored, explored_subj),
+                "archives": _insight(archives, archive_subj),
             },
         })
 
@@ -1018,10 +1057,16 @@ class ShellItemsBridge(AsyncBridge):
             "when": rec["when"], "user": rec["user"], "note": rec["note"],
             "times": {"created": rec["created"], "modified": rec["modified"],
                       "accessed": rec["accessed"], "lastWritten": rec["lastWritten"],
-                      "keyLastWrite": rec["keyLastWrite"]},
+                      "keyLastWrite": rec["keyLastWrite"],
+                      "viewWritten": rec.get("viewWritten", "")},
             "mftRecord": rec["mftRecord"], "size": rec["size"],
             "registryPath": rec["registryPath"], "parentPath": rec["parentPath"],
             "macMismatch": mismatch,
+            # ShellBag-only: the folder was actually displayed (NodeSlot present)
+            # vs only traversed, and the archive format when an archive was
+            # browsed as a folder. None/'' for the other shell-item sources.
+            "explored": rec.get("explored", None),
+            "archiveFormat": rec.get("archiveFormat", ""),
             # The registry row this item was read from, verbatim. An earlier
             # comment here claimed a shell item had no single source row: that
             # confused the dashboard (which reads Shellbags, RecentDocs,

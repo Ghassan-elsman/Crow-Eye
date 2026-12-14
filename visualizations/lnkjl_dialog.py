@@ -9,10 +9,10 @@ import logging
 
 from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtWidgets import QDialog, QVBoxLayout, QMessageBox
-from PyQt5.QtWebEngineWidgets import QWebEngineView
 from PyQt5.QtWebChannel import QWebChannel
 
 from visualizations.lnkjl_bridge import LnkJlBridge
+from visualizations import web_host
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,9 @@ class LnkJlDialog(QDialog):
 
     def _init_ui(self):
         self.setWindowTitle("LNK / Jump Lists - Opened Files")
-        self.setMinimumSize(1100, 720)
+        # Fits a 1366x768 screen's work area; 1100x720 plus the title bar
+        # did not.
+        self.setMinimumSize(900, 600)
         self.setWindowFlags(
             Qt.Window | Qt.WindowMinimizeButtonHint
             | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint)
@@ -59,14 +61,19 @@ class LnkJlDialog(QDialog):
             _CES.give_window_a_taskbar_button(self)
         except Exception:
             pass
-        self.showMaximized()
         self.setStyleSheet("QDialog { background-color: #0a1028; }")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.web_view = QWebEngineView(self)
-        self.web_view.setContextMenuPolicy(Qt.NoContextMenu)
+        # Painted the page's own navy before anything loads (a view paints
+        # white until the page's first frame), with the page's console and a
+        # render-process crash written to the log (web_host.make_web_view).
+        self.web_view = web_host.make_web_view(self, "lnkjl", web_host.DASHBOARD_BACKGROUND)
         layout.addWidget(self.web_view)
+        # Built and styled before it is shown: it opens maximized on the
+        # caller's single show(). It used to be shown first and then styled
+        # and filled, so it appeared empty and repainted as each part came.
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
     def _setup_bridge(self):
         self.web_channel = QWebChannel(self.web_view.page())

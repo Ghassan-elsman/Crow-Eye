@@ -1,23 +1,33 @@
 {
   "version": 1,
-  "_about": "Curated site categories for the UBA browser rules (uba/engine/site_categories.py). A host matches a category when it IS a listed domain or a subdomain of one; '*.x' entries match subdomains of x only; 'exclude' wins over everything. Deliberately short lists of the sites an examiner asks about, not a web filter: a category that matches half the internet tells an analyst nothing. Corporate collaboration (SharePoint, Teams, Google Docs editing) is NOT file sharing here - visiting it is ordinary work.",
+  "_about": "Curated site categories for the UBA browser rules (uba/engine/site_categories.py). A host matches a category when it IS a listed domain or a subdomain of one; '*.x' entries match subdomains of x only; 'exclude' wins over everything. Deliberately short lists of the sites an examiner asks about, not a web filter: a category that matches half the internet tells an analyst nothing. Corporate collaboration (SharePoint, Teams, Google Docs editing) is NOT file sharing here - visiting it is ordinary work. A category with a 'parent' is a part of that category: categorize() names the parent, categorize(own=True) the part.",
   "categories": {
     "file_sharing": {
       "label": "file-sharing",
       "domains": [
         "mega.nz", "mega.io", "megaupload.nz", "wetransfer.com", "we.tl", "dropbox.com",
         "dropboxusercontent.com", "db.tt", "drive.google.com", "drive.usercontent.google.com",
-        "onedrive.live.com", "1drv.ms", "box.com", "mediafire.com", "sendspace.com", "file.io",
-        "gofile.io", "anonfiles.com", "zippyshare.com", "4shared.com", "rapidgator.net",
-        "uploaded.net", "filebin.net", "transfer.sh", "catbox.moe", "pixeldrain.com",
+        "onedrive.live.com", "1drv.ms", "box.com", "mediafire.com", "sendspace.com",
+        "zippyshare.com", "4shared.com", "rapidgator.net", "uploaded.net", "pixeldrain.com",
         "sendgb.com", "icedrive.net", "pcloud.com", "sync.com", "tresorit.com", "filemail.com",
-        "swisstransfer.com", "files.fm", "krakenfiles.com", "bayfiles.com", "workupload.com",
-        "ufile.io", "temp.sh", "filetransfer.io", "jumpshare.com", "send.vis.ee", "dbree.me",
+        "swisstransfer.com", "files.fm", "krakenfiles.com", "workupload.com",
+        "ufile.io", "filetransfer.io", "jumpshare.com", "dbree.me",
         "uploadhaven.com", "turbobit.net", "nitroflare.com", "1fichier.com", "terabox.com",
-        "smash.app", "fromsmash.com", "tusfiles.com", "oshi.at", "bashupload.com",
-        "limewire.com", "filedropper.com", "dosya.tc", "qiwi.gg", "buzzheavier.com", "uploadfiles.io", "tmpfiles.org", "webhook.site", "pipedream.net", "requestbin.com", "hooks.slack.com", "api.telegram.org", "discord.com/api/webhooks", "discordapp.com/api/webhooks"
+        "smash.app", "fromsmash.com", "tusfiles.com",
+        "limewire.com", "filedropper.com", "dosya.tc", "qiwi.gg", "buzzheavier.com", "webhook.site", "pipedream.net", "requestbin.com", "hooks.slack.com", "api.telegram.org", "discord.com/api/webhooks", "discordapp.com/api/webhooks"
       ],
       "exclude": ["sharepoint.com", "docs.google.com", "sheets.google.com"]
+    },
+    "throwaway_hosting": {
+      "label": "throwaway file-hosting",
+      "parent": "file_sharing",
+      "_about": "Anonymous, no-account drops whose files expire: where a dropped program is staged, not where people keep their files. A part of file_sharing: every UBA rule reads them as file-sharing (categorize), and the first-seen origin reads them on their own (categorize(own=True)) as a known-bad source; the rest of file_sharing is mainstream storage, noted only.",
+      "domains": [
+        "gofile.io", "file.io", "transfer.sh", "temp.sh", "catbox.moe", "anonfiles.com",
+        "bayfiles.com", "bashupload.com", "oshi.at", "tmpfiles.org", "filebin.net",
+        "uploadfiles.io", "send.vis.ee"
+      ],
+      "exclude": []
     },
     "paste": {
       "label": "paste",

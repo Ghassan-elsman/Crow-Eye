@@ -113,7 +113,10 @@ class BaseDataLoader(EnrichmentMixin):
         try:
             # Use read-only URI to prevent accidental locks when just reading
             if read_only:
-                uri = f"file:{self.db_path}?mode=ro"
+                # plain mode=ro: a loader keeps its connection, so it is never
+                # immutable (utils/evidence_db, D152-PERF2 N3)
+                from utils.evidence_db import uri as _evidence_uri
+                uri = _evidence_uri(str(self.db_path))
                 self.connection = sqlite3.connect(uri, uri=True, timeout=timeout)
             else:
                 self.connection = sqlite3.connect(str(self.db_path), timeout=timeout)
@@ -480,6 +483,14 @@ class BaseDataLoader(EnrichmentMixin):
         try:
             if self.index_exists(index_name):
                 return True
+            # Never on evidence: only a parse writes a database in
+            # Target_Artifacts (round D152-PERF2, review F3). Nothing calls
+            # this today.
+            from utils.evidence_db import is_evidence
+            if self.db_path is not None and is_evidence(str(self.db_path)):
+                self.logger.warning("Not indexing %s: it is evidence (Target_Artifacts)",
+                                    self.db_path.name)
+                return False
             cursor = self.connection.cursor()
             unique_sql = "UNIQUE " if unique else ""
             cursor.execute(f"CREATE {unique_sql}INDEX IF NOT EXISTS {index_name} ON {table_name} ({', '.join(columns)})")

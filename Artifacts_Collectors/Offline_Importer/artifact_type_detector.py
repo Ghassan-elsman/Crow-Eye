@@ -24,6 +24,22 @@ except ImportError:  # run with Artifacts_Collectors itself on sys.path
     from ai_agent_paths import ai_agent_relative_path
 
 
+def is_partial_copy(file_path):
+    """True for a half-written copy Crow-Claw's read helper left: its full
+    marker, `.<name>.crowclaw-<pid>-<random>.partial`, and nothing else
+    (crow_claw/core/source_read.is_partial, FIX2 rev 2 M-B). A suspect's own
+    `movie.mkv.~partial`, or the $I file of one, is evidence. The helper is
+    imported on the first call."""
+    try:
+        from Artifacts_Collectors.crow_claw.core.source_read import is_partial
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        try:
+            from crow_claw.core.source_read import is_partial
+        except ImportError:                 # no Crow-Claw: it wrote none
+            return False
+    return is_partial(str(file_path))
+
+
 @dataclass
 class ArtifactDetectionResult:
     """
@@ -182,7 +198,20 @@ class ArtifactTypeDetector:
             file_size = os.path.getsize(file_path)
         except Exception:
             file_size = 0
-        
+
+        # Half of a copy a killed collection left behind (Crow-Claw writes it
+        # under its marker and renames it only once whole): never evidence,
+        # wherever it lies and whatever it is named after (D152-FIX2 L2).
+        # Only the full marker (FIX2 rev 2 M-B).
+        if is_partial_copy(file_path):
+            return ArtifactDetectionResult(
+                file_path=file_path,
+                artifact_type='Unknown',
+                confidence=0.0,
+                detection_method='partial copy',
+                file_size=file_size
+            )
+
         # AI agent session records (Claude Code, Gemini CLI, Codex): only by
         # location - Users/<name>/.claude/projects, .gemini/tmp/*/chats,
         # .codex/sessions, archived_sessions, state_*.sqlite. Anything else
@@ -275,6 +304,15 @@ class ArtifactTypeDetector:
         filename = os.path.basename(file_path)
         filename_upper = filename.upper()
         
+        # $Secure's $SDS stream ($Secure_$SDS, as KAPE and Crow-Claw name the
+        # copy): not an artifact parsed on its own but the $MFT's companion -
+        # it is filed beside the $MFT (MFT_USN) so the MFT parse names each
+        # file's owner from it (ntfs_secure.sds_beside). Checked first: its
+        # name holds no other type's pattern, and none may claim it.
+        if re.match(r'^\$Secure[_:~]?\$SDS', filename, re.IGNORECASE) \
+                or re.match(r'^\$SDS$', filename, re.IGNORECASE):
+            return 'MFT_Secure', 0.9
+
         # Check EVTX patterns first (Windows Event Logs)
         for pattern in self.evtx_patterns:
             if re.search(pattern, filename, re.IGNORECASE):

@@ -173,6 +173,7 @@ correlation_engine/gui/
 ├── pipeline_builder.py        # Pipeline creation/editing
 ├── execution_control.py       # Execution orchestration
 ├── results_viewer.py          # Results display and filtering
+├── file_app_map.py            # File and program search + the map pop-up (its own window)
 └── README.md                  # This file
 ```
 

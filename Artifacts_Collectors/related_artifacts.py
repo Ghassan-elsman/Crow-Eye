@@ -7,9 +7,11 @@ where the artifact keeps only a name), and each answer says what that artifact s
 present, opened, deleted - so a row is evidence with its meaning, not a bare hit.
 
 A file is matched exactly (case-insensitive); a folder by prefix, and for a folder only the count
-per artifact and a few rows are returned. Tables a case has not parsed, or an older case's tables
-without the column, are skipped silently: absence of a database is not absence of evidence, and the
-panel says which artifacts were not parsed.
+per artifact and a few rows are returned. Absence of a database is not absence of evidence, so the
+panel tells apart, for every artifact: not parsed (its database is not in the case - and where it
+looked), parsed but unreadable right now (locked by a parse, its table being rebuilt, an older
+schema, a cloud copy that cannot be fetched - and why), and an artifact that keeps only a file name,
+which cannot say anything about a folder. Only an absent database is "not parsed".
 """
 from __future__ import annotations
 
@@ -20,7 +22,9 @@ from typing import Dict, List, Optional
 
 # (artifact, database, table, match column, how, columns shown, what a row shows, anatomy page)
 # how: "path" = the full path; "name" = the file name only; "pathlike" = the path anywhere in the
-# column (shim and LNK paths keep \??\ and device prefixes); "tail" = the column ends with \rel.
+# column (shim and LNK paths keep \??\ and device prefixes); "tail" = the column ends with \rel;
+# "ntfs" = the MFT/USN correlator's reconstructed_path, volume-relative with forward slashes
+# ("./Windows/System32/notepad.exe") - a backslash path never matches it.
 SOURCES = [
     ("Prefetch", "prefetch_data.db", "prefetch_data", "executable_name", "name",
      ["executable_name", "last_executed", "run_count", "filename"],
@@ -64,7 +68,7 @@ SOURCES = [
     ("Recycle Bin", "recyclebin_analysis.db", "recycle_bin_entries", "original_path", "path",
      ["original_path", "deletion_time", "formatted_file_size", "user_sid"],
      "it was deleted to the Recycle Bin", "index"),
-    ("MFT + USN", "mft_usn_correlated_analysis.db", "mft_usn_correlated", "reconstructed_path", "tail",
+    ("MFT + USN", "mft_usn_correlated_analysis.db", "mft_usn_correlated", "reconstructed_path", "ntfs",
      ["reconstructed_path", "fn_filename", "si_created", "si_modified", "event_count"],
      "its NTFS record and the journal events about it", "mft_anatomy"),
     ("USN journal", "USN_journal.db", "journal_events", "filename", "name",
@@ -101,14 +105,39 @@ def _databases(artifacts_dir: str, name: str) -> List[str]:
     return out[:8]
 
 
+class Unreadable(Exception):
+    """The database is there and could not answer: the reason is said, never "not parsed"."""
+
+
 def _query(db: str, table: str, column: str, how: str, full: str, rel: str, name: str, folder: bool,
-           show: List[str]):
+           show: List[str], volume: str = "C"):
     con = sqlite3.connect("file:%s?mode=ro" % db.replace("?", "%3f"), uri=True, timeout=5)
     try:
         cols = [r[1] for r in con.execute('PRAGMA table_info("%s")' % table)]
-        if not cols or column not in cols:
-            return None
+        if not cols:
+            raise Unreadable("its table %s is not there (a parse is rebuilding it, or stopped before "
+                             "writing it)" % table)
+        if column not in cols:
+            raise Unreadable("its table %s has no %s column (parsed by an older version: re-parse to "
+                             "ask it)" % (table, column))
         shown = [c for c in show if c in cols] or cols[:5]
+        if how == "ntfs":
+            # "./Windows/System32/notepad.exe": the volume root is ".", the separator "/".
+            # A browsed path carries the volume's own spelling, so it is compared as stored and the
+            # correlator's indexes answer: 4M rows scanned case-insensitively took 24 s.
+            mine = "./" + rel.replace("\\", "/").strip("/")
+            if folder:
+                low = mine.rstrip("/") + "/"
+                where, args = '"%s" >= ? AND "%s" < ?' % (column, column), [low, low[:-1] + "0"]
+            elif "fn_filename" in cols:
+                where, args = '"fn_filename" = ? AND "%s" = ?' % column, [name, mine]
+            else:
+                where, args = '"%s" = ?' % column, [mine]
+            if "volume_letter" in cols:
+                # One volume's records only: C:\x and D:\x share the relative path.
+                where += " AND (volume_letter = ? OR volume_letter IS NULL)"
+                args = args + [volume]
+            return _count_and_rows(con, table, where, args, shown)
         if folder:
             # the folder's own separator is escaped too, or "\%" would read as a literal %
             where, args = ('"%s" LIKE ? ESCAPE \'\\\' COLLATE NOCASE' % column,
@@ -125,38 +154,70 @@ def _query(db: str, table: str, column: str, how: str, full: str, rel: str, name
             where, args = '"%s" LIKE ? ESCAPE \'\\\' COLLATE NOCASE' % column, ["%" + _escape("\\" + rel)]
         else:
             where, args = '"%s" LIKE ? ESCAPE \'\\\' COLLATE NOCASE' % column, ["%" + _escape(rel)]
-        count = con.execute('SELECT COUNT(*) FROM "%s" WHERE %s' % (table, where), args).fetchone()[0]
-        if not count:
-            return {"count": 0, "rows": [], "columns": shown}
-        rows = con.execute('SELECT %s FROM "%s" WHERE %s LIMIT %d' % (
-            ", ".join('"%s"' % c for c in shown), table, where, _ROW_LIMIT), args).fetchall()
-        return {"count": count, "rows": [dict(zip(shown, r)) for r in rows], "columns": shown}
+        return _count_and_rows(con, table, where, args, shown)
     finally:
         con.close()
 
 
+def _count_and_rows(con, table, where, args, shown):
+    count = con.execute('SELECT COUNT(*) FROM "%s" WHERE %s' % (table, where), args).fetchone()[0]
+    if not count:
+        return {"count": 0, "rows": [], "columns": shown}
+    rows = con.execute('SELECT %s FROM "%s" WHERE %s LIMIT %d' % (
+        ", ".join('"%s"' % c for c in shown), table, where, _ROW_LIMIT), args).fetchall()
+    return {"count": count, "rows": [dict(zip(shown, r)) for r in rows], "columns": shown}
+
+
+def _why(db: str, exc) -> str:
+    """Why a database that is there could not be asked."""
+    text = str(exc) or type(exc).__name__
+    low = text.lower()
+    if "locked" in low or "busy" in low:
+        return ("it is locked (%s): a parse is probably writing it - select the path again when it "
+                "finishes" % text)
+    try:
+        attrs = getattr(os.stat(db), "st_file_attributes", 0) or 0
+        if attrs & (0x400000 | 0x40000 | 0x1000):
+            return "%s - it is an online-only cloud copy (OneDrive) that could not be fetched" % text
+    except OSError:
+        pass
+    return text
+
+
 def related(artifacts_dir: str, rel: str, volume: str = "C", is_dir: bool = False,
             name_only_prefetch: bool = True) -> Dict[str, list]:
-    """{'found': [...], 'nothing': [artifact], 'not_parsed': [artifact]} for one path.
-    found items: {artifact, meaning, anatomy, count, rows, columns, database, table}."""
+    """{'found': [...], 'nothing': [artifact], 'not_parsed': [artifact], 'unreadable': [...],
+    'name_only': [artifact], 'missing': {artifact: database}, 'looked_in': dir} for one path.
+    found items: {artifact, meaning, anatomy, count, rows, columns, database, table};
+    unreadable items: {artifact, database, reason}."""
     rel = (rel or "").replace("/", "\\").strip("\\")
     volume = (volume or "C").rstrip(":\\").upper()
     full = "%s:\\%s" % (volume, rel) if rel else "%s:\\" % volume
     name = rel.rsplit("\\", 1)[-1]
-    out = {"found": [], "nothing": [], "not_parsed": [], "path": full, "is_dir": is_dir}
+    out = {"found": [], "nothing": [], "not_parsed": [], "unreadable": [], "name_only": [],
+           "missing": {}, "looked_in": artifacts_dir, "path": full, "is_dir": is_dir}
     sources = SOURCES + (FOLDER_SOURCES if is_dir else [])
     for artifact, db_name, table, column, how, show, meaning, anatomy in sources:
         dbs = _databases(artifacts_dir, db_name)
         if not dbs:
             if artifact not in out["not_parsed"]:
                 out["not_parsed"].append(artifact)
+                out["missing"][artifact] = db_name
             continue
-        total, rows, columns, answered = 0, [], show, False
+        if is_dir and how == "name":
+            # Parsed, and keeping only a file name (Prefetch's executable, the journal's file
+            # name): a folder cannot be asked by name. That is not "not parsed".
+            if artifact not in out["name_only"]:
+                out["name_only"].append(artifact)
+            continue
+        total, rows, columns, answered, why = 0, [], show, False, None
         for db in dbs:
             try:
-                r = _query(db, table, column, how, full, rel, name, is_dir, show)
-            except sqlite3.Error:
-                r = None
+                r = _query(db, table, column, how, full, rel, name, is_dir, show, volume)
+            except Unreadable as exc:
+                why, r = str(exc), None
+            except sqlite3.Error as exc:
+                why, r = _why(db, exc), None
             if r is None:
                 continue
             answered = True
@@ -164,8 +225,8 @@ def related(artifacts_dir: str, rel: str, volume: str = "C", is_dir: bool = Fals
             rows += r["rows"]
             columns = r["columns"]
         if not answered:
-            if artifact not in out["not_parsed"]:
-                out["not_parsed"].append(artifact)
+            out["unreadable"].append({"artifact": artifact, "database": db_name,
+                                      "reason": why or "it could not be asked"})
             continue
         if total:
             out["found"].append({"artifact": artifact, "meaning": meaning, "anatomy": anatomy, "count": total,
@@ -220,5 +281,16 @@ def html(result: dict, max_rows: int = 6) -> str:
             label, " ".join("<span style='color:#CBD5E1; background-color:#1E293B'>&nbsp;%s&nbsp;</span>" % e(n)
                             for n in names)))
     out.append(pills("Silent - parsed, and naming nothing here:", result.get("nothing") or []))
-    out.append(pills("Not parsed in this case, so not asked:", result.get("not_parsed") or []))
+    out.append(pills("Parsed, and keeping only a file name - a folder cannot be asked by it:",
+                     result.get("name_only") or []))
+    for u in result.get("unreadable") or []:
+        out.append("<p style='color:#FACC15; margin-top:8px'><b>%s</b> is parsed (%s), but could not be "
+                   "read now: %s</p>" % (e(u["artifact"]), e(u["database"]), e(u["reason"])))
+    names = result.get("not_parsed") or []
+    if names:
+        out.append(pills("Not parsed in this case, so not asked:", names))
+        missing = result.get("missing") or {}
+        if result.get("looked_in"):
+            out.append("<p style='color:#64748B; margin-top:2px'>Looked in %s for %s.</p>" % (
+                e(result["looked_in"]), e(", ".join(sorted(set(missing.get(n, n) for n in names))))))
     return "".join(out)

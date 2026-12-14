@@ -71,8 +71,26 @@
   justify-content: center;
   padding: 0;
   cursor: default;
-  -webkit-transition: box-shadow 0.2s;
-  transition: box-shadow 0.2s;
+  outline: none;               /* no square focus ring around the rounded tile */
+  -webkit-user-select: none;   /* a drag or Ctrl+A paints no square over the tile */
+  user-select: none;
+  -webkit-transition: box-shadow 0.2s, border-color 0.15s, background 0.15s;
+  transition: box-shadow 0.2s, border-color 0.15s, background 0.15s;
+}
+
+/* Hover, press and focus take the header buttons' own violet, on the tile's rounded edge.
+   (:focus, not :focus-visible - Qt WebEngine 5.15 is Chromium 83, which drops the
+   whole rule over a selector it does not know.) */
+.hdr-logo-btn:hover,
+.hdr-logo-btn:focus {
+  outline: none;
+  border-color: rgba(168,85,247,0.6);
+  background: linear-gradient(135deg, rgba(79,70,229,0.3), rgba(168,85,247,0.3));
+}
+
+.hdr-logo-btn:active {
+  border-color: rgba(192,132,252,0.85);
+  background: linear-gradient(135deg, rgba(79,70,229,0.4), rgba(168,85,247,0.4));
 }
 
 .hdr-logo-btn--active {
@@ -83,10 +101,15 @@
 }
 
 .hdr-logo-img {
-  width: 100%;
-  height: 100%;
+  /* The mark itself, 38 px of the 54 px inside the border. A fixed size, so the 464 px mark
+     (eye_icon_mark.png) is only ever scaled down, smoothly, at any screen scale up to 1200 %. */
+  width: 38px;
+  height: 38px;
   object-fit: contain;
+  image-rendering: auto;
   display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 /* Brand text */

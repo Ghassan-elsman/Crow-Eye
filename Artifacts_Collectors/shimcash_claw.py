@@ -390,11 +390,11 @@ class ShimCacheParser:
                 # position of zero or an empty flag set.
                 #
                 # Written out one statement at a time on purpose. A list of
-                # ("name", "DDL") pairs reads more neatly, but Sentinel's
-                # extract-schema.js recognises exactly that shape as a table
+                # ("name", "DDL") pairs reads more neatly, but a schema
+                # reader recognises exactly that shape as a table
                 # DEFINITION - Regclaw builds ten of its tables that way - so
                 # the pairs below became two phantom tables called `record_id`
-                # and `shim_flags` in the fleet schema, and the gate failed in
+                # and `shim_flags` in the schema it built, and its gate failed in
                 # a different repository than the one edited.
                 if "cache_index" not in existing:
                     print("[OK] Adding cache_index to shimcache_entries")

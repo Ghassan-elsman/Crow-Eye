@@ -48,6 +48,7 @@ from datetime import datetime, timedelta
 from typing import List
 
 from uba.engine import site_categories as sc
+from uba.engine.browser_programs import browser_program
 from uba.engine.models import (BehaviorEvent, EvidenceRef, CONF_ARTIFACT_ONLY,
                                CONF_INFERENCE, SEV_NOTABLE, SEV_SUSPICIOUS)
 from uba.utils.timeparse import normalize_ts
@@ -127,6 +128,11 @@ CAVEAT_UPLOAD_INFERRED = (
 
 # Download categories that make a source worth a second look.
 RISKY_DOWNLOAD_CATEGORIES = ("file_sharing", "paste", "anonymiser", "hacking_tools")
+# Their known-bad part (round CE48-5, M-1), read with
+# site_categories.categorize(own=True): a program first seen on the machine
+# moves up when it came from one. The rest of file_sharing is mainstream
+# storage (Google Drive, Dropbox, OneDrive, Box): its origin names it, no more.
+KNOWN_BAD_DOWNLOAD_CATEGORIES = ("throwaway_hosting", "paste", "anonymiser", "hacking_tools")
 
 # file kind -> extensions. "script" before "program": .ps1 is a script.
 _KINDS = (
@@ -180,6 +186,130 @@ def _transition(value):
     return str(value).strip().lower()
 
 
+# Who navigated (round UB2). Chromium's History records, per visit, who added
+# it (visit_source: components/history/core/browser/history_types.h) and how
+# it started (the transition's qualifier bits: ui/base/page_transition_types.h).
+# The parser keeps both on browser_history (Browser_Claw.VISIT_SOURCES and
+# TRANSITION_QUALIFIERS); this names each visit's origin for the story. The
+# verdict of who drove a session from them is the full edition's (round UA2).
+VISIT_SOURCE_ORIGINS = {
+    6: "browser_ai",    # SOURCE_ACTOR: the browser's own AI agent (Gemini in Chrome)
+    2: "extension",     # SOURCE_EXTENSION
+    0: "synced",        # SOURCE_SYNCED: another device's visit
+    3: "imported",      # from Firefox
+    4: "imported",      # from Internet Explorer
+    5: "imported",      # from Safari
+    7: "imported",      # an OS migration
+}
+_QUALIFIER_FROM_API = 0x08000000           # another program opened the URL
+_QUALIFIER_FROM_ADDRESS_BAR = 0x02000000   # typed into the address bar
+
+
+def navigation_origin(visit_source, transition_raw, transition):
+    """The origin of one Chromium visit: "browser_ai", "extension", "synced",
+    "imported", "program" (FROM_API), "typed" (a typed visit started in the
+    address bar), or "" - a person's click, or nothing recorded. The
+    visit_source row is read first: the agent's visit is the agent's however
+    it started."""
+    try:
+        source = int(visit_source) if visit_source is not None else None
+    except (TypeError, ValueError):
+        source = None
+    if source in VISIT_SOURCE_ORIGINS:
+        return VISIT_SOURCE_ORIGINS[source]
+    try:
+        mask = int(transition_raw) & 0xFFFFFFFF if transition_raw is not None else None
+    except (TypeError, ValueError):
+        mask = None
+    if mask is None:
+        return ""
+    if mask & _QUALIFIER_FROM_API:
+        return "program"
+    core = _transition(transition) or _TRANSITION_CODES.get(mask & 0xFF, "")
+    if core == "typed" and mask & _QUALIFIER_FROM_ADDRESS_BAR:
+        return "typed"
+    return ""
+
+
+# The layout Chromium writes a profile's Snapshots copy at,
+# <User Data>\Snapshots\<version>\<profile>: a
+# path anywhere else that merely names a folder "snapshots" is a live one.
+_SNAPSHOT_PATH = re.compile(r"\\user data\\snapshots\\[^\\]+\\")
+
+
+def _is_snapshot_row(row):
+    r"""A row read from a Chromium ``Snapshots\<version>\`` copy of a
+    profile (the copy taken at an upgrade): its ``snapshot`` column set, or,
+    in a case parsed before the column, its path or profile naming one."""
+    if row.get("snapshot"):
+        return True
+    path = str(row.get("source_path") or "").replace("/", "\\").lower()
+    profile = str(row.get("profile") or "").replace("\\", "/").lower()
+    return bool(_SNAPSHOT_PATH.search(path)) or profile.startswith("snapshots/")
+
+
+def _visit_key(row):
+    return (row.get("browser"), row.get("sid"), row.get("user_name"), row.get("url"),
+            row.get("t"))
+
+
+def _visits_once(rows):
+    """The rows that count, each visit once (amended at the
+    review). Every LIVE row counts - Chromium records a page loaded twice in
+    one second as two visits, and both are the person's. A Snapshots row is
+    left out only where a live row, or a snapshot row already kept, has its
+    browser, sid, user_name, url and visit time: the copy repeats a visit the
+    live profile still holds. A visit only snapshots hold (the live profile
+    expired it) counts once, and a snapshot row is never chosen as the
+    evidence while a live row says the same. The rows stay in the tables
+    either way. ``rows`` are dicts with ``t``."""
+    live = [r for r in rows if not _is_snapshot_row(r)]
+    seen = set(_visit_key(r) for r in live)
+    out = list(live)
+    for row in rows:
+        if not _is_snapshot_row(row):
+            continue
+        key = _visit_key(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
+
+
+def _columns(ctx, table):
+    return {r[1] for r in _rows(ctx, 'PRAGMA table_info("%s")' % table)}
+
+
+def _visit_select(ctx, table, time_col, extra):
+    """SELECT for a history table's visits, with ``t`` the visit time and every
+    optional column named NULL where the table lacks it (an older database
+    has no visit_source, visit_source_raw, transition_raw or
+    transition_qualifiers: a case UA parsed holds the words and no numbers)."""
+    have = _columns(ctx, table)
+    cols = ["rowid", "browser", "sid", "user_name", "url", '"%s" AS t' % time_col]
+    for col in ("source_path", "profile", "snapshot", "visit_source",
+                "visit_source_raw", "transition_raw",
+                "transition_qualifiers") + tuple(extra):
+        cols.append(col if col in have else "NULL AS %s" % col)
+    return 'SELECT %s FROM "%s"' % (", ".join(cols), table)
+
+
+def _history_visits(ctx, table, gecko):
+    """A history table's visits as dicts, each once (_visits_once), with
+    ``origin`` (navigation_origin on Chromium's number, visit_source_raw; ""
+    for Gecko, which records none, and for a row with no numbers)."""
+    extra = ("title", "visit_type") if gecko else ("title", "transition")
+    out = []
+    for row in _rows(ctx, _visit_select(ctx, table, "visit_time", extra)):
+        row = dict(row)
+        row["visit_time"] = row["t"]
+        row["origin"] = "" if gecko else navigation_origin(
+            row["visit_source_raw"], row["transition_raw"], row["transition"])
+        out.append(row)
+    return _visits_once(out)
+
+
 def _user_visit(row, gecko):
     if gecko:
         try:
@@ -205,8 +335,23 @@ def _file_kind(name):
     return kind, double
 
 
+# The local network, named explicitly: ipaddress.is_private also covers
+# documentation and reserved ranges, which are not anyone's LAN.
+_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+# The documentation ranges (RFC 5737, RFC 3849) stay public: they are no
+# one's LAN, and redacted cases and examples stand them in for internet hosts.
+_DOC_NETS = ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
+
+
 def _ip_scope(url):
-    """'loopback' / 'private' / 'public' for a raw-IP host, None for a name."""
+    """'loopback' / 'private' / 'public' / 'reserved' for a raw-IP host, None
+    for a name. An IPv4-mapped IPv6 address (::ffff:192.168.1.5, also written
+    ::ffff:c0a8:105) is read as its IPv4 address, and public means
+    ipaddress.is_global (or a documentation range): 0.0.0.0, multicast and
+    the reserved ranges are 'reserved', never public (round CE48-5, L-1).
+    Multicast (224/4, ff00::/8, also IPv4-mapped) is read first: is_global
+    counts much of it as global, and no download comes from a group
+    address (round CE48-6, L-b)."""
     if not sc.is_raw_ip(url):
         return None
     import ipaddress
@@ -215,15 +360,41 @@ def _ip_scope(url):
         ip = ipaddress.ip_address(host)
     except ValueError:
         return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
     if ip.is_loopback:
         return "loopback"
-    # The local network, named explicitly: ipaddress.is_private also covers
-    # documentation and reserved ranges, which are not anyone's LAN.
-    lan = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
-    if ip.is_link_local or any(ip in ipaddress.ip_network(n) for n in lan
-                               if ipaddress.ip_network(n).version == ip.version):
+    if ip.is_multicast:
+        return "reserved"
+    if ip.is_link_local or any(ip in net for net in _nets(_LAN_NETS, ip.version)):
         return "private"
-    return "public"
+    if ip.is_global or any(ip in net for net in _nets(_DOC_NETS, ip.version)):
+        return "public"
+    return "reserved"
+
+
+def _nets(cidrs, version):
+    import ipaddress
+    return [n for n in (ipaddress.ip_network(c) for c in cidrs) if n.version == version]
+
+
+def risky_source_reasons(url):
+    """Why a download's source is risky, browser_download_risky_source's one
+    reading (the first-seen extractor's origin reads it too, round CE48-5):
+    a public raw IP, plain http from a host that is not local, a
+    file-sharing / paste / anonymiser / hacking-resource site; [] when none."""
+    scope = _ip_scope(url)
+    category = sc.categorize(url)
+    is_http = str(url or "").lower().startswith("http://")
+    why = []
+    if scope == "public":
+        why.append("a raw IP address")
+    if is_http and scope not in ("loopback", "private", "reserved") and not _is_local_name(url):
+        why.append("an unencrypted http connection")
+    if category in RISKY_DOWNLOAD_CATEGORIES:
+        why.append("a %s site" % sc.category_label(category))
+    return why
 
 
 def _is_local_name(url):
@@ -235,16 +406,62 @@ def _path(url):
     return sc._split(url)[1].lower()
 
 
+def _source_sql(ctx):
+    """The visit_source / transition_qualifiers select list for
+    browser_history: the columns where the case carries them (Browser_Claw
+    since round UA round 12, R12-7), NULL on a case parsed before."""
+    return ", ".join(
+        (c if ctx.pool.has_column(DB, "browser_history", c) else "NULL") + " AS " + c
+        for c in ("visit_source", "transition_qualifiers"))
+
+
+def _visit_source(row):
+    """The visit's source as the parser stored it ('browsed', 'synced',
+    'extension', 'imported_*', 'agent'); '' when the row carries none (a
+    Gecko visit, or a case parsed before the column existed)."""
+    try:
+        return str(row["visit_source"] or "").strip()
+    except (IndexError, KeyError):
+        return ""
+
+
+def _source_details(source, qualifiers=None):
+    """The details a history event carries about where its visits came from."""
+    out = {}
+    if source:
+        out["visit_source"] = source
+    if qualifiers:
+        out["transition_qualifiers"] = dict(sorted(qualifiers.items()))
+    return out
+
+
+def _count_qualifiers(counts, row):
+    try:
+        text = str(row["transition_qualifiers"] or "")
+    except (IndexError, KeyError):
+        return
+    for q in text.split(","):
+        q = q.strip()
+        if q:
+            counts[q] += 1
+
+
+def _row_qualifiers(row):
+    counts = defaultdict(int)
+    _count_qualifiers(counts, row)
+    return counts
+
+
 def _history_rows(ctx):
-    """Every history visit, Chromium and Gecko, as (table, row, gecko)."""
+    """Every history visit, Chromium and Gecko, as (table, row, gecko), each
+    visit once (a Snapshots copy's row never repeats one), the row a dict
+    carrying its ``origin``."""
     out = []
     if _has(ctx, "browser_history"):
-        for row in _rows(ctx, "SELECT rowid, browser, sid, user_name, url, title, "
-                              "visit_time, transition FROM browser_history"):
+        for row in _history_visits(ctx, "browser_history", False):
             out.append(("browser_history", row, False))
     if _has(ctx, "browser_gecko_history"):
-        for row in _rows(ctx, "SELECT rowid, browser, sid, user_name, url, title, "
-                              "visit_time, visit_type FROM browser_gecko_history"):
+        for row in _history_visits(ctx, "browser_gecko_history", True):
             out.append(("browser_gecko_history", row, True))
     return out
 
@@ -272,7 +489,7 @@ def _mk(rule, ctx, ts, actor, text, evidence, confidence=CONF_ARTIFACT_ONLY,
         actor_type=actor_type, actor_name=actor_name, actor_basis=actor_basis,
         actor_sid=getattr(actor, "sid", ""),
         description=text, severity=severity or rule["severity"],
-        confidence=confidence, caveat=caveat, app_name=app_name,
+        confidence=confidence, caveat=caveat, app_name=browser_program(app_name),
         session_context=ctx.session_context(ts) if ts else "",
         aggregate_count=count, details=details or {}, evidence=evidence)
 
@@ -284,7 +501,7 @@ def _rows(ctx, sql, params=()):
     try:
         return conn.execute(sql, params).fetchall()
     except Exception as e:
-        logger.warning("UBA: browser query failed: %s", e)
+        logger.warning("UBA: browser query failed (%s)", type(e).__name__)
         return []
 
 
@@ -301,6 +518,14 @@ def _actor(ctx, sid, user_name, label):
     if sid:
         return ctx.resolver.from_sid(sid, label)
     if user_name:
+        # No SID (a collected copy read without its SOFTWARE hive): user_name
+        # is the profile FOLDER the database was found in, which is not always
+        # the account name (a Microsoft account's folder is not). The profile
+        # list binds the folder to its account and SID; a folder no profile
+        # has keeps the name as recorded, with no SID.
+        owned = ctx.resolver.from_user_hive(label, owner=user_name)
+        if owned[0]:
+            return owned
         return ctx.resolver.from_account_name(user_name, label)
     return ctx.resolver.from_user_hive(label)
 
@@ -332,36 +557,50 @@ def web_history(ctx, rules) -> List[BehaviorEvent]:
                         ("browser_gecko_history", "gecko")):
         if not _has(ctx, table):
             continue
-        time_col = "visit_time" if kind == "chromium" else "visit_time"
-        buckets = defaultdict(lambda: {"rowids": [], "hosts": set(),
+        # hosts: visits per host, so the Workday can say which sites (round WD);
+        # origins: visits per origin - the browser's AI, an extension, another
+        # program, typed (round UB2). Each visit once (_visits_once).
+        buckets = defaultdict(lambda: {"rowids": [], "hosts": defaultdict(int),
+                                       "origins": defaultdict(int),
+                                       "qualifiers": defaultdict(int),
                                        "first": None, "last": None})
-        for row in _rows(ctx, 'SELECT rowid, browser, sid, user_name, url, "%s" t '
-                              'FROM "%s"' % (time_col, table)):
+        for row in _history_visits(ctx, table, kind == "gecko"):
             ts = normalize_ts(row["t"])
             if not ts:
                 continue
-            key = (row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts))
+            # A day's visits split by their source (R12-7): a synced day and a
+            # browsed day are two events, never one judged on the mixture.
+            key = (row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts),
+                   _visit_source(row))
             b = buckets[key]
             b["rowids"].append(row["rowid"])
-            b["hosts"].add(_host(row["url"]))
+            b["hosts"][_host(row["url"])] += 1
+            _count_qualifiers(b["qualifiers"], row)
+            if row["origin"]:
+                b["origins"][row["origin"]] += 1
             if b["first"] is None or ts < b["first"]:
                 b["first"] = ts
             if b["last"] is None or ts > b["last"]:
                 b["last"] = ts
 
-        for (sid, user_name, browser, _d), b in buckets.items():
+        for (sid, user_name, browser, _d, source), b in buckets.items():
             actor = _actor(ctx, sid, user_name, "the browser history database")
             hosts = len(b["hosts"])
             text = "%s browsed %d site%s in %s" % (
                 actor[1] or "A user", hosts, "" if hosts == 1 else "s", browser)
+            details = {"browser": browser, "distinct_hosts": hosts,
+                       "visits": len(b["rowids"]),
+                       "hosts": dict(sorted(((h, n) for h, n in b["hosts"].items() if h),
+                                            key=lambda kv: (-kv[1], kv[0]))[:50])}
+            if b["origins"]:
+                details["origins"] = dict(b["origins"])
             events.append(_mk(
                 rule, ctx, b["first"], actor, text,
                 [EvidenceRef(db=DB, table=table, rowids=b["rowids"][:500],
                              count=len(b["rowids"]))],
                 ts_end=b["last"], count=len(b["rowids"]), app_name=browser,
                 caveat=CAVEAT_SYNCED_PROFILE + " " + CAVEAT_NO_PRIVATE_MODE,
-                details={"browser": browser, "distinct_hosts": hosts,
-                         "visits": len(b["rowids"])}))
+                details=dict(details, **_source_details(source, b["qualifiers"]))))
     return events
 
 
@@ -422,17 +661,13 @@ def web_downloads(ctx, rules) -> List[BehaviorEvent]:
         kind, double_ext = _file_kind(name)
         category = sc.categorize(url)
         scope = _ip_scope(url)
-        is_http = str(url or "").lower().startswith("http://")
-        risky_why = []
-        if scope == "public":
-            risky_why.append("a raw IP address")
-        if is_http and scope not in ("loopback", "private") and not _is_local_name(url):
-            risky_why.append("an unencrypted http connection")
-        if category in RISKY_DOWNLOAD_CATEGORIES:
-            risky_why.append("a %s site" % sc.category_label(category))
+        risky_why = risky_source_reasons(url)
         evidence = [EvidenceRef(db=DB, table=table, rowids=[rowid], count=1)]
         details = {"host": host, "file": name, "browser": row["browser"],
                    "file_kind": kind or "other", "state": row["state"]}
+        # where it was saved: the row's subject (round CE48-3, design 2.3)
+        if row["target_path"]:
+            details["target_path"] = str(row["target_path"])
         if table == "browser_downloads":
             details.update(bytes=row["received_bytes"], mime=row["mime_type"],
                            danger_type=danger)
@@ -800,8 +1035,8 @@ def browser_web_search(ctx, rules) -> List[BehaviorEvent]:
         ts = normalize_ts(row["visit_time"])
         if not st or not ts:
             continue
-        add((row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts)),
-            ts, st[0], st[1], (table, row["rowid"]))
+        add((row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts),
+             _visit_source(row)), ts, st[0], st[1], (table, row["rowid"]))
     if _has(ctx, "browser_shortcuts"):
         for row in _rows(ctx, "SELECT rowid, browser, sid, user_name, text, url, "
                               "last_access_time FROM browser_shortcuts"):
@@ -809,11 +1044,12 @@ def browser_web_search(ctx, rules) -> List[BehaviorEvent]:
             ts = normalize_ts(row["last_access_time"])
             if not st or not ts:
                 continue
-            add((row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts)),
+            # typed into this profile's omnibox: no visit_source of its own
+            add((row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts), ""),
                 ts, st[0], st[1], ("browser_shortcuts", row["rowid"]))
 
     events = []
-    for (sid, user_name, browser, _d), b in buckets.items():
+    for (sid, user_name, browser, _d, source), b in buckets.items():
         actor = _actor(ctx, sid, user_name, "the browser history database")
         shown = b["terms"][:MAX_TERMS]
         more = len(b["terms"]) - len(shown)
@@ -824,8 +1060,8 @@ def browser_web_search(ctx, rules) -> List[BehaviorEvent]:
         events.append(_mk(rule, ctx, b["first"], actor, text, _refs(b["refs"]),
                           ts_end=b["last"], count=len(b["terms"]), app_name=browser,
                           caveat=CAVEAT_SYNCED_PROFILE,
-                          details={"terms": b["terms"][:50], "engines": sorted(b["engines"]),
-                                   "searches": len(b["terms"])}))
+                          details=dict({"terms": b["terms"][:50], "engines": sorted(b["engines"]),
+                                        "searches": len(b["terms"])}, **_source_details(source))))
     return events
 
 
@@ -846,7 +1082,7 @@ def browser_site_visits(ctx, rules) -> List[BehaviorEvent]:
     if not by_cat:
         return []
     buckets = defaultdict(lambda: {"hosts": defaultdict(int), "refs": [], "first": None,
-                                   "last": None})
+                                   "last": None, "origins": defaultdict(int)})
     for table, row, gecko in _history_rows(ctx):
         if not _user_visit(row, gecko):
             continue
@@ -856,14 +1092,17 @@ def browser_site_visits(ctx, rules) -> List[BehaviorEvent]:
         ts = normalize_ts(row["visit_time"])
         if not ts:
             continue
-        b = buckets[(cat, row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts))]
+        b = buckets[(cat, row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts),
+                     _visit_source(row))]
         b["hosts"][sc.normalize_host(row["url"])] += 1
         b["refs"].append((table, row["rowid"]))
+        if row["origin"]:
+            b["origins"][row["origin"]] += 1
         b["first"] = ts if b["first"] is None or ts < b["first"] else b["first"]
         b["last"] = ts if b["last"] is None or ts > b["last"] else b["last"]
 
     events = []
-    for (cat, sid, user_name, browser, _d), b in buckets.items():
+    for (cat, sid, user_name, browser, _d, source), b in buckets.items():
         rule = by_cat[cat]
         actor = _actor(ctx, sid, user_name, "the browser history database")
         hosts = sorted(b["hosts"], key=lambda h: -b["hosts"][h])
@@ -877,11 +1116,14 @@ def browser_site_visits(ctx, rules) -> List[BehaviorEvent]:
             ", ".join(shown), (" and %d more" % (len(hosts) - len(shown))) if len(hosts) > len(shown) else "")
         if visits > len(hosts):
             text += " (%d visits)" % visits
+        details = {"category": cat, "hosts": dict((h, b["hosts"][h]) for h in hosts[:50]),
+                   "visits": visits}
+        if b["origins"]:
+            details["origins"] = dict(b["origins"])
         events.append(_mk(rule, ctx, b["first"], actor, text, _refs(b["refs"]),
                           ts_end=b["last"], count=visits, app_name=browser,
                           caveat=CAVEAT_SYNCED_PROFILE,
-                          details={"category": cat, "hosts": dict((h, b["hosts"][h]) for h in hosts[:50]),
-                                   "visits": visits}))
+                          details=dict(details, **_source_details(source))))
     return events
 
 
@@ -896,8 +1138,8 @@ def browser_upload_inferred(ctx, rules) -> List[BehaviorEvent]:
     if not _has(ctx, "browser_history"):
         return []
     events = []
-    for row in _rows(ctx, "SELECT rowid, browser, sid, user_name, url, visit_time, transition "
-                          "FROM browser_history"):
+    for row in _rows(ctx, "SELECT rowid, browser, sid, user_name, url, visit_time, transition, "
+                          "%s FROM browser_history" % _source_sql(ctx)):
         if _transition(row["transition"]) != "form_submit":
             continue
         cat = sc.categorize(row["url"])
@@ -916,7 +1158,8 @@ def browser_upload_inferred(ctx, rules) -> List[BehaviorEvent]:
             [EvidenceRef(db=DB, table="browser_history", rowids=[row["rowid"]], count=1)],
             confidence=CONF_INFERENCE, caveat=CAVEAT_UPLOAD_INFERRED,
             app_name=row["browser"] or "",
-            details={"host": host, "category": cat, "path": path[:200]}))
+            details=dict({"host": host, "category": cat, "path": path[:200]},
+                         **_source_details(_visit_source(row), _row_qualifiers(row)))))
     return events
 
 
@@ -1123,4 +1366,61 @@ def browser_media_playback(ctx, rules) -> List[BehaviorEvent]:
                           ts_end=b["last"], count=len(b["refs"]), app_name=browser,
                           details={"watch_seconds": round(total),
                                    "sites": dict((h, round(v)) for h, v in sites[:50])}))
+    return events
+
+
+# Folders Firefox fills itself when it creates a profile ("Get Help", "About
+# Us"...): written by the browser, never by the person.
+_GECKO_SHIPPED_FOLDERS = ("mozilla firefox",)
+
+
+def browser_bookmarks(ctx, rules) -> List[BehaviorEvent]:
+    """Pages a person bookmarked, per user per browser per day.
+
+    A bookmark's date_added is the moment it was saved - a deliberate act in
+    the browser. Grouped by day as browsing is, so an imported set of a
+    thousand is one card, not a thousand. Firefox's shipped bookmarks are
+    skipped: the browser wrote them, not the person.
+    """
+    rule = rules[0]
+    buckets = defaultdict(lambda: {"refs": [], "hosts": [], "first": None, "last": None})
+    sources = []
+    if _has(ctx, "browser_bookmarks"):
+        sources.append(("browser_bookmarks", "SELECT rowid, browser, sid, user_name, folder, url, "
+                                             "date_added FROM browser_bookmarks"))
+    if _has(ctx, "browser_gecko_bookmarks"):
+        sources.append(("browser_gecko_bookmarks", "SELECT rowid, browser, sid, user_name, folder, "
+                                                   "url, date_added FROM browser_gecko_bookmarks"))
+    for table, sql in sources:
+        for row in _rows(ctx, sql):
+            url = str(row["url"] or "")
+            if not url or url.lower().startswith(("place:", "javascript:")):
+                continue
+            if str(row["folder"] or "").strip().lower() in _GECKO_SHIPPED_FOLDERS:
+                continue
+            ts = normalize_ts(row["date_added"])
+            if not ts:
+                continue
+            key = (row["sid"], row["user_name"], row["browser"] or "a browser", _day(ts))
+            b = buckets[key]
+            b["refs"].append((table, row["rowid"]))
+            host = _host(url)
+            if host not in b["hosts"]:
+                b["hosts"].append(host)
+            if b["first"] is None or ts < b["first"]:
+                b["first"] = ts
+            if b["last"] is None or ts > b["last"]:
+                b["last"] = ts
+    events = []
+    for (sid, user_name, browser, _d), b in buckets.items():
+        actor = _actor(ctx, sid, user_name, "the browser bookmark record")
+        n = len(b["refs"])
+        shown = b["hosts"][:MAX_HOSTS]
+        text = "%s bookmarked %s in %s (%s%s)" % (
+            actor[1] or "A user", _plural(n, "page"), browser, ", ".join(shown),
+            ", ..." if len(b["hosts"]) > len(shown) else "")
+        events.append(_mk(rule, ctx, b["first"], actor, text, _refs(b["refs"]),
+                          ts_end=b["last"], count=n, app_name=browser,
+                          caveat=CAVEAT_SYNCED_PROFILE,
+                          details={"browser": browser, "bookmarks": n, "hosts": shown}))
     return events

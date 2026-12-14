@@ -19,12 +19,12 @@ def test_human_sid_shape():
 
 
 def test_machine_and_pseudo_accounts_are_system():
-    assert sid_utils.is_machine_account("DAN$")
+    assert sid_utils.is_machine_account("WORKSTATION-01$")
     assert sid_utils.is_system_account_name("SYSTEM")
     assert sid_utils.is_system_account_name("LOCAL SERVICE")
     assert sid_utils.is_system_account_name("DWM-1")
     assert sid_utils.is_system_account_name("UMFD-0")
-    assert not sid_utils.is_human_account_name("DAN$")
+    assert not sid_utils.is_human_account_name("WORKSTATION-01$")
     assert sid_utils.is_human_account_name("Alice")
 
 

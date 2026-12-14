@@ -1414,7 +1414,7 @@ class ParseArtifactsDialog(QDialog):
             # marks its own section.
             try:
                 from ui import busy_guard
-                busy_guard.begin("Parsing offline artifacts", alive=worker.isRunning)
+                busy_guard.begin("Parsing offline artifacts", alive=worker.isRunning, writes_case=True)
             except Exception:
                 pass
 

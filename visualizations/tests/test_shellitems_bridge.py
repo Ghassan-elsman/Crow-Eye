@@ -546,5 +546,41 @@ class TestFrontEndKnowsEverySource(unittest.TestCase):
             self.assertRegex(ramps, r"\n  %s: \[" % s, "%s has no SOURCE_RAMPS entry" % s)
 
 
+class TestAppPermissionsMachineWideIsNoUser(unittest.TestCase):
+    """Round UBA-R2, revision 16 (2026-12-01, the round's test author; the
+    lead's ruling L5): the machine's ConsentStore rows carry
+    user_identity.MACHINE_WIDE_LABEL, and Shell Items shows them as no user,
+    as it shows shellfolders' machine-wide row; a person's own row keeps the
+    person. (Removing the mapping turned nothing red: no fixture row carried
+    the label.)"""
+
+    COLS = ["capability", "app", "user_name", "packaged", "permission", "last_used_start",
+            "last_used_stop", "key_path", "last_written", "time_basis", "parsed_at"]
+
+    @classmethod
+    def setUpClass(cls):
+        from Artifacts_Collectors.user_identity import MACHINE_WIDE_LABEL
+        cls.tmp = tempfile.mkdtemp()
+        con = sqlite3.connect(os.path.join(cls.tmp, "registry_data.db"))
+        con.execute('CREATE TABLE "app_permissions" (%s)' % ", ".join(cls.COLS))
+        for app, user, start in (("C:\\Program Files\\Zoom\\bin\\Zoom.exe", MACHINE_WIDE_LABEL, "2026-03-06 14:00:00"),
+                                 ("C:\\Tools\\cam.exe", "HOST\\ann", "2026-03-07 09:00:00")):
+            con.execute('INSERT INTO "app_permissions" VALUES (%s)' % ",".join("?" * len(cls.COLS)),
+                        _row(cls.COLS, capability="webcam", app=app, user_name=user, packaged=0,
+                             permission="Allow", last_used_start=start, last_used_stop=start))
+        con.commit()
+        con.close()
+        cls.b = ShellItemsBridge(cls.tmp, focus_source="apppermissions")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
+
+    def test_the_machine_store_is_no_user_and_a_person_keeps_the_person(self):
+        rows = json.loads(self.b.getShellItemsAll(json.dumps({"limit": 50})))["rows"]
+        by = {r["target"]: r["user"] for r in rows if r["source"] == "apppermissions"}
+        self.assertEqual({"Zoom.exe": "", "cam.exe": "HOST\\ann"}, by)
+
+
 if __name__ == "__main__":
     unittest.main()

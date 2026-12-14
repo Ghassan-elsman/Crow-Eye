@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from concurrent.futures import ThreadPoolExecutor
@@ -252,6 +253,23 @@ except ImportError:                                  # run from its own folder
     from visualizations.async_bridge import AsyncBridge
 
 
+# A missing database is normal: a case holds only the artifacts that were
+# parsed. A sparse case logged a WARNING for every query against every absent
+# database (372 lines for one opening). Each missing database is now one INFO
+# line per session, however many bridges and queries ask for it.
+_MISSING_DBS_REPORTED = set()
+_MISSING_DBS_LOCK = threading.Lock()
+
+
+def _report_missing_db(path, db_name):
+    key = os.path.normcase(os.path.abspath(path))
+    with _MISSING_DBS_LOCK:
+        if key in _MISSING_DBS_REPORTED:
+            return
+        _MISSING_DBS_REPORTED.add(key)
+    logger.info("Database not in this case (not parsed): %s", db_name)
+
+
 # AsyncBridge (a QObject): the page calls its slots through callAsync, off
 # the GUI thread, so the window keeps painting while a query runs.
 class TimelineBridge(AsyncBridge):
@@ -310,15 +328,18 @@ class TimelineBridge(AsyncBridge):
         """
         db_path = self._get_db_path(db_name)
         if not db_path:
-            logger.warning(f"Database not found: {db_name}")
+            _report_missing_db(os.path.join(self.case_dir, db_name), db_name)
             return []
-        
+
         retries = 3
         delay = 0.1
         
         for attempt in range(retries):
+            conn = None
             try:
-                conn = sqlite3.connect(db_path)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                from utils import evidence_db
+                conn = evidence_db.connect(db_path)
                 # Register the dynamic value parser as a custom SQLite function
                 conn.create_function("PARSABLE_NUM", 1, parsable_num_adapter)
                 # And the timestamp normaliser. SQLite's own `datetime()`
@@ -334,7 +355,6 @@ class TimelineBridge(AsyncBridge):
                 cursor = conn.cursor()
                 cursor.execute(sql, params)
                 rows = [dict(row) for row in cursor.fetchall()]
-                conn.close()
                 table = _single_source_table(sql)
                 if table:
                     for row in rows:
@@ -355,6 +375,14 @@ class TimelineBridge(AsyncBridge):
             except Exception as e:
                 logger.error(f"Critical query failure on {db_name}: {e}")
                 return []
+            finally:
+                # A query that raised left this open, and Windows will not
+                # delete or replace an open database until the collector runs.
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
         return []
     
     def _parse_timestamps_in_rows(self, rows: List[Dict], timestamp_cols: List[str]) -> List[Dict]:
@@ -630,6 +658,9 @@ class TimelineBridge(AsyncBridge):
         ("mft_usn_correlated_analysis.db", "mft_usn_correlated",
          "usn_timestamp"),
         ("prefetch_data.db", "prefetch_data", "last_executed"),
+        # The runs a .pf keeps besides its last (B17, the lead's ruling 6): a
+        # JSON list, read entry by entry (artifact_map.LIST_TIME_COLUMNS).
+        ("prefetch_data.db", "prefetch_data", "run_times"),
         ("shimcache.db", "shimcache_entries", "last_modified"),
         ("recyclebin_analysis.db", "recycle_bin_entries", "deletion_time"),
         ("LnkDB.db", "LNK_Files", "Time_Access"),
@@ -665,17 +696,72 @@ class TimelineBridge(AsyncBridge):
         # on "No forensic data". MIN/MAX over `datetime(ts)` reads the covering
         # index `ix_ai_agent_steps_ts`, not the table.
         ("ai_agents.db", "ai_agent_steps", "ts"),
+        # The live process snapshot (Process_Claw). A case holding only it
+        # otherwise opens on "No forensic data", and a process row outside
+        # the other sources' span cannot be reached.
+        ("processes.db", "processes", "process_create_time"),
+        ("processes.db", "process_connections", "connection_create_time"),
     ]
 
     @pyqtSlot(result=str)
     def getTimeBounds(self) -> str:
         """The earliest and latest EXACT times anywhere in the case, kept
         beside the case until a database changes (timeline/case_cache.py)."""
-        return self._cached_answer("bounds", self._compute_time_bounds)
+        answer = self._cached_answer("bounds", self._compute_time_bounds)
+        self._day_map_soon()
+        return answer
+
+    # Seconds after the timeline opens before the MFT/USN day map is built:
+    # the opening's own questions go first, as they would share the disk.
+    DAY_MAP_DELAY_SECONDS = 5.0
+
+    def _day_map_soon(self):
+        """Start building the MFT/USN lane's day map (timeline/day_index.py)
+        shortly after the timeline opens, instead of after the first day
+        click's slow scan (D152-PERF: on a fresh case each click scanned the
+        3.9 M correlated rows, 12-16 s, until the map was built). Once per
+        bridge; build_in_background does nothing when the map is ready, the
+        table is small, or a build is running. The build is one SQLite
+        statement, which holds no Python lock while it runs.
+
+        The timer is cancelled when the bridge goes (its dialog closes, as a
+        case change or a parse closes it), and a timer that fires anyway
+        starts nothing once the bridge is gone or points at another case."""
+        if getattr(self, "_day_map_started", False):
+            return
+        self._day_map_started = True
+        case = self.case_dir
+
+        def start():
+            if self._day_map_timer is None or self.case_dir != case:
+                return
+            self._day_map_timer = None
+            try:
+                source = self._get_db_path("mft_usn_correlated_analysis.db")
+                if not source:
+                    return
+                ts_cols = self._mapped_time_columns("MftUsn", "mft_usn_correlated")
+                if ts_cols:
+                    day_index.build_in_background(self.case_dir, source, "mft_usn_correlated", ts_cols)
+            except Exception as exc:     # the click's own build is still there
+                logger.info("Timeline day map not started at opening: %s", exc)
+
+        timer = threading.Timer(self.DAY_MAP_DELAY_SECONDS, start)
+        timer.daemon = True
+        self._day_map_timer = timer
+        # Not self: the connection must not keep the bridge alive.
+        self.destroyed.connect(lambda *_a, t=timer: t.cancel())
+        timer.start()
+
+    def cancel_day_map(self):
+        """Drop the opening's day-map build if it has not started yet."""
+        timer, self._day_map_timer = getattr(self, "_day_map_timer", None), None
+        if timer is not None:
+            timer.cancel()
 
     def _cached_answer(self, key, compute):
         sig = case_cache.signature(self.case_dir)
-        held = case_cache.get(self.case_dir, key)
+        held = case_cache.get(self.case_dir, key, sig=sig)   # signed once
         if held is not None:
             return held
         answer = compute()
@@ -685,7 +771,23 @@ class TimelineBridge(AsyncBridge):
     def _compute_time_bounds(self) -> str:
         all_timestamps = []
 
+        from timeline.data import artifact_map as _am
+
         for db_name, table, column in self._BOUNDS_SOURCES:
+            if _am.list_time_column(table, column)[0]:
+                # A JSON list of times: `datetime()` of the list is NULL, so
+                # each entry is read out of it (json_each) and compared.
+                sql = ('SELECT MIN(datetime(j.value)) as mn, '
+                       'MAX(datetime(j.value)) as mx FROM "{t}" AS p, '
+                       'json_each(CASE WHEN json_valid(p."{c}") THEN p."{c}" '
+                       "ELSE '[]' END) AS j WHERE j.type = 'text' AND "
+                       'datetime(j.value) IS NOT NULL'.format(t=table, c=column))
+                for row in self._query_db(db_name, sql):
+                    for key in ("mn", "mx"):
+                        parsed = self.parser.parse(row.get(key))
+                        if parsed:
+                            all_timestamps.append(parsed)
+                continue
             # Order on the normalised value, not the stored string. A
             # `MM/DD/YYYY` column sorts by month, and a column holding a
             # version string on some rows sorts by whatever that is.
@@ -851,36 +953,46 @@ class TimelineBridge(AsyncBridge):
     
     @pyqtSlot(str, str, result=str)
     def getSessionData(self, start: str, end: str) -> str:
-        """Get power on/off, sleep, login/logout events for session band lane."""
+        """Get power on/off, sleep, login/logout events for session band lane.
+
+        The power bands are the System log's power cycles, read by
+        timeline/data/power_cycles.py (the rule table Crow-Eye Sentinel holds
+        a generated copy of): sleep, hibernation, Modern Standby, Fast
+        Startup and shut-down each a band of its own kind, classified from
+        the events' own fields (Kernel-Power 42's TargetState, Kernel-Boot
+        27's BootType) with the span from Power-Troubleshooter 1's SleepTime
+        and WakeTime. Pairing by event ID alone drew every hibernation as a
+        sleep of three to nine seconds (Kernel-Power 107 is stamped before
+        the machine goes down), every boot as a hibernation (Kernel-Boot 27)
+        and every clock change as a wake (Kernel-General 1)."""
+        from timeline.data import power_cycles
         events = []
-        
+
         # Fetch ALL power events to correctly build bands across time windows
         power_sql = """
-            SELECT EventID, EventTimestampUTC, Source, ComputerName, 
-                   EventType, EventDescription
+            SELECT EventID, EventTimestampUTC, Source, ComputerName,
+                   EventType, EventDescription, Keywords, RecordNumber
             FROM SystemLogs
-            WHERE EventID IN (12, 13, 42, 107, 1, 27, 28, 6005, 6006, 6008, 6009, 1074, 109, 41)
+            WHERE EventID IN (1, 12, 13, 27, 41, 42, 107, 109, 506, 507, 6005, 6006, 6008)
             ORDER BY EventTimestampUTC
         """
         power_rows = self._query_db("Log_Claw.db", power_sql)
-        
-        EVENT_TYPE_MAP = {
-            12: 'power_on', 6005: 'power_on', 6009: 'power_on',
-            13: 'power_off', 6006: 'power_off', 1074: 'power_off',
-            109: 'power_off', 41: 'unexpected_shutdown', 6008: 'unexpected_shutdown',
-            42: 'sleep', 27: 'hibernate',
-            1: 'wake', 107: 'wake', 28: 'wake',
-            1074: 'shutdown',
-        }
-        
+        cycles = power_cycles.read(power_rows)["cycles"]
+
         for row in power_rows:
+            # Typed by provider and fields: event 1 from Kernel-General is a
+            # clock change and from Power-Troubleshooter a wake.
+            kind = power_cycles.event_type(row)
+            if kind is None:
+                continue
             parsed_ts = self.parser.parse(row.get('EventTimestampUTC'))
             if parsed_ts:
                 events.append({
                     'timestamp': parsed_ts,
-                    'type': EVENT_TYPE_MAP.get(row['EventID'], 'unknown'),
+                    'type': kind,
                     'source': 'power',
                     'event_id': row['EventID'],
+                    'provider': row.get('Source', ''),
                     'description': row.get('EventDescription', ''),
                     'computer': row.get('ComputerName', ''),
                 })
@@ -888,13 +1000,17 @@ class TimelineBridge(AsyncBridge):
         # Fetch ALL Login/Logout events
         login_sql = """
             SELECT EventID, EventTimestampUTC, User, ComputerName,
-                   Keywords, TaskCategory, EventDescription
+                   Keywords, TaskCategory, EventDescription, Source
             FROM SecurityLogs
             WHERE EventID IN (4624, 4634, 4800, 4801)
             ORDER BY EventTimestampUTC
         """
-        login_rows = self._query_db("Log_Claw.db", login_sql)
-        
+        from timeline.data import artifact_map as _am
+        # Typed by (provider, ID), as the event labels are: a 4624 another
+        # provider wrote is not a logon.
+        login_rows = [r for r in self._query_db("Log_Claw.db", login_sql)
+                      if _am.event_meaning(r.get("EventID"), r.get("Source"))]
+
         LOGIN_TYPE_MAP = {
             4624: 'login', 4634: 'logout',
             4800: 'lock', 4801: 'unlock',
@@ -926,8 +1042,14 @@ class TimelineBridge(AsyncBridge):
         # Sort all events by timestamp
         events.sort(key=lambda e: e['timestamp'])
         
-        # Build session bands (pair on↔off, login↔logout, etc.)
+        # Logon and lock bands paired here; the power bands are the cycles.
         all_bands = self._build_session_bands(events)
+        for band in power_cycles.session_bands(cycles):
+            band = dict(band)
+            band['start'] = self.parser.parse(power_cycles.iso(band['start']))
+            band['end'] = self.parser.parse(power_cycles.iso(band['end']))                 if band.get('end') is not None else None
+            if band['start']:
+                all_bands.append(band)
         
         # Now filter events and bands to only those intersecting [start, end]
         start_dt = self.parser.parse(start)
@@ -963,14 +1085,17 @@ class TimelineBridge(AsyncBridge):
         """
         Build paired session bands from sequential events.
         
-        Processes power, login, lock, and sleep events to create time-span bands
-        representing system states. Pairs opening events (power_on, login, lock, sleep)
-        with their corresponding closing events (power_off, logout, unlock, wake).
+        Processes login and lock events to create time-span bands. Pairs
+        opening events (login, lock) with their closing events (logout,
+        unlock); a shut-down, a Fast Startup shut-down or a crash closes
+        every one still open. The power, sleep, hibernation, Modern Standby
+        and Fast Startup bands are not built here: getSessionData adds them
+        from timeline/data/power_cycles.py.
         
         Handles edge cases:
         - Unexpected shutdowns (marked as 'is_dirty')
         - Unclosed sessions (end=None, marked as 'ongoing')
-        - Multiple overlapping session types (power, login, lock, sleep tracked separately)
+        - Overlapping session types (login and lock tracked separately)
         
         Args:
             events: List of event dictionaries sorted by timestamp, each containing:
@@ -983,29 +1108,19 @@ class TimelineBridge(AsyncBridge):
             List of band dictionaries, each containing:
                 - start: ISO 8601 timestamp of opening event
                 - end: ISO 8601 timestamp of closing event (or None if ongoing)
-                - type: Band type ('power', 'login', 'lock', 'sleep')
+                - type: Band type ('login', 'lock')
                 - start_event: Opening event type
                 - end_event: Closing event type (or 'ongoing')
                 - is_dirty: True if ended with unexpected_shutdown
         
         Example:
             events = [
-                {'timestamp': '2024-01-01T08:00:00.000Z', 'type': 'power_on'},
                 {'timestamp': '2024-01-01T08:05:00.000Z', 'type': 'login'},
                 {'timestamp': '2024-01-01T17:00:00.000Z', 'type': 'logout'},
-                {'timestamp': '2024-01-01T17:05:00.000Z', 'type': 'power_off'}
             ]
             
             Returns:
             [
-                {
-                    'start': '2024-01-01T08:00:00.000Z',
-                    'end': '2024-01-01T17:05:00.000Z',
-                    'type': 'power',
-                    'start_event': 'power_on',
-                    'end_event': 'power_off',
-                    'is_dirty': False
-                },
                 {
                     'start': '2024-01-01T08:05:00.000Z',
                     'end': '2024-01-01T17:00:00.000Z',
@@ -1018,16 +1133,16 @@ class TimelineBridge(AsyncBridge):
         """
         bands = []
         
-        # Track open sessions per type
+        # Track open sessions per type. Power, sleep, hibernation, Modern
+        # Standby and Fast Startup are not paired here: they are the power
+        # cycles of power_cycles.py, added by getSessionData.
         open_sessions = {
-            'power': None,      # power_on waiting for power_off
             'login': None,      # login waiting for logout
             'lock': None,       # lock waiting for unlock
-            'sleep': None,      # sleep waiting for wake
         }
         
-        OPENERS = {'power_on': 'power', 'login': 'login', 'lock': 'lock', 'sleep': 'sleep', 'hibernate': 'sleep'}
-        CLOSERS = {'power_off': 'power', 'unexpected_shutdown': 'power', 'logout': 'login', 'unlock': 'lock', 'wake': 'sleep', 'shutdown': 'power'}
+        OPENERS = {'login': 'login', 'lock': 'lock'}
+        CLOSERS = {'logout': 'login', 'unlock': 'lock'}
         
         for event in events:
             evt_type = event['type']
@@ -1061,25 +1176,27 @@ class TimelineBridge(AsyncBridge):
                         'end_event': evt_type,
                         'logon_type': opener.get('logon_type'),
                         'user': opener.get('user'),
-                        'is_dirty': evt_type == 'unexpected_shutdown'
+                        'is_dirty': False
                     })
                     open_sessions[session_key] = None
                 
-                # If it's a major system closer (power off), close ALL currently open sessions
-                if evt_type in ['power_off', 'unexpected_shutdown', 'shutdown']:
-                    for key, op in open_sessions.items():
-                        if op and key != 'power': # 'power' is already handled above
-                            bands.append({
-                                'start': op['timestamp'],
-                                'end': event['timestamp'],
-                                'type': key,
-                                'start_event': op['type'],
-                                'end_event': 'system_shutdown',
-                                'logon_type': op.get('logon_type'),
-                                'user': op.get('user'),
-                                'is_dirty': evt_type == 'unexpected_shutdown'
-                            })
-                            open_sessions[key] = None
+            # A shut-down (a Fast Startup one too: it signs every user out
+            # before it hibernates the kernel) or a crash closes every logon
+            # and lock still open.
+            if evt_type in ['power_off', 'unexpected_shutdown', 'fast_startup']:
+                for key, op in open_sessions.items():
+                    if op:
+                        bands.append({
+                            'start': op['timestamp'],
+                            'end': event['timestamp'],
+                            'type': key,
+                            'start_event': op['type'],
+                            'end_event': 'system_shutdown',
+                            'logon_type': op.get('logon_type'),
+                            'user': op.get('user'),
+                            'is_dirty': evt_type == 'unexpected_shutdown'
+                        })
+                        open_sessions[key] = None
         
         # Close any remaining open sessions with no explicit end
         for key, opener in open_sessions.items():
@@ -1114,13 +1231,43 @@ class TimelineBridge(AsyncBridge):
         rows = self._sliced_rows("srum_data.db", select_from, "timestamp", start, end, 1000)
         rows = self._parse_timestamps_in_rows(rows, ['timestamp'])
         
-        # Parse durations
+        # face_time is a time in 100-nanosecond units (an old build's unit
+        # string is parsed); the cycle columns are CPU cycle COUNTS, never a
+        # time: a count stays a count, an old build's string says only
+        # non-zero (round UBA-R4, revision 5, ruling 9)
         for r in rows:
-            r['face_time'] = self.duration_parser.parse_to_seconds(r.get('face_time'))
-            r['foreground_cycle_time'] = self.duration_parser.parse_to_seconds(r.get('foreground_cycle_time'))
-            r['background_cycle_time'] = self.duration_parser.parse_to_seconds(r.get('background_cycle_time'))
-            
+            r['face_time'] = self._srum_face_seconds(r.get('face_time'))
+            r['foreground_cycle_time'] = self._srum_cycle_count(r.get('foreground_cycle_time'))
+            r['background_cycle_time'] = self._srum_cycle_count(r.get('background_cycle_time'))
+
         return json.dumps(rows)
+
+    def _srum_face_seconds(self, value):
+        """Seconds of a SRUM face_time: a bare number in 100-ns units, or an
+        old build's unit string."""
+        if value is None or value == '':
+            return 0.0
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value) / 10000000.0
+        text = str(value).strip().replace(',', '')
+        if text.isdigit():
+            return int(text) / 10000000.0
+        return self.duration_parser.parse_to_seconds(value)
+
+    def _srum_cycle_count(self, value):
+        """A SRUM CPU cycle count as the count; an old build's string only as
+        1 (non-zero) or 0."""
+        if value is None or value == '':
+            return 0
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+        text = str(value).strip().replace(',', '')
+        if text.isdigit():
+            return int(text)
+        try:
+            return 1 if float(self.duration_parser.parse_to_seconds(value) or 0) > 0 else 0
+        except (TypeError, ValueError):
+            return 0
     
     # ──────────────────────────────────────────────
     # SLOT: Lane 3 — SRUM Network
@@ -1329,15 +1476,25 @@ class TimelineBridge(AsyncBridge):
     @pyqtSlot(str, str, result=str)
     def getPrefetchData(self, start: str, end: str) -> str:
         """Get prefetch execution data."""
+        # A row is on a day when its last run OR any run it keeps in
+        # `run_times` (a JSON list, up to eight) falls in the window (B17):
+        # a program run on Monday and again on Friday is on both days. The
+        # list is taken apart with json_each and each entry compared as a
+        # time; a text match on the JSON would never decide on its own.
         sql = """
             SELECT filename, executable_name, PARSABLE_NUM(run_count) as run_count,
                    last_executed, run_times,
                    created_on, modified_on, accessed_on
             FROM prefetch_data
             WHERE datetime(last_executed) BETWEEN datetime(?) AND datetime(?)
+               OR EXISTS (
+                   SELECT 1 FROM json_each(CASE WHEN json_valid(run_times)
+                                                THEN run_times ELSE '[]' END) AS j
+                   WHERE j.type = 'text'
+                     AND datetime(j.value) BETWEEN datetime(?) AND datetime(?))
             ORDER BY last_executed
         """
-        rows = self._query_db("prefetch_data.db", sql, (start, end))
+        rows = self._query_db("prefetch_data.db", sql, (start, end, start, end))
         
         # Parse run_times JSON array
         for row in rows:
@@ -1833,6 +1990,11 @@ class TimelineBridge(AsyncBridge):
         # Deleted keys recovered by carving - 2,106 dated rows on an ordinary
         # machine, and none of them reached the timeline before.
         "registry_carved_keys": ("Deleted key (carved)", "key_name", "key_path"),
+        # bag_last_written = when a folder's Explorer view was configured
+        # (displayed). file_name is the folder, parent_path its place in the
+        # shell tree. Absent on a case parsed before 0.15.2; the query is then
+        # skipped (missing column) rather than failing the lot.
+        "Shellbags": ("Folder view (ShellBag)", "file_name", "parent_path"),
     }
 
     @property
@@ -2086,12 +2248,18 @@ class TimelineBridge(AsyncBridge):
                 order_by="EventTimestampUTC",
                 where_extra=where_extra)
             for r in got:
-                # The marker reads "Service installed", not "7045".
-                meaning = _am.SIGNIFICANT_EVENT_IDS.get(r.get("EventID"))
+                # The marker reads "Service installed", not "7045" - when the
+                # event's own provider wrote it. An ID is unique only within
+                # its provider (Winlogon's 7001 is not Service Control
+                # Manager's), so any other provider's reads "Event 7001".
+                meaning = _am.event_meaning(r.get("EventID"), r.get("Source"))
                 r["subType"] = meaning[1] if meaning else (
                     "Event %s" % r.get("EventID"))
                 r["significant"] = 1 if meaning else 0
                 r["filename"] = r["subType"]
+            if not include_all:
+                # The default view is the curated events only.
+                got = [r for r in got if r["significant"]]
             rows.extend(got)
         rows.sort(key=lambda r: r.get("EventTimestampUTC") or "")
         return json.dumps(rows)
@@ -2287,7 +2455,8 @@ class TimelineBridge(AsyncBridge):
         if not path:
             return set()
         try:
-            conn = sqlite3.connect(path)          # PRAGMA only: nothing is written
+            from utils import evidence_db
+            conn = evidence_db.connect(path)      # read-only (D152-PERF2)
             try:
                 return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
             finally:
@@ -2404,7 +2573,103 @@ class TimelineBridge(AsyncBridge):
         rows = self._query_db("srum_data.db", sql, params)
         rows = self._parse_timestamps_in_rows(rows, ['timestamp', 'event_timestamp'])
         return json.dumps(rows)
-    
+
+    # ──────────────────────────────────────────────
+    # SLOT: The live process snapshot (Process_Claw)
+    # ──────────────────────────────────────────────
+
+    # Addresses a socket listens on rather than talks to: no remote end.
+    _NO_REMOTE = ("", "0.0.0.0", "::", "*", "0")
+
+    @staticmethod
+    def _endpoint(address, port) -> str:
+        """`address:port`, an IPv6 address in brackets so its own colons do
+        not read as the port's."""
+        address = str(address or "")
+        if ":" in address:
+            address = "[%s]" % address
+        return "%s:%s" % (address, port) if port not in (None, "") else address
+
+    @pyqtSlot(str, str, result=str)
+    def getProcessData(self, start: str, end: str) -> str:
+        """The live process snapshot `Artifacts_Collectors/Process_Claw.py`
+        writes into processes.db: when each running process started, and when
+        each of its connections opened, in the window.
+
+        Both times are the map's (`artifact_map` "Processes"), read through
+        `_mapped_rows` like every other family, so a column added to the map
+        is fetched without touching this slot. Each row carries `db`, `table`
+        and `row_id`, so "Open Original" reads that very row - every column -
+        and "Show in table" selects it in its tab.
+
+        The label under a process start is the image name (the path when the
+        name was not read); under a connection, the protocol and the remote
+        address:port (the local one, "listening", for a socket with no remote
+        end), with the owning process's image name beside it.
+        """
+        from timeline.data import artifact_map as _am
+
+        db = _am.ARTIFACT_DB_MAPPING.get("Processes", "processes.db")
+        result = {"processes": [], "connections": []}
+        if not self._get_db_path(db):
+            return json.dumps(result)
+
+        # Named literally, not through variables: the map/bridge check finds a
+        # map-driven table by these calls.
+        started = self._mapped_rows(
+            "processes.db", "Processes", "processes", start, end,
+            extra_cols=("pid, ppid, image_name, image_path, "
+                        "substr(command_line, 1, 1000) AS command_line, "
+                        "length(command_line) AS command_line_length, "
+                        "user_name, integrity_level, elevated, session_id, "
+                        "'processes.db' AS db, 'processes' AS \"table\", "
+                        "rowid AS row_id,"),
+            order_by="process_create_time")
+        for r in started:
+            name = r.get("image_name") or r.get("image_path")
+            r["filename"] = name or ("pid %s" % r.get("pid"))
+            r["subType"] = "Process started"
+
+        connections = self._mapped_rows(
+            "processes.db", "Processes", "process_connections", start, end,
+            # The owner's start is carried under another name: as
+            # `process_create_time` it would be plotted a second time, at the
+            # process's start, on every one of its connections.
+            extra_cols=("pid, process_create_time AS owner_started, protocol, "
+                        "local_address, local_port, remote_address, remote_port, "
+                        "state, 'processes.db' AS db, "
+                        "'process_connections' AS \"table\", rowid AS row_id,"),
+            order_by="connection_create_time")
+        if connections:
+            owners = {}
+            for o in self._query_db(
+                    db, "SELECT pid, process_create_time, image_name, image_path "
+                        "FROM processes"):
+                owners[(o.get("pid"), o.get("process_create_time"))] = \
+                    o.get("image_name") or o.get("image_path")
+        for r in connections:
+            protocol = str(r.get("protocol") or "").upper()
+            remote = str(r.get("remote_address") or "").strip()
+            if remote in self._NO_REMOTE:
+                where = "%s (listening)" % self._endpoint(
+                    r.get("local_address"), r.get("local_port"))
+            else:
+                where = self._endpoint(remote, r.get("remote_port"))
+            # Keyed on pid AND start, so a reused pid names the right owner.
+            owner = owners.get((r.get("pid"), r.get("owner_started")))
+            r["owner_image"] = owner
+            label = ("%s %s" % (protocol, where)).strip()
+            # The image's name, not its path: the lane shows a label's last
+            # path segment, which would drop the address.
+            owner_name = re.split(r"[\\/]", str(owner or "").strip())[-1]
+            r["filename"] = ("%s · %s" % (label, owner_name)
+                             if owner_name else label)
+            r["subType"] = "Connection opened"
+
+        result["processes"] = started
+        result["connections"] = connections
+        return json.dumps(result)
+
     # ──────────────────────────────────────────────
     # SLOT: Event Detail (double-click)
     # ──────────────────────────────────────────────
@@ -2527,9 +2792,22 @@ class TimelineBridge(AsyncBridge):
                 GROUP BY day, hour ORDER BY day
             """, (start, end, start, end))
         def fetch_prefetch():
+            # Each run counts once in its own day and hour (B17): the last
+            # run, and every run the file keeps in `run_times`. A real .pf
+            # lists its last run first in `run_times`; UNION (not UNION ALL)
+            # over (row, time) makes that the one run it is.
             return self._query_db("prefetch_data.db", """
-                SELECT DATE(last_executed) as day, STRFTIME('%H', last_executed) as hour, COUNT(*) as count
-                FROM prefetch_data WHERE datetime(last_executed) BETWEEN datetime(?) AND datetime(?)
+                SELECT DATE(t) as day, STRFTIME('%H', t) as hour, COUNT(*) as count
+                FROM (
+                    SELECT rowid AS rid, datetime(last_executed) AS t FROM prefetch_data
+                    UNION
+                    SELECT p.rowid AS rid, datetime(j.value) AS t
+                    FROM prefetch_data AS p,
+                         json_each(CASE WHEN json_valid(p.run_times)
+                                        THEN p.run_times ELSE '[]' END) AS j
+                    WHERE j.type = 'text'
+                )
+                WHERE t BETWEEN datetime(?) AND datetime(?)
                 GROUP BY day, hour ORDER BY day
             """, (start, end))
 
@@ -2685,6 +2963,51 @@ class TimelineBridge(AsyncBridge):
                 GROUP BY day, hour ORDER BY day
             """, (lo, hi))
 
+        def fetch_process_table(table):
+            """Per-day counts of one table of the live process snapshot, at
+            the time `artifact_map` plots for it, as the lane draws them.
+            Process starts and connection openings are kept apart: the Week
+            view counts "processes" as executions, and a connection opening
+            is not one."""
+            from timeline.data import artifact_map as _am
+
+            db = _am.ARTIFACT_DB_MAPPING.get("Processes", "processes.db")
+            if not self._get_db_path(db) or not self._table_exists(db, table):
+                return []
+            query_parts = []
+            for entry in _am.TIMESTAMP_MAPPINGS.get("Processes", []):
+                if entry[0] != table or _am.is_key_time(entry):
+                    continue
+                query_parts.append(f"""
+                    SELECT DATE({entry[1]}) as day, STRFTIME('%H', {entry[1]}) as hour, COUNT(*) as c
+                    FROM {entry[0]}
+                    WHERE {entry[1]} IS NOT NULL AND {entry[1]} NOT IN ('', 'N/A', '0s')
+                    GROUP BY day, hour
+                """)
+            if not query_parts:
+                return []
+            union_sql = f"SELECT day, hour, SUM(c) as count FROM ({' UNION ALL '.join(query_parts)}) WHERE day BETWEEN DATE(?) AND DATE(?) GROUP BY day, hour ORDER BY day"
+            return self._query_db(db, union_sql, (start, end))
+
+        def fetch_imported():
+            """Per-day counts of imported evidence, at the time column the
+            Imported Evidence lane plots (`_imported_feather_tables`), so Day
+            Details lists the marks the day has."""
+            counts = {}
+            for db_path, table, ts_col, _id in self._imported_feather_tables():
+                rel = os.path.relpath(db_path, self.case_dir)
+                for r in self._query_db(rel, f"""
+                    SELECT DATE("{ts_col}") as day, STRFTIME('%H', "{ts_col}") as hour, COUNT(*) as count
+                    FROM "{table}"
+                    WHERE datetime("{ts_col}") BETWEEN datetime(?) AND datetime(?)
+                    GROUP BY day, hour
+                """, (start, end)):
+                    key = (r.get("day"), r.get("hour"))
+                    if key[0]:
+                        counts[key] = counts.get(key, 0) + int(r.get("count") or 0)
+            return [{"day": d, "hour": h, "count": n}
+                    for (d, h), n in sorted(counts.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))]
+
         with ThreadPoolExecutor(max_workers=12) as executor:
             fut_sys = executor.submit(fetch_system)
             fut_app = executor.submit(fetch_app)
@@ -2700,7 +3023,10 @@ class TimelineBridge(AsyncBridge):
             fut_reg = executor.submit(fetch_artifacts_registry)
             fut_brow = executor.submit(fetch_browser)
             fut_ai = executor.submit(fetch_ai_agents)
-            
+            fut_proc = executor.submit(fetch_process_table, "processes")
+            fut_conn = executor.submit(fetch_process_table, "process_connections")
+            fut_imp = executor.submit(fetch_imported)
+
             # Consolidate results
             result['SystemLogs'] = fut_sys.result()
             result['ApplicationLogs'] = fut_app.result()
@@ -2718,7 +3044,10 @@ class TimelineBridge(AsyncBridge):
             result['registry_others'] = fut_reg.result()
             result['browser'] = fut_brow.result()
             result['ai_agents'] = fut_ai.result()
-        
+            result['processes'] = fut_proc.result()
+            result['process_connections'] = fut_conn.result()
+            result['imported'] = fut_imp.result()
+
         return json.dumps(result)
     
     # ──────────────────────────────────────────────
@@ -2768,7 +3097,7 @@ class TimelineBridge(AsyncBridge):
             'mft_claw_analysis.db', 'prefetch_data.db', 'LnkDB.db',
             'registry_data.db', 'shimcache.db', 'amcache.db',
             'recyclebin_analysis.db', 'USN_journal.db',
-            'browser_analysis.db', 'ai_agents.db'
+            'browser_analysis.db', 'ai_agents.db', 'processes.db'
         ]
         available = {}
         for db in dbs:

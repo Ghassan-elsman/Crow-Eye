@@ -22,6 +22,8 @@ from visualizations.insights import (insight as _insight,
 from visualizations.raw_record import source_records as _source_records
 import time
 import sqlite3
+
+from utils import evidence_db
 import logging
 from typing import List, Dict, Optional, Tuple
 
@@ -91,7 +93,8 @@ class VizBridge(AsyncBridge):
         retries, delay = 3, 0.1
         for attempt in range(retries):
             try:
-                conn = sqlite3.connect(db_path)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                conn = evidence_db.connect(db_path)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute(sql, params)

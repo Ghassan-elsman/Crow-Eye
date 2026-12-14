@@ -176,8 +176,12 @@ def _counted_feather_metadata(cursor, result_id, execution_id=None, database_pat
 
 
 def _run_state(wing_summaries):
-    """'cancelled', 'incomplete' or None for the run these wings belong to."""
+    """'failed', 'cancelled', 'incomplete' or None for the run these wings
+    belong to. A wing that failed inside the engine (its row FAILED) makes
+    the run read failed, not finished, when it is opened again."""
     wings = wing_summaries or []
+    if any(w.get('failed') for w in wings):
+        return 'failed'
     if any(w.get('cancelled') for w in wings):
         return 'cancelled'
     if any(w.get('incomplete') for w in wings):
@@ -196,7 +200,16 @@ def _unfinished_chip(wing_summaries):
                   for m in (w.get('feather_metadata') or {}).values())
     source = ("The statistics were counted from the matches and feathers it saved."
               if counted else "The statistics are the ones it saved before it stopped.")
-    if state == 'cancelled':
+    if state == 'failed':
+        failed = [w for w in wing_summaries if w.get('failed')]
+        names = ", ".join(str(w.get('wing_name') or '') for w in failed)
+        chip = QLabel("FAILED")
+        shown = ("The matches it saved before it failed are listed"
+                 if not any(w.get('failed_later') for w in failed) else
+                 "Where its latest run saved less than an earlier partial run, the earlier "
+                 "partial run is the one listed")
+        chip.setToolTip(f"A wing of this run failed: {names}. {shown}; Resume runs it again. " + source)
+    elif state == 'cancelled':
         chip = QLabel("CANCELLED")
         chip.setToolTip("This run was stopped before it finished. " + source +
                         " Semantic labels may be missing.")
@@ -307,6 +320,77 @@ def _series_color(label, order=None) -> QColor:
 def _feather_order(feather_statistics) -> list:
     """Every feather of a run, the key list both Summary charts colour by."""
     return [fid for fid in (feather_statistics or {}) if not str(fid).startswith('_')]
+
+
+def _in_run_order(wing_summaries):
+    """A run's wings in the order they ran, numbered from 1 - by where each
+    first appeared in its run group (run_order, read_run_group_wings), else
+    by the place in the run its execution kept (run_position): a wing a
+    Resume ran again, a Behaviour Wing too, stays in its place (A, B, C,
+    not A, C, B). Wings with neither keep the order they came in, after
+    the others."""
+    def place(iw):
+        w = iw[1]
+        at = w.get('run_order') if w.get('run_order') is not None else w.get('run_position')
+        return (at is None, at or 0, iw[0])
+    ordered = sorted(enumerate(wing_summaries or []), key=place)
+    out = [w for _i, w in ordered]
+    for position, wing_summary in enumerate(out, start=1):
+        wing_summary['wing_index'] = position
+    return out
+
+
+def read_run_group_wings(database_path, run_group_id, detect=None):
+    """Every wing a run lists, across the executions of its run group
+    (D152-CEBAR3): a wing that did not finish once (not_skipped_sql), each
+    in the order the run first ran it (run_order), and a listed wing whose
+    latest run in the group FAILED marked failed - its earlier partial run,
+    which saved more, is the one listed. `detect` reads one execution's
+    wings (DynamicResultsTabWidget._detect_wings_from_execution)."""
+    import sqlite3
+    from ..engine.database_persistence import _table_columns, wing_key_sql, wing_place_sql
+    if detect is None:
+        detect = lambda d, e: DynamicResultsTabWidget._detect_wings_from_execution(None, d, e)
+    try:
+        conn = sqlite3.connect(database_path)
+        try:
+            eids = [r[0] for r in conn.execute(
+                "SELECT execution_id FROM executions WHERE run_group_id = ? ORDER BY execution_id",
+                (run_group_id,))]
+            status = "x.status" if 'status' in _table_columns(conn, "results") else "NULL"
+            info = "x.progress_info" if 'progress_info' in _table_columns(conn, "results") else "NULL"
+            # every run of every wing in the group, superseded and skipped too
+            history = conn.execute(
+                "SELECT x.result_id, x.execution_id, " + wing_key_sql("x") + ", "
+                + wing_place_sql(_table_columns(conn, "executions")) + f", {status}, {info} "
+                "FROM results x JOIN executions e ON e.execution_id = x.execution_id "
+                "WHERE e.run_group_id = ? ORDER BY x.result_id", (run_group_id,)).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[DynamicResultsTabWidget] Could not read the run group: {e}")
+        return []
+    first, latest = {}, {}
+    for result_id, execution_id, key, place, row_status, row_info in history:
+        first.setdefault((key, place), execution_id)
+        if str(row_status or '').upper() not in ('SKIPPED', 'SUPERSEDED'):
+            latest[(key, place)] = (result_id, str(row_status or '').upper(), row_info)
+    wings = []
+    for eid in eids:
+        wings.extend(detect(database_path, eid))
+    for w in wings:
+        key = (f"id:{w['wing_id']}" if w.get('wing_id') else f"name:{w.get('wing_name') or ''}",
+               w.get('run_occurrence') or 1)
+        w['run_order'] = first.get(key)
+        last = latest.get(key)
+        unfinished = w.get('cancelled') or w.get('incomplete') or w.get('failed')
+        if unfinished and last and last[0] != w.get('result_id') and last[1] == 'FAILED':
+            w['failed'], w['failed_later'] = True, True
+            try:
+                w['failure'] = ((json.loads(last[2]) or {}).get('failed') or {}).get('error')
+            except (TypeError, ValueError, AttributeError):
+                w['failure'] = None
+    return _in_run_order(wings)
 
 
 def _not_skipped(conn, alias=""):
@@ -1445,7 +1529,10 @@ class DynamicResultsTabWidget(QWidget):
         # Behaviour Wings of a live run share one "Behaviour Results" tab too.
         self._behaviour_tab_container: Optional[QWidget] = None
         self._behaviour_tab_viewer: Optional[QWidget] = None
-        
+        # ... and the case's signal alerts a "Signals" tab beside it (CE48-4).
+        self._signals_tab_container: Optional[QWidget] = None
+        self._signals_tab_viewer: Optional[QWidget] = None
+
         # Use results tab widget
         self.enhanced_tab_widget = ResultsTabWidget()
         self.enhanced_tab_widget.match_selected.connect(self._on_match_selected)
@@ -2689,8 +2776,8 @@ class DynamicResultsTabWidget(QWidget):
             
             summary_layout.addWidget(header_frame)
             
-            # No chart here: the "Identities Found" chart is in the Summary tab only
-            # (Ghassan, 2026-11-01). Each wing's tab keeps its header and its results.
+            # No chart here: the "Identities Found" chart is in the Summary tab only;
+            # each wing's tab keeps its header and its results.
             return summary_widget
             
         except Exception as e:
@@ -2784,6 +2871,68 @@ class DynamicResultsTabWidget(QWidget):
         _retheme(self, container)
         print(f"[DynamicResultsTabWidget] [OK] Behaviour Results tab built for {n_wings} "
               f"wing(s) across {len(execution_ids)} execution(s)")
+        self._create_or_update_signals_tab(database_path, index)
+        return index
+
+    @staticmethod
+    def signals_tab_title(n_alerts: int) -> str:
+        return f"Signals ({n_alerts})"
+
+    @staticmethod
+    def create_signals_viewer(database_path: str) -> Optional[QWidget]:
+        """The Signals view over the case's signal alerts, or None when the
+        case holds none (or they cannot be read: said on the console). Used
+        by every place a Behaviour Results tab is built (round CE48-4)."""
+        try:
+            from .signals_view import SignalsView
+            viewer = SignalsView(database_path)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"[DynamicResultsTabWidget] [WARN] Signals tab not built: {e}")
+            return None
+        if not viewer.alerts:
+            viewer.deleteLater()
+            return None
+        return viewer
+
+    def _create_or_update_signals_tab(self, database_path: str, behaviour_index: int) -> Optional[int]:
+        """The "Signals" tab, right of Behaviour Results, when the case holds
+        signal alerts (round CE48-4; design section 3). Rebuilt with the
+        Behaviour Results tab, so both callers of create_or_update_behaviour_tab
+        get it. Returns its index, or None when the case holds none."""
+        from .signals_view import signals_tab_icon
+        viewer = self.create_signals_viewer(database_path)
+        tab_widget = self.enhanced_tab_widget.tab_widget
+        container = self._signals_tab_container
+        index = tab_widget.indexOf(container) if container is not None else -1
+        if viewer is None:
+            if index != -1:                  # an earlier case's tab: not this one's
+                tab_widget.removeTab(index)
+                self._signals_tab_container = self._signals_tab_viewer = None
+            return None
+        title = self.signals_tab_title(len(viewer.alerts))
+        if index == -1:
+            container = QWidget()
+            layout = QVBoxLayout(container)
+            layout.setContentsMargins(5, 5, 5, 5)
+            layout.setSpacing(5)
+            layout.addWidget(viewer)
+            self._signals_tab_container = container
+            index = tab_widget.insertTab(behaviour_index + 1, container, title)
+        else:
+            layout = container.layout()
+            old = self._signals_tab_viewer
+            if old is not None:
+                layout.removeWidget(old)
+                old.setParent(None)
+                old.deleteLater()
+            layout.addWidget(viewer)
+            tab_widget.setTabText(index, title)
+        self._signals_tab_viewer = viewer
+        tab_widget.setTabIcon(index, signals_tab_icon())
+        _retheme(self, container)
+        print(f"[DynamicResultsTabWidget] [OK] Signals tab built: {len(viewer.alerts)} alert(s)")
         return index
 
     def _create_identity_viewer(self, database_path: str, execution_ids, show_progress=True, wing_count=None):
@@ -2825,6 +2974,8 @@ class DynamicResultsTabWidget(QWidget):
             # GUI thread, pumped with processEvents, freezing Crow-Eye for tens of
             # seconds after a large run (2026-11-01).
             viewer = IdentityResultsView()
+            # The run's results: the file and program links are read there
+            viewer.database_path = database_path
             self._fill_identity_viewer_async(viewer, database_path, exec_ids, wing_count)
             return viewer
             
@@ -3405,16 +3556,21 @@ class DynamicResultsTabWidget(QWidget):
             update_progress(f"Detecting wings from {len(run_execution_ids)} execution(s)...", 50)
 
             # Detect all wings across every execution of the run
-            wing_summaries = []
-            for exec_id in run_execution_ids:
-                wing_summaries.extend(self._detect_wings_from_execution(str(db_path), exec_id))
+            if run_group_id:
+                wing_summaries = read_run_group_wings(str(db_path), run_group_id,
+                                                      detect=self._detect_wings_from_execution)
+            else:
+                wing_summaries = []
+                for exec_id in run_execution_ids:
+                    wing_summaries.extend(self._detect_wings_from_execution(str(db_path), exec_id))
 
             # Number the wings ONCE, across the whole run. _detect_wings_from_execution
             # counts from 0 within a single execution, and a live run puts each
             # wing in its own execution - so an 11-wing run came back as eleven
-            # wings all numbered 0, and the sort below did nothing.
-            for position, wing_summary in enumerate(wing_summaries, start=1):
-                wing_summary['wing_index'] = position
+            # wings all numbered 0, and the sort below did nothing. By their
+            # place in the run, not their execution: a wing a Resume ran
+            # again has a later execution (D152-CEBAR3).
+            wing_summaries = _in_run_order(wing_summaries)
 
             if not wing_summaries:
                 print(f"[DynamicResultsTabWidget] ERROR: No wings found for execution {execution_id}")
@@ -3779,6 +3935,11 @@ class DynamicResultsTabWidget(QWidget):
                 f"Failed to load last results:\n\n{str(e)}"
             )
     
+    def _detect_wings_from_run_group(self, database_path: str, run_group_id: str) -> List[dict]:
+        """Every wing a run lists, across the executions of its run group,
+        in the order they ran (read_run_group_wings)."""
+        return read_run_group_wings(database_path, run_group_id, detect=self._detect_wings_from_execution)
+
     def _detect_wings_from_execution(self, database_path: str, execution_id: str) -> List[dict]:
         """
         Detect all wings from a specific execution.
@@ -3798,10 +3959,15 @@ class DynamicResultsTabWidget(QWidget):
             
             conn = sqlite3.connect(database_path)
             cursor = conn.cursor()
+            from ..engine.database_persistence import _table_columns
+            result_columns = _table_columns(conn, "results")
+            row_status = "r.status" if 'status' in result_columns else "NULL"
+            row_info = "r.progress_info" if 'progress_info' in result_columns else "NULL"
             
             # Query for all results in this execution
             cursor.execute("""
                 SELECT
+                    """ + row_status + """, """ + row_info + """, e.wing_config_json,
                     r.result_id,
                     r.wing_id,
                     r.wing_name,
@@ -3834,6 +4000,8 @@ class DynamicResultsTabWidget(QWidget):
             seen_wings = {}
 
             for row in cursor.fetchall():
+                row_status, row_info, wing_config_json = row[:3]
+                row = row[3:]
                 result_id, wing_id, wing_name, engine_type, exec_id, \
                 total_matches, execution_duration, feather_metadata_json, \
                 errors_json, warnings_json, exec_duration, exec_matches = row
@@ -3846,6 +4014,24 @@ class DynamicResultsTabWidget(QWidget):
                 # execution's warnings (pipeline_executor.CANCELLED_WARNING).
                 cancelled = any('cancelled' in str(m).lower()
                                 for m in _json_list(errors_json) + _json_list(warnings_json))
+                # A wing that failed inside the engine (D152-CEBAR3): its row
+                # is FAILED, its error in progress_info
+                failed = str(row_status or '').upper() == 'FAILED'
+                failure = None
+                if failed:
+                    try:
+                        failure = ((json.loads(row_info) or {}).get('failed') or {}).get('error')
+                    except (TypeError, ValueError, AttributeError):
+                        failure = None
+                # its place in the run, and which of the run's Wings sharing
+                # its id it is, kept with its execution
+                run_position = run_occurrence = None
+                try:
+                    stored = (json.loads(wing_config_json) or {}) if wing_config_json else {}
+                    run_position = stored.get('run_position')
+                    run_occurrence = stored.get('run_occurrence')
+                except (TypeError, ValueError, AttributeError):
+                    pass
 
                 signature = (exec_id, wing_id, wing_name, total_matches,
                              execution_duration)
@@ -3884,6 +4070,8 @@ class DynamicResultsTabWidget(QWidget):
                 # Create wing summary dict
                 wing_summary = {
                     'wing_name': wing_name or f"Wing {wing_index}",
+                    # which Wing it is: two Wings may share a name (D152-CEBAR3)
+                    'wing_id': wing_id,
                     'wing_index': wing_index,
                     'engine_type': engine_type or 'unknown',
                     'execution_id': exec_id,
@@ -3905,6 +4093,11 @@ class DynamicResultsTabWidget(QWidget):
                     'feather_metadata': feather_metadata,
                     'incomplete': incomplete,
                     'cancelled': cancelled,
+                    'failed': failed,
+                    'failure': failure,
+                    'run_position': run_position,
+                    'run_occurrence': run_occurrence,
+                    'row_status': row_status,
                     # No 'timestamp' key: this dict used to carry
                     # `'timestamp': execution_duration`, a duration in seconds
                     # under a name that means a point in time. Nothing read it,
@@ -4065,6 +4258,13 @@ class DynamicResultsTabWidget(QWidget):
 
         if errors:
             return "Failed", str(errors[0])
+        if wing_summary.get('failed_later'):
+            return "Failed", ("Its latest run failed: " + str(wing_summary.get('failure') or 'see the log')
+                              + ". Its earlier partial run, which saved more, is the one shown; "
+                              "Resume runs it again.")
+        if wing_summary.get('failed'):
+            return "Failed", ("Failed inside the engine: " + str(wing_summary.get('failure') or 'see the log')
+                              + ". The matches it saved before it failed are listed; Resume runs it again.")
 
         # Stopped, killed, or still running: the run never wrote its totals.
         if wing_summary.get('incomplete'):

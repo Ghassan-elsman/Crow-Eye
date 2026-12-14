@@ -63,20 +63,21 @@ _SHARED_MAX = 512
 
 
 def db_state(paths):
-    """(path, size, mtime) of each database and of its WAL: what a kept
-    answer depends on. The WAL is part of it because a parse in WAL mode
-    writes there and leaves the database file's own mtime alone until a
-    checkpoint - keyed on the .db alone, an answer kept for the session would
-    outlive a re-parse."""
-    import os
+    """(path, signature) of each database: what a kept answer depends on.
+
+    utils/case_cache.db_signature, the key the answers kept beside the case
+    use: every committed write changes it - one still sitting in the -wal (a
+    parse in WAL mode leaves the database file alone until a checkpoint), one
+    checkpointed, one that fitted in an existing page - and a read, which
+    creates and touches an empty -wal, does not."""
+    from utils.case_cache import db_signature
     out = []
     for path in paths or ():
-        for p in ((path, path + "-wal") if path else (path,)):
-            try:
-                st = os.stat(p)
-                out.append((p, st.st_size, st.st_mtime))
-            except (OSError, TypeError):
-                out.append((p, None, None))
+        try:
+            sig = db_signature(path) if path else None
+        except (OSError, TypeError, ValueError):
+            sig = None
+        out.append((path, repr(sig)))
     return tuple(out)
 
 
@@ -171,6 +172,9 @@ class AsyncBridge(QObject):
         # (a search over 3.8 M rows) must not hold up the others.
         self._pool.setMaxThreadCount(3)
         self._cache_lock = threading.RLock()
+        # Request ids queued or running, for asyncRunning. Touched only on
+        # the GUI thread (callAsync, _deliver, asyncRunning all run there).
+        self._running = set()
         self._finished.connect(self._deliver, Qt.QueuedConnection)
         # When the dialog goes, its queued calls are dropped and the running
         # ones finish on their own, without the close waiting for them.
@@ -179,7 +183,18 @@ class AsyncBridge(QObject):
 
     @pyqtSlot(str, str)
     def _deliver(self, request_id, payload):
+        self._running.discard(request_id)
         self.asyncResult.emit(request_id, payload)
+
+    @pyqtSlot(str, result=bool)
+    def asyncRunning(self, request_id):
+        """True while a callAsync request is queued or running.
+
+        A page that has waited a long time for an answer asks this before it
+        gives up: a slow query on a big case (minutes) is still running and is
+        waited for; a request Crow-Eye no longer has is reported as failed,
+        with a Retry, instead of a loading screen that never ends."""
+        return request_id in self._running
 
     @pyqtSlot(str, str, str)
     def callAsync(self, method, request_id, args_json):
@@ -199,6 +214,7 @@ class AsyncBridge(QObject):
         except ValueError:
             args = [args_json]
         # The page passes exactly the arguments the synchronous call takes.
+        self._running.add(request_id)
         self._pool.start(_Call(self, method, request_id, args))
 
     def cached_result(self, name, args_json, compute, db_paths, limit=48):

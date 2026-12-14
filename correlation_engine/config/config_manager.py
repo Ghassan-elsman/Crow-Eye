@@ -28,15 +28,19 @@ def resolve_config_directory(config_directory="configs") -> Path:
     _default_config_dir finds it; a tree that has none (an engine snapshot)
     uses the per-user folder, never the working directory. A path given
     explicitly is used as given.
+
+    The installed app (frozen) writes these per-user (utils.path_utils
+    get_user_configs_dir: %APPDATA%\\CrowEye\\configs), never into _internal
+    or beside the EXE. What an earlier version wrote there is copied over
+    once (path_utils.migrate_legacy_user_data).
     """
     if str(config_directory) != "configs":
         return Path(config_directory)
     import sys
-    candidates = []
     if getattr(sys, "frozen", False):
-        base = getattr(sys, "_MEIPASS", None) or os.path.dirname(sys.executable)
-        candidates.append(Path(base) / "configs")
-        candidates.append(Path(os.path.dirname(sys.executable)) / "configs")
+        from utils.path_utils import get_user_configs_dir
+        return Path(get_user_configs_dir())
+    candidates = []
     candidates.append(Path(__file__).resolve().parents[2] / "configs")
     for candidate in candidates:
         if candidate.is_dir():
@@ -46,6 +50,78 @@ def resolve_config_directory(config_directory="configs") -> Path:
         return Path(default_config_dir()) / "configs"
     except Exception:
         return Path.home() / ".crow-eye" / "configs"
+
+
+def resolve_cases_directory(cases_directory=None) -> Path:
+    """Where the case services keep their per-case configs, whatever the
+    working folder.
+
+    The case services (CaseConfigurationManager and the file, case-specific
+    and integration services under it) took a relative "cases", so the
+    installed app, started from a shortcut whose working folder is the
+    install folder, wrote cases/templates/templates.json and cases/archive
+    under Program Files. The default (None, or the old "cases") now means
+    the configs folder's cases/ (resolve_config_directory): per-user in the
+    installed app (%APPDATA%\\CrowEye\\configs\\cases, where
+    path_utils.migrate_legacy_user_data copies an earlier <exe>\\cases),
+    and the checkout's configs/cases from source. That is the folder
+    IntegratedConfigurationManager.case_configs_dir already uses, so every
+    case service reads and writes one place. A path given explicitly is used
+    as given.
+    """
+    if cases_directory is not None and str(cases_directory) != "cases":
+        return Path(cases_directory)
+    return resolve_config_directory("configs") / "cases"
+
+
+def resolve_case_storage_path(storage_path, config_dir=None) -> Path:
+    """A case-specific ``storage_path`` (the "cases/{case_id}/x.json"
+    template with its case id filled in) as a real path. A relative one is
+    taken under the configs folder (``config_dir`` when the caller's
+    configuration manager has one, else resolve_config_directory), so it is
+    the case services' own cases/<case_id>/ and never the working folder; an
+    absolute one is used as given. A relative ``config_dir`` is anchored
+    like any other relative folder here (_anchor_in_configs), never on the
+    working folder."""
+    path = Path(storage_path)
+    if path.is_absolute():
+        return path
+    # Only a real folder name counts (a test double's attribute does not).
+    if isinstance(config_dir, (str, Path)) and str(config_dir):
+        base = _anchor_in_configs(config_dir)
+    else:
+        base = resolve_config_directory("configs")
+    return base / path
+
+
+def _anchor_in_configs(folder) -> Path:
+    """An absolute form of `folder` that never depends on the working
+    folder: an absolute path as given, "configs" as resolve_config_directory
+    finds it, and any other relative path under that configs folder."""
+    path = Path(folder)
+    if path.is_absolute():
+        return path
+    configs = resolve_config_directory("configs")
+    if path.parts and path.parts[0] == "configs":
+        return configs.joinpath(*path.parts[1:])
+    return configs / path
+
+
+def resolve_output_directory(output_directory=None) -> Path:
+    """The Correlation Engine's output folder (results, and the configs/
+    the pipeline builder makes under it) as an absolute path.
+
+    With no case loaded, the pipeline builder and the execution panel
+    defaulted to a relative "output", so creating a feather or wing, or
+    running a pipeline, wrote <working folder>\\output\\configs\\... - the
+    install folder under Program Files, from the shortcut. Empty or None now
+    gives the configs folder's output/ (per-user in the installed app); a
+    relative path such as the old "output" is taken under the configs folder
+    too; an absolute path (a case's Correlation/output) is used as given.
+    """
+    if output_directory is None or not str(output_directory).strip():
+        return resolve_config_directory("configs") / "output"
+    return _anchor_in_configs(str(output_directory).strip())
 
 logger = logging.getLogger(__name__)
 

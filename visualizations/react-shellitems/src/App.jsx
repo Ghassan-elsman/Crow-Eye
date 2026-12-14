@@ -8,7 +8,8 @@ import { SOURCES, LOCATIONS, SOURCE_LABEL } from './format.js'
 import { IconDatabase } from './Icons.jsx'
 import InsightPanel from './InsightPanel.jsx'
 import ItemDetailPanel from './ItemDetailPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 import HourDetailPanel from './HourDetailPanel.jsx'
 import AllItemsSection from './AllItemsSection.jsx'
 
@@ -29,7 +30,6 @@ export default function App() {
   // A failed bridge call used to be swallowed by a .catch() that
   // substituted empty data, so "the query failed" and "this case has
   // no data" looked identical on screen.
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -40,7 +40,6 @@ export default function App() {
   const [volume, setVolume] = useState('')
 
   const [timeline, setTimeline] = useState(null)
-  const [tlLoading, setTlLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [ovLoading, setOvLoading] = useState(true)
 
@@ -59,6 +58,22 @@ export default function App() {
   // HIGHLIGHTED, not filtered: every source stays on the one strip, so the
   // user-activity sources are read together. "Show only" filters on request.
   const [focusSrc, setFocusSrc] = useState('')
+
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && timeline))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
 
   const debounce = useRef(null)
   const filterArgs = useMemo(() => ({ terms, mode, ...range, source, location, volume }), [terms, mode, range, source, location, volume])
@@ -79,26 +94,39 @@ export default function App() {
     return () => { delete window.__crowFocus }
   }, [])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getShellItemsBounds').then((b) => {
       setBounds(b)
       if (b?.minDate) setRange({ start: b.minDate, end: b.maxDate })
-    }).catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+    }).catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(end)
+  }, [reloadKey])
 
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setTlLoading(false); setOvLoading(false); return }
+    if (bounds && !bounds.hasData) { setOvLoading(false); return }
     if (!bounds) return
-    setTlLoading(true); setOvLoading(true)
+    const endTl = begin('timeline')
+    const endOv = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedDay) firstDay.current = begin('day')
+    let fired = false
+    setOvLoading(true)
     setLoadErr('')
     setLoadMsg('Re-reading the case for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
-      latest('getShellItemsTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setTlLoading(false))
-      latest('getShellItemsOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setOvLoading(false))
+      fired = true
+      latest('getShellItemsTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(endTl)
+      latest('getShellItemsOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => { setOvLoading(false); endOv() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endTl(); endOv() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   useEffect(() => {
     if (!timeline || selectedDay) return
@@ -107,21 +135,25 @@ export default function App() {
   // leave the panel below describing a period that is not on screen.
     const latest = [...(timeline.combined || [])].reverse().find(d => d.value > 0) || (timeline.combined || [])[(timeline.combined || []).length - 1]
     if (latest) setSelectedDay(latest.day)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [timeline])
 
   useEffect(() => {
     if (!selectedDay) { setDayDetail(null); setDayActivity(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setDayLoading(true)
     setLoadMsg('Loading the selected period…')
-    latest('getShellItemsDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).finally(() => setDayLoading(false))
-    latest('getShellItemsDayActivity', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayActivity).catch((e) => { setDayActivity(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [selectedDay, filterArgs])
+    const detail = latest('getShellItemsDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => setDayLoading(false))
+    const activity = latest('getShellItemsDayActivity', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayActivity).catch((e) => { setDayActivity(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
+    Promise.all([detail, activity]).finally(end)
+  }, [selectedDay, filterArgs, reloadKey])
 
   useEffect(() => {
     if (openItem === null || openItem === undefined) { setItemDetail(null); return }
     setItemLoading(true)
-    latest('getShellItemsItemDetail', JSON.stringify({ id: openItem })).then(setItemDetail).finally(() => setItemLoading(false))
-  }, [openItem])
+    latest('getShellItemsItemDetail', JSON.stringify({ id: openItem })).then(setItemDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry)).finally(() => setItemLoading(false))
+  }, [openItem, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -142,15 +174,11 @@ export default function App() {
     )
   }
 
-  if (bounds === null || !timeline) {
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand"><span className="brand-mark">USER ACTIVITY</span><span className="brand-title">shell items &amp; registry</span></div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Reading what the user browsed, opened and ran…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['USER ACTIVITY', 'shell items & registry']}
+        message="Reading what the user browsed, opened and ran…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
 
@@ -199,7 +227,7 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={tlLoading || ovLoading || dayLoading} error={loadErr}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
           brand={['USER ACTIVITY', 'shell items & registry']}
           message={loadMsg} />
         <div className="dash-left">

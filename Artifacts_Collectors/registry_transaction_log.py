@@ -605,8 +605,18 @@ def _replay_workspace():
     global _replay_dir
     if _replay_dir is None:
         _replay_dir = tempfile.mkdtemp(prefix="crow_eye_replay_")
-        atexit.register(shutil.rmtree, _replay_dir, True)
+        atexit.register(_remove_tree, _replay_dir)
     return _replay_dir
+
+
+def _remove_tree(path):
+    """The folder of recovered copies removed, after releasing any hive read from
+    it: crow_regf maps the file, and Windows will not delete a mapped file."""
+    try:
+        from Artifacts_Collectors.crow_regf import remove_tree
+        remove_tree(path)
+    except ImportError:                                   # pragma: no cover
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def hive_for_reading(path):
@@ -628,6 +638,7 @@ def hive_for_reading(path):
         return _replay_cache[key]
 
     result = path
+    recovery = None
     try:
         if os.path.exists(path):
             out = os.path.join(_replay_workspace(),
@@ -639,10 +650,55 @@ def hive_for_reading(path):
                 result = recovery.recovered_path
                 _source_by_recovered[os.path.abspath(result)] = path
     except Exception as exc:
+        # The replay could not run at all (no temporary folder on a full or
+        # read-only disk, a log that cannot be read). The hive is still parsed
+        # as collected, and that is recorded like any other outcome - a
+        # RecoveryResult saying dirty / not replayed and why - so the case
+        # carries it (registry_hive_state) instead of only an error line.
+        recovery = _not_replayed(path, "not replayed: the replay could not run (%s: %s)"
+                                 % (type(exc).__name__, exc))
+        if recovery is not None and key not in _replay_by_source:
+            _replay_results.append(recovery)
+            _replay_by_source[key] = recovery
         logger.error("Transaction-log replay failed for %s: %s", path, exc)
+
+    if recovery is not None and recovery.was_dirty and not recovery.recovered:
+        # Never silent: whatever parses this hive next reads it as collected.
+        logger.warning("Registry hive %s is dirty and was NOT replayed (%s); it is "
+                       "parsed as collected, which may not be the registry's final "
+                       "state: %s", os.path.basename(path), recovery.reason, path)
 
     _replay_cache[key] = result
     return result
+
+
+def _not_replayed(path, reason):
+    """A RecoveryResult for a hive whose replay could not run: the facts of its
+    base block and the logs beside it, recovered False, and why. None when the
+    file is not a hive at all."""
+    try:
+        result = RecoveryResult(path)
+        base = read_base_block(path)
+        if base is None:
+            return None
+        result.sequence_1 = base["sequence_1"]
+        result.sequence_2 = base["sequence_2"]
+        result.was_dirty = base["is_dirty"]
+        if not base["is_dirty"]:
+            result.reason = "hive was closed cleanly; nothing to replay"
+            return result
+        try:
+            result.logs_found = list(find_logs_for(path))
+        except Exception:                  # noqa: BLE001  the facts we have still stand
+            result.logs_found = []
+        try:
+            result.source_sha256 = _sha256_of(path)
+        except Exception:                  # noqa: BLE001
+            result.source_sha256 = ""
+        result.reason = reason
+        return result
+    except Exception:                      # noqa: BLE001  never raises, as hive_for_reading
+        return None
 
 
 def source_path_for(path):
@@ -682,7 +738,7 @@ def reset_replay_cache():
     _source_by_recovered.clear()
     del _replay_results[:]
     if _replay_dir:
-        shutil.rmtree(_replay_dir, ignore_errors=True)
+        _remove_tree(_replay_dir)
         _replay_dir = None
 
 

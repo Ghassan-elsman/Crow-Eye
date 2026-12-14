@@ -161,7 +161,8 @@ class IntegratedConfigurationManager:
         # Create directories if they don't exist
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.case_configs_dir.mkdir(parents=True, exist_ok=True)
-        
+        self._copy_working_folder_cases()
+
         # Current configuration state
         self.global_config: IntegratedConfiguration = IntegratedConfiguration()
         self.current_case_config: Optional[CaseSpecificConfig] = None
@@ -172,7 +173,51 @@ class IntegratedConfigurationManager:
         
         # Load global configuration
         self._load_global_configuration()
-    
+
+    # The files the case services keep per case, under cases/<case_id>/.
+    _CASE_CONFIG_FILES = ("case_metadata.json", "semantic_mappings.json",
+                          "scoring_weights.json")
+    _CWD_CASES_MARK = "cases_copied_from_working_folder.json"
+
+    def _copy_working_folder_cases(self):
+        """Copy, once, the case configs an earlier source run left in
+        <cwd>/cases into this manager's own cases/.
+
+        The case services used a relative "cases", so a source run kept its
+        case configs in whatever folder it started in; they now use
+        config_dir/cases and would no longer read them. A case config the
+        manager's cases/ lacks is copied (utils.path_utils.copy_once): never
+        moved, never overwritten, and a copy the user deletes is not brought
+        back. Only the services' own files are copied, never anything else a
+        folder called "cases" may hold. The installed app gets the same from
+        path_utils.migrate_legacy_user_data."""
+        import sys
+        if getattr(sys, "frozen", False):
+            return
+        try:
+            old = (Path.cwd() / "cases").resolve()
+            if not old.is_dir() or old == self.case_configs_dir.resolve():
+                return
+            pairs = []
+            for case in sorted(p for p in old.iterdir() if p.is_dir()):
+                for name in self._CASE_CONFIG_FILES:
+                    src = case / name
+                    if src.is_file():
+                        pairs.append((str(src), str(self.case_configs_dir / case.name / name)))
+            if not pairs:
+                return
+            from utils.path_utils import copy_once
+            copied, failed = copy_once(pairs, str(self.case_configs_dir),
+                                       str(self.config_dir / self._CWD_CASES_MARK))
+            if copied:
+                logger.info("Copied %d case config file(s) from %s into %s (the originals "
+                            "are left as they were)", len(copied), old, self.case_configs_dir)
+            if failed:
+                logger.info("%d case config file(s) in %s could not be copied yet; the "
+                            "next start tries again", len(failed), old)
+        except Exception as exc:
+            logger.info("Case configs in the working folder were not copied: %s", exc)
+
     def _load_global_configuration(self):
         """Load global configuration from file or create default"""
         try:
@@ -1015,9 +1060,11 @@ class IntegratedConfigurationManager:
             from correlation_engine.config._case_config_file_service import (
                 CaseConfigurationFileManager,
             )
-            # The service expects a `cases_directory`; mirror what the legacy
-            # CaseConfigurationManager passed in so on-disk layout is unchanged.
-            svc = CaseConfigurationFileManager(cases_directory="cases")
+            # The manager's own cases/ (config_dir/cases), not a relative
+            # "cases": that landed in the working folder, which from a
+            # shortcut is the EXE's install folder. The layout under it is
+            # unchanged.
+            svc = CaseConfigurationFileManager(cases_directory=str(self.case_configs_dir))
             self._case_file_service = svc
         return svc
 
@@ -1068,7 +1115,8 @@ class IntegratedConfigurationManager:
             from correlation_engine.config._case_specific_config_service import (
                 CaseSpecificConfigurationManager,
             )
-            svc = CaseSpecificConfigurationManager(cases_directory="cases")
+            # config_dir/cases, as case_files: never the working folder.
+            svc = CaseSpecificConfigurationManager(cases_directory=str(self.case_configs_dir))
             self._case_specific_service = svc
         return svc
 

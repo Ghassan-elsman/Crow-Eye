@@ -15,6 +15,19 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.time_utils import ensure_utc, format_timestamp, format_forensic_timestamp, get_current_utc
 from utils.dedupe_insert import Tally, ensure_identity_index, insert_new
 
+
+def _source_read():
+    """Crow-Claw's shared reader (crow_claw/core/source_read.py): a live log
+    file is read with its last-access time held. Imported on first use:
+    loading this parser does not load Crow-Claw, but the first call does
+    (importing source_read runs the crow_claw.core package, its collector
+    and copy rungs included)."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        from crow_claw.core import source_read
+    return source_read
+
 # Column order of each table's rows, RecordNumber last. The event record
 # number (EventRecordID) is what tells two events apart: without it, the
 # Security log held 34,694 rows of which only 11,787 were distinct by content
@@ -35,7 +48,7 @@ EVENT_IDENTITY = ["RecordNumber", "EventTimestampUTC", "Source", "EventID"]
 
 # ------------------------------------------------------- device evidence --
 # What a storage device leaves in two channels the classic EventLog API cannot
-# open (Sentinel 12.20, decision 162). The registry says a device was seen;
+# open. The registry says a device was seen;
 # these say when it arrived and left, and what it was:
 #   Partition/Diagnostic 1006 - written when a disk arrives (its model,
 #     serial, bus, capacity, partition table) and again when it leaves (the
@@ -419,7 +432,10 @@ def setupapi_sections(path):
     status and the boot session it ran in. A section ends at its exit status,
     which Windows writes after "Section end"."""
     boot, cur = None, None
-    with open(path, "rb") as fh:
+    # The live log is read through Crow-Claw's shared reader, its last-access
+    # time held (D152-FIX D1). The event channels are read through EvtQuery,
+    # which opens no evidence file in this process.
+    with _source_read().open_source(path) as fh:
         for raw in fh:
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
             m = _SA_BOOT.match(line)

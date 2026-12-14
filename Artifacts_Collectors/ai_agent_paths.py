@@ -80,6 +80,19 @@ AI_AGENT_ROOT_PATTERNS = (
     r"\.codex\thread_history_*.sqlite*",
     r"\.codex\config.toml",
     r"\.codex\computer-use\config.json",
+    # what the agents remember or are told, and run on their own (ai_agent_memory)
+    r"\.claude\CLAUDE.md",
+    r"\.claude\CLAUDE.local.md",
+    r"\.claude\scheduled_tasks.json",
+    r"\.claude\agents",
+    r"\.claude\commands",
+    r"\.claude\output-styles",
+    r"\.claude\workflows",
+    r"\.codex\AGENTS.md",
+    r"\.codex\AGENTS.override.md",
+    r"\.codex\prompts",
+    r"\.gemini\GEMINI.md",
+    r"\.gemini\commands",
     r"\.copilot\session-state",
     r"\.copilot\session-store.db*",
     r"\.copilot\logs",
@@ -146,11 +159,18 @@ def session_tail_wanted(tail) -> bool:
         sub = tail[1]
         # projects\**\*.jsonl (sessions and their sub-agent transcripts)
         # ...and each sub-agent's agent-<id>.meta.json (what it was started to do)
+        # ...and the auto-memory, projects\<project>\memory\*.md
         if sub == "projects":
             return n >= 3 and (name.endswith(".jsonl")
-                               or (n >= 5 and tail[-2] == "subagents" and name.endswith(".meta.json")))
+                               or (n >= 5 and tail[-2] == "subagents" and name.endswith(".meta.json"))
+                               or (n == 5 and tail[3] == "memory" and name.endswith(".md")))
         if n == 2:
-            return name in ("history.jsonl", "settings.json", "settings.local.json")
+            return name in ("history.jsonl", "settings.json", "settings.local.json", "claude.md",
+                            "claude.local.md", "scheduled_tasks.json")
+        if sub in ("agents", "commands", "output-styles") and n >= 3:
+            return name.endswith(".md")
+        if sub == "workflows" and n >= 3:
+            return not name.endswith((".json", ".jsonl", ".lock"))
         if sub in ("sessions",) and n == 3:
             return name.endswith(".json")
         if sub == "daemon" and n == 4 and tail[2] == "attach-journal":
@@ -169,6 +189,10 @@ def session_tail_wanted(tail) -> bool:
             return name == "skill.md"
         return False
     if top == ".gemini":
+        if n == 2:
+            return name == "gemini.md"
+        if n >= 3 and tail[1] == "commands":
+            return name.endswith(".toml")
         # tmp\<project hash>\chats\session-*.json, and logs.json beside chats
         if n == 5 and tail[1] == "tmp" and tail[3] == "chats":
             return name.startswith("session-") and name.endswith(".json")
@@ -190,7 +214,9 @@ def session_tail_wanted(tail) -> bool:
             # thread_history_<n>.sqlite: threads with no rollout; config.toml
             return (any(fnmatch.fnmatchcase(name, p) for p in _CODEX_STATE)
                     or any(fnmatch.fnmatchcase(name, p) for p in _SQLITE_SET("thread_history_*.sqlite"))
-                    or name == "config.toml")
+                    or name in ("config.toml", "agents.md", "agents.override.md"))
+        if n == 3 and tail[1] == "prompts":
+            return name.endswith(".md")
         if n == 3 and tail[1] == "computer-use":
             return name == "config.json"
         # sessions\** and archived_sessions\**: rollout-*.jsonl(.zst)

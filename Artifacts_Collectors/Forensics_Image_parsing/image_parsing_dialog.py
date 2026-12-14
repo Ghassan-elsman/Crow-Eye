@@ -71,7 +71,7 @@ def _mark_busy(reason, thread):
     (ui/busy_guard.py). Released by itself when the thread stops."""
     try:
         from ui import busy_guard
-        busy_guard.begin(reason, alive=thread.isRunning)
+        busy_guard.begin(reason, alive=thread.isRunning, writes_case=True)
     except Exception:
         pass
 
@@ -334,7 +334,11 @@ class ScanWorker(QThread):
             # swallows the reason and returns None.
             if pre.sniff.kind != "ISO":
                 try:
-                    from dissect.target.container import open as open_container
+                    # disk_streams: libyal / in-house readers
+                    try:
+                        from .disk_streams import open_image as open_container
+                    except ImportError:
+                        from disk_streams import open_image as open_container
                     c = open_container(pre.segments.first or self.file_paths[0])
                     try:
                         c.close()
@@ -429,6 +433,10 @@ class CollectionWorker(QThread):
             for problem in rec.data["image"].get("problems", []):
                 title = ISSUE_CATALOG.get(problem, (None, problem))[1]
                 rec.warn("Image: %s" % title)
+            # check_image's warnings (chunks not checked: an E01 too large to check whole,
+            # an Ex01) are lines of the record too, not only its data
+            for note in rec.data["image"].get("warnings", []) or []:
+                rec.warn("Image: %s" % note)
         except Exception as exc:
             logger.warning("Chain-of-custody record not started: %s", exc)
             rec = None
@@ -1334,13 +1342,21 @@ class ImageParsingDialog(QMainWindow):
         try:
             index = ArtifactScanIndex(self.case_root)
             image_key = os.path.abspath(self.image_paths[0]).lower() if self.image_paths else ""
+            chosen = list(getattr(self, "selected_partitions", None) or [])
             for info in summary.artifacts:
                 if info.collection_status not in ("success", "skipped_duplicate"):
                     continue
                 current = info.destination_path or info.source_path
-                # The image is part of the id: the same path in two images of
-                # one case used to overwrite the first image's entry.
-                aid = hashlib.md5(("%s|%s" % (image_key, info.source_path)).encode()).hexdigest()[:16]
+                # The image and the partition are part of the id: the same path
+                # in two images of one case, or on two partitions of one image
+                # ($MFT, $Secure:$SDS), used to share one entry - the later
+                # overwrote the earlier, which was never parsed.
+                part = getattr(info, "partition", None)
+                if part is None and len(chosen) == 1:
+                    part = chosen[0]
+                key = ("%s|%s" % (image_key, info.source_path) if part is None
+                       else "%s|%s|%s" % (image_key, part, info.source_path))
+                aid = hashlib.md5(key.encode()).hexdigest()[:16]
                 index.add_artifact(ScannedArtifact(
                     artifact_id=aid, artifact_type=info.artifact_type,
                     original_path=info.source_path, current_path=current,

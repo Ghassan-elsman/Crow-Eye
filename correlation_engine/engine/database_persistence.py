@@ -23,21 +23,381 @@ import logging
 from .correlation_result import CorrelationResult, CorrelationMatch
 
 
-def not_skipped_sql(conn, alias: str = "") -> str:
-    """" AND <alias.>status <> 'SKIPPED'" for queries listing a run's results.
+SUPERSEDED = 'SUPERSEDED'
+# A wing's run that did not finish: stopped (PAUSED, CANCELLED) or failed
+# inside the engine (FAILED)
+UNFINISHED_STATUSES = ('PAUSED', 'CANCELLED', 'FAILED')
 
-    A Wing the engine did not run has a SKIPPED results row (its reason in
-    progress_info); it is accounting, not a result to draw. Databases written
-    before the status column existed get no filter.
-    """
+
+def _table_columns(conn, table):
     try:
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(results)")}
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     except Exception:
-        return ""
-    if 'status' not in columns:
+        return set()
+
+
+def wing_key_sql(alias):
+    """A results row's wing in SQL: its id, or its name when it has none."""
+    return (f"CASE WHEN COALESCE({alias}.wing_id, '') != '' THEN 'id:' || {alias}.wing_id "
+            f"ELSE 'name:' || COALESCE({alias}.wing_name, '') END")
+
+
+def wing_place_sql(executions_columns, alias="e"):
+    """Which of a run's Wings sharing an id (or a name) a row is, in SQL:
+    run_occurrence, kept with the execution's wing config (the first such
+    Wing in the run is 1, a second one 2). A run that kept none - a run
+    from before 0.15.2, a Behaviour Wing's run then - is the first: so a
+    wing's rows meet whatever its place in the run, or the wings ticked,
+    and only two Wings of one run sharing an id stay two."""
+    if 'wing_config_json' not in executions_columns:
+        return "1"
+    return (f"COALESCE(CASE WHEN json_valid({alias}.wing_config_json) "
+            f"THEN json_extract({alias}.wing_config_json, '$.run_occurrence') END, 1)")
+
+
+def wing_placed_sql(executions_columns, alias="e"):
+    """1 when a row's execution kept which of the run's Wings sharing an id
+    it is (run_occurrence: a run from 0.15.2 on), else 0."""
+    if 'wing_config_json' not in executions_columns:
+        return "0"
+    return (f"CASE WHEN json_valid({alias}.wing_config_json) AND "
+            f"json_extract({alias}.wing_config_json, '$.run_occurrence') IS NOT NULL THEN 1 ELSE 0 END")
+
+
+def unlisted_unfinished_sql(conn, by_finished_only=False) -> Optional[str]:
+    """SELECT of the result_ids of a run's unfinished rows that are not
+    listed (D152-CEBAR3), or None for a database without the columns.
+
+    Between a wing that did not finish and the Resume that runs it again,
+    a run group can hold several runs of one wing: the partial run of the
+    stop, then a rerun that failed (FAILED), then another. Each ran the
+    wing from its start, so they hold the same matches again, and listing
+    them all counted B's 10,000 matches as 15,000 or 20,000. A wing is its
+    id (its name when it has none) and which of the run's Wings sharing
+    that id it is (wing_place_sql) - not its place in the list, which a
+    Resume after the wings ticked changed, or a run from before 0.15.2,
+    does not keep. Of a wing's rows in a run group:
+    - a finished row is always listed, and an unfinished one beside it is
+      not (a finished wing a database Resume ran again and that failed; a
+      rerun that saved but whose superseding raised) - when both rows kept
+      their run_occurrence, or the finished one is the later. A run from
+      0.15.1 kept none: there an earlier finished row may be a twin (A, B1,
+      B2 sharing an id, stopped in B2), so it does not hide B2's partial run;
+    - of the unfinished rows left, the one with the most matches is listed
+      (the latest on a tie).
+    With by_finished_only, only the rows a finished row stands for: a
+    stopped run that is not listed only because a bigger failed rerun of
+    it is, is still a run to resume (get_paused_executions).
+    A row is unfinished when its status says so, when its execution was
+    stopped (the cancel in its warnings, as the results viewer reads it),
+    or when its execution was never finalized (no duration: the app died).
+    One rule for every reader: not_skipped_sql applies it."""
+    results = _table_columns(conn, "results")
+    executions = _table_columns(conn, "executions")
+    if 'status' not in results or 'run_group_id' not in executions:
+        return None
+    stopped = " OR ".join(
+        f"LOWER(COALESCE(e.{c}, '')) LIKE '%cancelled%'"
+        for c in ('warnings', 'errors') if c in executions) or "0"
+    never_finalized = ("COALESCE(e.execution_duration_seconds, 0) = 0"
+                       if 'execution_duration_seconds' in executions else "0")
+    statuses = ", ".join(f"'{s}'" for s in UNFINISHED_STATUSES)
+    rows = (
+        "SELECT x.result_id, e.run_group_id AS g, " + wing_key_sql("x") + " AS k, "
+        + wing_place_sql(executions) + " AS o, " + wing_placed_sql(executions) + " AS p, "
+        "COALESCE(x.total_matches, 0) AS n, "
+        f"CASE WHEN UPPER(COALESCE(x.status, '')) IN ({statuses}) OR {stopped} OR {never_finalized} "
+        "THEN 1 ELSE 0 END AS u "
+        "FROM results x JOIN executions e ON e.execution_id = x.execution_id "
+        "WHERE COALESCE(e.run_group_id, '') != '' "
+        f"AND COALESCE(x.status, '') NOT IN ('SKIPPED', '{SUPERSEDED}')")
+    by_finished = "(last_finished > result_id OR (p = 1 AND placed_finished = 1))"
+    return (
+        "SELECT result_id FROM ("
+        "SELECT result_id, u, p, "
+        "ROW_NUMBER() OVER (PARTITION BY g, k, o, u ORDER BY n DESC, result_id DESC) AS pick, "
+        "MAX(CASE WHEN u = 0 THEN result_id END) OVER (PARTITION BY g, k, o) AS last_finished, "
+        "MAX(CASE WHEN u = 0 THEN p ELSE 0 END) OVER (PARTITION BY g, k, o) AS placed_finished "
+        "FROM (" + rows + ")) WHERE u = 1 AND "
+        + (by_finished if by_finished_only else f"(pick > 1 OR {by_finished})"))
+
+
+def excluded_result_ids(conn) -> list:
+    """The result_ids a run does not list - SKIPPED, SUPERSEDED and the
+    unfinished rows the rule does not list (not_skipped_sql) - read once,
+    sorted. The results table is small (a row per wing run); for a reader
+    of the matches table (a million rows), counting every match and
+    subtracting these rows' matches uses the indexes, where joining each
+    match through the rule does not (Eye's statistics, D152-CEBAR3)."""
+    if 'status' not in _table_columns(conn, "results"):
+        return []
+    excluded = {r[0] for r in conn.execute(
+        f"SELECT result_id FROM results WHERE COALESCE(status, '') IN ('SKIPPED', '{SUPERSEDED}')")}
+    unlisted = unlisted_unfinished_sql(conn)
+    if unlisted:
+        excluded |= {r[0] for r in conn.execute(unlisted)}
+    return sorted(excluded)
+
+
+def listed_matches_sql(conn, alias: str = "m") -> str:
+    """" AND <alias.>result_id NOT IN (<excluded_result_ids>)" for a query
+    of the matches table: the rule read once, its ids written in - no join
+    through the rule per match. "" when nothing is excluded."""
+    excluded = excluded_result_ids(conn)
+    if not excluded:
         return ""
     prefix = f"{alias}." if alias else ""
-    return f" AND COALESCE({prefix}status, '') <> 'SKIPPED'"
+    return f" AND {prefix}result_id NOT IN ({','.join(str(int(i)) for i in excluded)})"
+
+
+def unlisted_wing_runs(conn) -> set:
+    """{(execution_id, wing_name)} of the wing runs the rule does not list
+    (unlisted_unfinished_sql), read once - for a reader that filters many
+    statements' rows, such as the identity registry."""
+    unlisted = unlisted_unfinished_sql(conn)
+    if not unlisted:
+        return set()
+    return {(r[0], r[1]) for r in conn.execute(
+        f"SELECT execution_id, wing_name FROM results WHERE result_id IN ({unlisted})")}
+
+
+def not_skipped_sql(conn, alias: str = "") -> str:
+    """" AND <alias.>status NOT IN ('SKIPPED', 'SUPERSEDED') AND <the
+    unfinished-row rule>" for queries listing or counting a run's results.
+
+    A Wing the engine did not run has a SKIPPED results row (its reason in
+    progress_info); it is accounting, not a result to draw. A SUPERSEDED row
+    is a stopped wing's partial run that a Resume ran again from its start
+    (supersede_wing_results): kept for the audit trail, never counted or
+    drawn beside the run that replaced it. Of a wing's unfinished runs in a
+    run group, one is listed (unlisted_unfinished_sql). Databases written
+    before the status column existed get no filter.
+    """
+    if 'status' not in _table_columns(conn, "results"):
+        return ""
+    prefix = f"{alias}." if alias else ""
+    sql = f" AND COALESCE({prefix}status, '') NOT IN ('SKIPPED', '{SUPERSEDED}')"
+    unlisted = unlisted_unfinished_sql(conn)
+    if unlisted:
+        sql += f" AND {prefix}result_id NOT IN ({unlisted})"
+    return sql
+
+
+def listed_links_sql(conn, alias: str = "identity_wing_links") -> str:
+    """" AND <the link's wing run is listed>" for identity_wing_links (its
+    alias, or the table's name): a link of a wing's unfinished run that is
+    not listed (unlisted_unfinished_sql) is not read either, so a wing's
+    links count its matches once."""
+    unlisted = unlisted_unfinished_sql(conn)
+    if not unlisted:
+        return ""
+    prefix = f"{alias or 'identity_wing_links'}."
+    return (f" AND NOT EXISTS (SELECT 1 FROM results u WHERE u.result_id IN ({unlisted}) "
+            f"AND u.execution_id = {prefix}execution_id AND u.wing_name = {prefix}wing_name)")
+
+
+def stored_wing_config(pipeline_config):
+    """A wing's config as its execution row keeps it (wing_config_json):
+    the pipeline's one wing, with its place in the run (run_position) and
+    which of the run's Wings sharing its id it is (run_occurrence) when the
+    run window gave them (D152-CEBAR3). None without a wing."""
+    wings = getattr(pipeline_config, 'wing_configs', None) or []
+    if not wings:
+        return None
+    try:
+        stored = wings[0].to_dict()
+    except Exception:
+        return None
+    for key in ('run_position', 'run_occurrence'):
+        value = getattr(pipeline_config, key, None)
+        if value is not None:
+            stored[key] = int(value)
+    return stored
+
+
+def _wing_sql(wing_id, wing_name, alias=""):
+    """A wing in a WHERE clause: by its id, or by its name when it has none."""
+    prefix = f"{alias}." if alias else ""
+    if wing_id:
+        return f"{prefix}wing_id = ?", [wing_id]
+    return f"COALESCE({prefix}wing_id, '') = '' AND {prefix}wing_name = ?", [wing_name or '']
+
+
+def _earlier_wing_rows(conn, run_group_id, wing_id, wing_name, keep_execution_ids, execution_ids):
+    """(result_id, execution_id, progress_info) of a wing's listed results
+    rows in the run group (and in `execution_ids`), outside `keep_execution_ids`."""
+    if 'status' not in {row[1] for row in conn.execute("PRAGMA table_info(results)")}:
+        return []
+    exec_columns = {row[1] for row in conn.execute("PRAGMA table_info(executions)")}
+    where, params = [], []
+    if run_group_id and 'run_group_id' in exec_columns:
+        where.append("execution_id IN (SELECT execution_id FROM executions WHERE run_group_id = ?)")
+        params.append(run_group_id)
+    extra = [int(e) for e in (execution_ids or ()) if e is not None]
+    if extra:
+        where.append("execution_id IN (%s)" % ",".join("?" * len(extra)))
+        params.extend(extra)
+    if not where:
+        return []
+    wing_sql, wing_params = _wing_sql(wing_id, wing_name)
+    rows = conn.execute(
+        "SELECT result_id, execution_id, progress_info FROM results "
+        "WHERE (%s) AND %s AND COALESCE(status, '') NOT IN ('SKIPPED', ?)"
+        % (" OR ".join(where), wing_sql),
+        params + wing_params + [SUPERSEDED]).fetchall()
+    keep = {int(e) for e in (keep_execution_ids or ()) if e is not None}
+    return [r for r in rows if r[1] not in keep]
+
+
+def earlier_wing_results(db_path, run_group_id, wing_id, wing_name,
+                         keep_execution_ids=(), execution_ids=()):
+    """The executions holding a wing's earlier (still listed) results in a
+    run: what a Resume's rerun of the wing will supersede once it saves.
+    Read only."""
+    from utils.evidence_db import file_uri          # a network share's path too
+    conn = sqlite3.connect(file_uri(db_path) + "?mode=ro", uri=True, timeout=30)
+    try:
+        rows = _earlier_wing_rows(conn, run_group_id, wing_id, wing_name,
+                                  keep_execution_ids, execution_ids)
+        return sorted({r[1] for r in rows})
+    finally:
+        conn.close()
+
+
+def _owns_rows(conn, execution_id):
+    """True when the execution holds a results row other than a SKIPPED one
+    (listed or not)."""
+    try:
+        return conn.execute("SELECT 1 FROM results WHERE execution_id = ? "
+                            "AND COALESCE(status, '') != 'SKIPPED' LIMIT 1", (execution_id,)).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _recount_executions(conn, execution_ids):
+    """Each execution's totals from the results rows it still lists - and
+    those of the other executions of their run groups that hold results:
+    which of a wing's unfinished runs is listed can change with a new row
+    (unlisted_unfinished_sql), so a sibling's totals can change with it."""
+    ids = {int(e) for e in execution_ids if e is not None}
+    if 'run_group_id' in _table_columns(conn, "executions") and ids:
+        marks = ",".join("?" * len(ids))
+        ids |= {r[0] for r in conn.execute(
+            "SELECT DISTINCT x.execution_id FROM results x JOIN executions e ON e.execution_id = x.execution_id "
+            "WHERE COALESCE(x.status, '') != 'SKIPPED' AND e.run_group_id IN ("
+            f"SELECT run_group_id FROM executions WHERE execution_id IN ({marks}) "
+            "AND COALESCE(run_group_id, '') != '')", sorted(ids))}
+    listed_sql = not_skipped_sql(conn)
+    for execution_id in sorted(ids):
+        listed = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(total_matches), 0), COALESCE(SUM(total_records_scanned), 0) "
+            "FROM results WHERE execution_id = ?" + listed_sql, (execution_id,)).fetchone()
+        conn.execute("UPDATE executions SET total_wings = ?, total_matches = ?, total_records_scanned = ? "
+                     "WHERE execution_id = ?", (listed[0], listed[1], listed[2], execution_id))
+
+
+def mark_wing_results_failed(db_path, execution_ids, wing_id, wing_name, error):
+    """A wing that failed inside the engine (D152-CEBAR3): its results rows
+    in `execution_ids` are marked FAILED, never COMPLETED, with the error in
+    progress_info and the matches each row really holds as its count. A
+    FAILED row is never what supersedes an earlier run (supersede_wing_results).
+    Returns how many rows were marked."""
+    executions = sorted({int(e) for e in (execution_ids or ()) if e is not None})
+    if not executions:
+        return 0
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    try:
+        if 'status' not in {row[1] for row in conn.execute("PRAGMA table_info(results)")}:
+            return 0
+        wing_sql, wing_params = _wing_sql(wing_id, wing_name)
+        rows = conn.execute(
+            "SELECT result_id, progress_info FROM results WHERE execution_id IN (%s) AND %s "
+            "AND COALESCE(status, '') NOT IN ('SKIPPED', ?)" % (",".join("?" * len(executions)), wing_sql),
+            executions + wing_params + [SUPERSEDED]).fetchall()
+        stamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec='seconds')
+        for result_id, info in rows:
+            try:
+                data = json.loads(info) if info else {}
+            except (TypeError, ValueError):
+                data = {'earlier': info}
+            if not isinstance(data, dict):
+                data = {'earlier': data}
+            data['failed'] = {'error': str(error or 'failed'), 'at_utc': stamp}
+            # the matches it really holds - a Behaviour Wing's hits are in
+            # behaviour_hits, never in matches: its count is the engine's
+            conn.execute("UPDATE results SET status = 'FAILED', progress_info = ?, "
+                         "total_matches = CASE WHEN EXISTS (SELECT 1 FROM executions e "
+                         "WHERE e.execution_id = results.execution_id AND e.engine_type = 'behavioural') "
+                         "THEN total_matches ELSE "
+                         "(SELECT COUNT(*) FROM matches m WHERE m.result_id = results.result_id) END "
+                         "WHERE result_id = ?", (json.dumps(data), result_id))
+        if rows:
+            _recount_executions(conn, executions)
+        conn.commit()
+        return len(rows)
+    finally:
+        conn.close()
+
+
+def supersede_wing_results(db_path, run_group_id, wing_id, wing_name, replaced_by,
+                           keep_execution_ids=(), execution_ids=(),
+                           reason="Resume ran this wing again from its start"):
+    """Mark a wing's earlier results in a run SUPERSEDED, once a Resume's
+    rerun of the wing (execution `replaced_by`) has saved its own results
+    row (D152-CEBAR3): COMPLETED, or PAUSED when it was stopped again.
+    Nothing is marked when it has not - a rerun that failed (its row
+    FAILED) or died before saving leaves the earlier partial run visible
+    and resumable.
+
+    The rows are those of this wing - by its id, or by its name when it has
+    none - in the run group's executions (and in `execution_ids`), except
+    `replaced_by` and the executions in `keep_execution_ids` (wings finished
+    before the stop, and what this Resume has written). Each row keeps its
+    counts and matches for the audit trail; its status and progress_info say
+    it was superseded, and by which execution. Its execution's totals then
+    count only the rows still listed, and the run's identity registry drops
+    that execution's links for this wing (the rerun wrote its own). Returns
+    the executions superseded.
+    """
+    if not replaced_by:
+        return []
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    try:
+        if 'status' not in {row[1] for row in conn.execute("PRAGMA table_info(results)")}:
+            return []
+        wing_sql, wing_params = _wing_sql(wing_id, wing_name)
+        saved = conn.execute(
+            "SELECT 1 FROM results WHERE execution_id = ? AND %s "
+            "AND COALESCE(NULLIF(status, ''), 'COMPLETED') IN ('COMPLETED', 'PAUSED') LIMIT 1" % wing_sql,
+            [int(replaced_by)] + wing_params).fetchone()
+        if not saved:
+            return []
+        keep = set(keep_execution_ids or ()) | {int(replaced_by)}
+        rows = _earlier_wing_rows(conn, run_group_id, wing_id, wing_name, keep, execution_ids)
+        if not rows:
+            return []
+        stamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec='seconds')
+        for result_id, _execution_id, info in rows:
+            try:
+                data = json.loads(info) if info else {}
+            except (TypeError, ValueError):
+                data = {'earlier': info}
+            if not isinstance(data, dict):
+                data = {'earlier': data}
+            data['superseded'] = {'reason': reason, 'by_execution_id': int(replaced_by), 'at_utc': stamp}
+            conn.execute("UPDATE results SET status = ?, progress_info = ? WHERE result_id = ?",
+                         (SUPERSEDED, json.dumps(data), result_id))
+        superseded = sorted({r[1] for r in rows})
+        _recount_executions(conn, superseded)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                        "AND name = 'identity_wing_links'").fetchone():
+            conn.execute("DELETE FROM identity_wing_links WHERE execution_id IN (%s) AND %s"
+                         % (",".join("?" * len(superseded)), wing_sql), superseded + wing_params)
+        conn.commit()
+        return superseded
+    finally:
+        conn.close()
+
 
 logger = logging.getLogger(__name__)
 
@@ -439,6 +799,19 @@ class StreamingMatchWriter:
         self.close()
 
 
+# The file beside correlation_results.db that holds the case's key for
+# signal alert refs (round CE48-4, review of bce6776 M-2)
+SIGNAL_REF_KEY_FILE = "signal_ref.key"
+
+
+class SignalRefKeyDamaged(Exception):
+    """The case's signal ref key file exists but holds no key."""
+
+    def __init__(self, path, reason=""):
+        self.path = path
+        super().__init__("the secret key file for signals %s holds no readable key (%s)" % (path, reason))
+
+
 class ResultsDatabase:
     """
     SQLite database for storing correlation results.
@@ -636,6 +1009,7 @@ class ResultsDatabase:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_executions_pipeline ON executions(pipeline_name)")
 
         self._create_behaviour_schema(cursor)
+        self._create_signal_schema(cursor)
 
         self.conn.commit()
         
@@ -930,7 +1304,10 @@ class ResultsDatabase:
                        COALESCE(SUM(total_records_scanned), 0)
                 FROM results WHERE execution_id = ?""" + not_skipped_sql(self.conn) + """
             """, (execution_id,)).fetchone()
-            if row and row[0]:
+            # an execution whose rows are all unlisted (a wing's unfinished
+            # run another one of its runs stands for) totals 0, not the
+            # caller's figures
+            if row and (row[0] or _owns_rows(self.conn, execution_id)):
                 derived_wings, derived_matches, derived_scanned = row[0], row[1], row[2]
         except sqlite3.Error as e:
             # An older database without the column shape - fall back to the
@@ -1027,7 +1404,7 @@ class ResultsDatabase:
                 """, (sibling_id,)).fetchone()
             except sqlite3.Error:
                 continue
-            if not totals or not totals[0]:
+            if not totals or not (totals[0] or _owns_rows(self.conn, sibling_id)):
                 continue
             cursor.execute("""
                 UPDATE executions
@@ -1262,6 +1639,13 @@ class ResultsDatabase:
             ))
             
             result_id = cursor.lastrowid
+
+        if getattr(result, '_stopped_mid_run', False):
+            # an engine stopped inside the wing (the Time-Window engine's
+            # Stop between its windows): a partial run, PAUSED like the
+            # identity engine's Stop - never COMPLETED (D152-RESUME2 R9)
+            cursor.execute("UPDATE results SET status = 'PAUSED' WHERE result_id = ? "
+                           "AND COALESCE(NULLIF(status, ''), 'COMPLETED') = 'COMPLETED'", (result_id,))
         
         # Save feather metadata
         for feather_id, metadata in result.feather_metadata.items():
@@ -1991,8 +2375,11 @@ class ResultsDatabase:
         return cursor.lastrowid
 
     def save_behaviour_hits(self, execution_id: int, result_id: Optional[int],
-                            hits: List[Dict[str, Any]]) -> int:
-        """Insert the hits of one Wing. Returns how many were written."""
+                            hits: List[Dict[str, Any]],
+                            hit_ids: Optional[Dict[int, int]] = None) -> int:
+        """Insert the hits of one Wing. Returns how many were written.
+        ``hit_ids``, when given, is filled with {id(hit): its hit_id}, so a
+        signal alert can list the rows it rests on (round CE48-4)."""
         if not hits:
             return 0
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -2013,14 +2400,21 @@ class ResultsDatabase:
                 h.get('uba_rules_hash') or '', h.get('wing_hash') or '',
                 'pointer', h.get('note') or self.BEHAVIOUR_HIT_NOTE, now,
             ))
-        self.conn.executemany("""
+        sql = """
             INSERT INTO behaviour_hits (
                 execution_id, result_id, wing_id, wing_name, rule, rule_name, rule_type,
                 actor_sid, actor_name, host, first_ts, last_ts, severity, uba_severity,
                 technique_id, tactic, event_ids, steps_json, evidence_refs, conditions,
                 machine_steps, uba_rules_hash, wing_hash, kind, note, created_utc
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, rows)
+        """
+        if hit_ids is None:
+            self.conn.executemany(sql, rows)
+        else:
+            cursor = self.conn.cursor()
+            for h, row in zip(hits, rows):
+                cursor.execute(sql, row)
+                hit_ids[id(h)] = cursor.lastrowid
         self.conn.commit()
         return len(rows)
 
@@ -2070,6 +2464,178 @@ class ResultsDatabase:
         ))
         self.conn.commit()
 
+    # ------------------------------------------------------------------
+    # Signal alerts (round CE48-4; design "Signal over noise" section 3)
+    #
+    #   signal_alerts        one row per alert: a program (or file) a signal
+    #                        Wing raised on this machine, keyed on its ref.
+    #                        Never dropped and rebuilt: a re-run adds only new
+    #                        rows; on a row it finds again it keeps alert_id,
+    #                        ref and the earliest first_ts, moves last_ts to
+    #                        the latest, gives the latest run's severity and
+    #                        keeps the highest any run gave in peak_severity.
+    #                        hit_ids are the behaviour_hits rows (of the run
+    #                        that last found it) the alert rests on. No column
+    #                        names a person: subject_path is masked and the
+    #                        hits keep who. origin (round CE48-5) is the
+    #                        program's provenance as JSON {kind, risky, host,
+    #                        words}: a download's host, never its URL or a
+    #                        person; NULL when no origin was read.
+    #
+    #   The case's random key for the refs is NOT in this database (review of
+    #   bce6776, M-2: any table is read by whoever lists the case's tables,
+    #   Eye among them). It is one file beside it, SIGNAL_REF_KEY_FILE (64 hex
+    #   characters), never copied into an alert: a ref is an HMAC of (host,
+    #   kind, full path), so it cannot be recomputed from a guessed path
+    #   outside the case. A database from before this fix may still hold a
+    #   signal_alert_secret table; it is left as it is and never read.
+    # ------------------------------------------------------------------
+
+    _SIGNAL_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+    def _create_signal_schema(self, cursor):
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS signal_alerts (
+                alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ref TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                subject TEXT,
+                subject_path TEXT,
+                host TEXT,
+                severity TEXT,
+                peak_severity TEXT,
+                wing_ids TEXT,
+                hits INTEGER DEFAULT 0,
+                hit_ids TEXT,
+                first_ts TEXT,
+                last_ts TEXT,
+                first_execution_id INTEGER,
+                last_execution_id INTEGER,
+                created_utc TEXT,
+                updated_utc TEXT,
+                origin TEXT
+            )
+        """)
+        # where the program came from (round CE48-5): a database from step 4
+        # gets the column, its rows none (the Signals tab says "Not checked
+        # yet" for them)
+        columns = {row[1] for row in cursor.execute("PRAGMA table_info(signal_alerts)")}
+        if "origin" not in columns:
+            cursor.execute("ALTER TABLE signal_alerts ADD COLUMN origin TEXT")
+
+    def signal_ref_key_path(self) -> Path:
+        """The case's ref key file, beside this database."""
+        return Path(self.db_path).parent / SIGNAL_REF_KEY_FILE
+
+    def signal_ref_secret(self) -> bytes:
+        """The case's key for signal alert refs: made once (random) and kept
+        in SIGNAL_REF_KEY_FILE beside this database, never in a table.
+
+        A key file that cannot be read as a key raises SignalRefKeyDamaged
+        and is left as it is: a new key would give every alert of the case a
+        new ref, so the next run would store each again (review L-1)."""
+        key_path = self.signal_ref_key_path()
+        if key_path.exists():
+            try:
+                text = key_path.read_text(encoding="ascii").strip()
+                secret = bytes.fromhex(text)
+            except (OSError, UnicodeDecodeError, ValueError) as e:
+                raise SignalRefKeyDamaged(key_path, str(e)) from e
+            if len(secret) < 16:
+                raise SignalRefKeyDamaged(key_path, "%d bytes, too short" % len(secret))
+            return secret
+        import os
+        secret = os.urandom(32)
+        tmp = key_path.with_name(key_path.name + ".tmp")
+        tmp.write_text(secret.hex() + "\n", encoding="ascii")
+        os.replace(str(tmp), str(key_path))
+        return secret
+
+    def save_signal_alerts(self, execution_id: Optional[int],
+                           alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Store a run's signal alerts (each with its ``hit_ids``) and return
+        the stored rows, in the alerts' order. A row found again is updated in
+        place (see the section note); no row is ever deleted."""
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        rank = self._SIGNAL_RANK
+        refs = []
+        for a in alerts or []:
+            ref = str(a.get("ref") or "")
+            if not ref:
+                continue
+            refs.append(ref)
+            severity = a.get("severity") or "info"
+            wing_ids = json.dumps(sorted(a.get("wing_ids") or []))
+            hit_ids = json.dumps([int(h) for h in a.get("hit_ids") or []])
+            origin = self._signal_origin_json(a.get("origin"))
+            old = self.conn.execute(
+                "SELECT first_ts, last_ts, peak_severity, origin FROM signal_alerts WHERE ref = ?",
+                (ref,)).fetchone()
+            if old is None:
+                self.conn.execute("""
+                    INSERT INTO signal_alerts (
+                        ref, kind, subject, subject_path, host, severity, peak_severity,
+                        wing_ids, hits, hit_ids, first_ts, last_ts, first_execution_id,
+                        last_execution_id, created_utc, updated_utc, origin
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (ref, a.get("kind") or "", a.get("subject") or "", a.get("subject_path") or "",
+                      a.get("host") or "", severity, severity, wing_ids, int(a.get("hits") or 0),
+                      hit_ids, a.get("first_ts"), a.get("last_ts"), execution_id, execution_id,
+                      now, now, origin))
+                continue
+            old_first, old_last, old_peak, old_origin = old
+            # a run that read no origin keeps the one an earlier run read
+            origin = origin or old_origin
+            firsts = [t for t in (old_first, a.get("first_ts")) if t]
+            lasts = [t for t in (old_last, a.get("last_ts")) if t]
+            peak = old_peak if rank.get(old_peak, -1) >= rank.get(severity, -1) else severity
+            self.conn.execute("""
+                UPDATE signal_alerts SET kind = ?, subject = ?, subject_path = ?, host = ?,
+                    severity = ?, peak_severity = ?, wing_ids = ?, hits = ?, hit_ids = ?,
+                    first_ts = ?, last_ts = ?, last_execution_id = ?, updated_utc = ?, origin = ?
+                WHERE ref = ?
+            """, (a.get("kind") or "", a.get("subject") or "", a.get("subject_path") or "",
+                  a.get("host") or "", severity, peak, wing_ids, int(a.get("hits") or 0), hit_ids,
+                  min(firsts) if firsts else None, max(lasts) if lasts else None, execution_id,
+                  now, origin, ref))
+        self.conn.commit()
+        stored = {row["ref"]: row for row in self.get_signal_alerts()}
+        return [stored[r] for r in refs if r in stored]
+
+    # the only keys an alert's origin keeps (round CE48-5): never a URL
+    _SIGNAL_ORIGIN_KEYS = ("kind", "risky", "host", "words")
+
+    @classmethod
+    def _signal_origin_json(cls, origin) -> Optional[str]:
+        """An alert's origin as stored: its kind, risky, host and words only,
+        as JSON; None when there is none."""
+        if not isinstance(origin, dict) or not origin.get("kind"):
+            return None
+        kept = {k: origin.get(k) for k in cls._SIGNAL_ORIGIN_KEYS if origin.get(k) is not None}
+        kept["risky"] = bool(origin.get("risky"))
+        return json.dumps(kept, sort_keys=True)
+
+    def get_signal_alerts(self) -> List[Dict[str, Any]]:
+        """Every signal alert of the case, JSON lists decoded (``wing_ids``,
+        ``hit_ids``) and its ``origin`` as a dict (None when no origin was
+        read), in the order they were first stored."""
+        try:
+            out = self._rows_as_dicts("SELECT * FROM signal_alerts ORDER BY alert_id")
+        except sqlite3.OperationalError:            # a database from before CE48-4
+            return []
+        for row in out:
+            for key in ("wing_ids", "hit_ids"):
+                try:
+                    row[key] = json.loads(row[key]) if row.get(key) else []
+                except (TypeError, ValueError):
+                    row[key] = []
+            try:
+                origin = json.loads(row["origin"]) if row.get("origin") else None
+            except (TypeError, ValueError):
+                origin = None
+            row["origin"] = origin if isinstance(origin, dict) else None
+        return out
+
     def _rows_as_dicts(self, sql: str, params=()) -> List[Dict[str, Any]]:
         cursor = self.conn.execute(sql, params)
         columns = [d[0] for d in cursor.description]
@@ -2089,7 +2655,23 @@ class ResultsDatabase:
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY first_ts, hit_id"
-        out = self._rows_as_dicts(sql, params)
+        return self._decoded_hits(self._rows_as_dicts(sql, params))
+
+    def get_behaviour_hits_by_ids(self, hit_ids) -> List[Dict[str, Any]]:
+        """The behaviour_hits rows with these hit_ids (a signal alert's
+        evidence, round CE48-4), decoded as get_behaviour_hits does."""
+        ids = [int(h) for h in (hit_ids or []) if h is not None]
+        out: List[Dict[str, Any]] = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            out += self._rows_as_dicts(
+                "SELECT * FROM behaviour_hits WHERE hit_id IN (%s)" % ",".join("?" * len(chunk)),
+                chunk)
+        out.sort(key=lambda r: (r.get("first_ts") or "", r.get("hit_id") or 0))
+        return self._decoded_hits(out)
+
+    @staticmethod
+    def _decoded_hits(out: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for row in out:
             for key in ('technique_id', 'tactic', 'event_ids', 'steps_json',
                         'evidence_refs', 'conditions'):
@@ -2142,14 +2724,18 @@ class ResultsDatabase:
         return row[0] if row else None
 
     def get_paused_executions(self) -> List[Dict[str, Any]]:
-        """Get list of paused executions that can be resumed"""
+        """Get list of paused executions that can be resumed: not a stopped
+        run of a wing that a finished run of it stands for (a rerun that
+        saved, whose superseding raised). One that is not listed only
+        because a bigger failed rerun of it is stays here (D152-CEBAR3)."""
         cursor = self.conn.cursor()
+        stood_for = unlisted_unfinished_sql(self.conn, by_finished_only=True)
         cursor.execute("""
             SELECT DISTINCT e.execution_id, e.run_name, e.pipeline_name, e.execution_time,
                    r.progress_info, r.wing_name, r.total_matches
             FROM executions e
             JOIN results r ON e.execution_id = r.execution_id
-            WHERE r.status = 'PAUSED'
+            WHERE r.status = 'PAUSED'""" + (f" AND r.result_id NOT IN ({stood_for})" if stood_for else "") + """
             ORDER BY e.execution_time DESC
         """)
         

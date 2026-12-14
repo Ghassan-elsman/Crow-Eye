@@ -132,6 +132,11 @@ class FeatherRecordCache:
 
     # -- access -------------------------------------------------------------
 
+    def __contains__(self, key) -> bool:
+        """Whether `key` is held - without counting a hit or a miss, or
+        touching its LRU place (the progress bar asks before a wing reads)."""
+        return key is not None and key in self._entries
+
     def get(self, key) -> Optional[Any]:
         if key is None:
             return None

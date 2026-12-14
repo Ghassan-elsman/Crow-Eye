@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from .access_strategy import FileAccessStrategy
 from .artifacts import ArtifactType
+from .source_read import error_words as _error_words
 
 if TYPE_CHECKING:
     from .access_result import AccessResult
@@ -309,7 +310,7 @@ class RawDiskAccessStrategy(FileAccessStrategy):
         self._report_progress(f"[RAW_DISK] access_file CALLED: file_path={file_path}, dest_path={dest_path}")
 
         is_ntfs_metafile = ("$MFT" in file_path or "$UsnJrnl" in file_path
-                            or "UsnJrnl" in file_path)
+                            or "UsnJrnl" in file_path or "$Secure" in file_path)
         # Check prerequisites (win32file only for the $MFT / journal readers)
         if is_ntfs_metafile and not self._win32file_available:
             duration = time.time() - start_time
@@ -366,6 +367,9 @@ class RawDiskAccessStrategy(FileAccessStrategy):
         if "$MFT" in file_path or "\\$MFT" in file_path:
             self._report_progress(f"[RAW_DISK] Routing to read_mft for drive {drive_letter}")
             return self.read_mft(drive_letter, dest_path)
+        elif "$Secure" in file_path:
+            self._report_progress(f"[RAW_DISK] Routing to read_secure_sds for drive {drive_letter}")
+            return self.read_secure_sds(drive_letter, dest_path)
         elif "$UsnJrnl" in file_path or "UsnJrnl" in file_path:
             self._report_progress(f"[RAW_DISK] Routing to read_usn_journal for drive {drive_letter}")
             return self.read_usn_journal(drive_letter, dest_path)
@@ -382,7 +386,7 @@ class RawDiskAccessStrategy(FileAccessStrategy):
                 source_path=file_path,
                 dest_path=dest_path,
                 strategy_used="raw_disk",
-                error=f"Cluster reader unavailable: {e}",
+                error=f"Cluster reader unavailable: {_error_words(e)}",
                 duration_seconds=time.time() - start_time,
                 status="failed"
             )
@@ -408,11 +412,13 @@ class RawDiskAccessStrategy(FileAccessStrategy):
                 status="success"
             )
         except OSError as e:
-            reason = e.strerror or str(e)
-            if getattr(e, "errno", 0):
-                reason = f"{reason} (code {e.errno})"
+            # The class, Windows' words and the WinError, never a path: a
+            # ResidentReadError's message names the file, and str(e) of an
+            # OSError the evidence and the copy (D152-FIX2 M1). A full disk
+            # ends "disk full (code 112)", so the tree walk stops on it (M2).
+            reason = _error_words(e)
             # errno 2 on a destination past MAX_PATH reads as if the SOURCE
-            # were missing; say which path was refused (decision 168).
+            # were missing; say which path was refused.
             full = os.path.abspath(dest_path)
             if getattr(e, "errno", 0) == 2 and len(full) >= 260 \
                     and not full.startswith("\\\\?\\"):
@@ -748,7 +754,7 @@ class RawDiskAccessStrategy(FileAccessStrategy):
                 source_path=f"{drive_letter}:\\$Extend\\$UsnJrnl:$J",
                 dest_path=dest_path,
                 strategy_used="raw_disk",
-                error=f"Unexpected error: {str(e)}",
+                error=f"Unexpected error: {_error_words(e)}",
                 duration_seconds=duration,
                 status="failed"
             )
@@ -836,6 +842,86 @@ class RawDiskAccessStrategy(FileAccessStrategy):
                     self._report_progress(f"MFT: Read {written / (1024 * 1024):.1f} MB so far...")
                     last_report = written
         return written
+
+    def read_secure_sds(self, drive_letter: str, dest_path: str) -> 'AccessResult':
+        """Copy the volume's $Secure:$SDS stream (record 9's $DATA "$SDS": every
+        distinct security descriptor, so an offline parse can name each file's
+        owner, ntfs_secure.py) by its data runs, read through the $MFT's own
+        runs exactly as read_mft finds the $MFT. Writes exactly the stream's
+        data size, the size the $MFT records for it - which is how the offline
+        parse checks the copy belongs to that $MFT."""
+        from .access_result import AccessResult
+        start_time = time.time()
+        source = f"{drive_letter}:\\$Secure:$SDS"
+
+        def failed(msg):
+            self._report_progress(f"[RAW_DISK] read_secure_sds: {msg}")
+            return AccessResult(success=False, source_path=source, dest_path=dest_path,
+                                strategy_used="raw_disk", error=msg,
+                                duration_seconds=time.time() - start_time, status="failed")
+
+        if not self._win32file_available:
+            return failed("win32file module not available (pywin32 not installed)")
+        try:
+            import win32file
+            from utils.ntfs_runs import RunMap, metadata_attribute, mft_layout, read_stream
+        except ImportError as e:
+            return failed(f"reader unavailable ({e})")
+        handle = None
+        try:
+            handle = win32file.CreateFile(f"\\\\.\\{drive_letter}:", win32file.GENERIC_READ,
+                                          win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE,
+                                          None, win32file.OPEN_EXISTING, 0, None)
+
+            def read_at(offset, length):
+                win32file.SetFilePointer(handle, offset, win32file.FILE_BEGIN)
+                _hr, data = win32file.ReadFile(handle, length)
+                return data
+
+            boot = read_at(0, 512)
+            if len(boot) < 512 or boot[3:11] != b"NTFS    ":
+                return failed(f"{drive_letter}: is not an NTFS volume")
+            sector = int.from_bytes(boot[0x0B:0x0D], "little")
+            cluster = sector * boot[0x0D]
+            mft_lcn = int.from_bytes(boot[0x30:0x38], "little")
+            per_record = int.from_bytes(boot[0x40:0x41], "little", signed=True)
+            record_size = per_record * cluster if per_record > 0 else 1 << (-per_record)
+            mft_runs, _size, _alloc = mft_layout(read_at, mft_lcn, cluster, record_size)
+            content, runs, header = metadata_attribute(read_at, mft_runs, record_size, cluster,
+                                                       9, 0x80, "$SDS")
+            dest_dir = os.path.dirname(dest_path)
+            if dest_dir:
+                os.makedirs(dest_dir, exist_ok=True)
+            if content is not None:
+                with open(dest_path, "wb") as out:
+                    out.write(content)
+                written = len(content)
+            else:
+                if not runs or header is None:
+                    return failed("record 9 ($Secure) has no $SDS stream")
+                rm = RunMap(runs, cluster)
+                size = int(header["data_size"])
+                written = 0
+                chunk = 4 * 1024 * 1024
+                with open(dest_path, "wb") as out:
+                    while written < size:
+                        n = min(chunk, size - written)
+                        # Whole sectors from the device, then cut to the size.
+                        span = n + (-n) % sector
+                        out.write(read_stream(read_at, rm, written, span)[:n])
+                        written += n
+            self._report_progress(f"$Secure:$SDS: {written:,} bytes collected (raw, its data runs)")
+            return AccessResult(success=True, source_path=source, dest_path=dest_path,
+                                strategy_used="raw_disk", file_size=written,
+                                duration_seconds=time.time() - start_time, status="success")
+        except Exception as e:
+            return failed(f"raw read failed: {e}")
+        finally:
+            if handle is not None:
+                try:
+                    win32file.CloseHandle(handle)
+                except Exception:
+                    pass
 
     def read_mft(self, drive_letter: str, dest_path: str) -> 'AccessResult':
         """Read MFT using raw disk access.
@@ -1099,7 +1185,7 @@ class RawDiskAccessStrategy(FileAccessStrategy):
                 source_path=f"{drive_letter}:\\$MFT",
                 dest_path=dest_path,
                 strategy_used="raw_disk",
-                error=f"Unexpected error: {str(e)}",
+                error=f"Unexpected error: {_error_words(e)}",
                 duration_seconds=duration,
                 status="failed"
             )

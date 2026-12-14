@@ -4,7 +4,7 @@
 import { memo, useCallback, useRef } from 'react';
 
 const LANES = [
-  { key: 'sessions',  label: 'Sessions / Power',   sub: 'Login, Logout, Power, Sleep', color: 'var(--lane-sessions)' },
+  { key: 'sessions',  label: 'Sessions / Power',   sub: 'Login, Power, Sleep, Hibernation', color: 'var(--lane-sessions)' },
   { key: 'srum_app',  label: 'SRUM App Usage',      sub: 'FG/BG Cycles, Face Time',    color: 'var(--lane-srum-app)' },
   { key: 'srum_net',  label: 'SRUM Network',         sub: 'Connectivity, Data Usage',   color: 'var(--lane-srum-net)' },
   { key: 'mft_usn',   label: 'MFT / USN',            sub: 'File Create, Modify, Delete', color: 'var(--lane-mft-usn)' },

@@ -25,10 +25,29 @@ strings) are masked before anything is written.
 
 Never read: credential files (.claude\\.credentials.json, .codex\\auth.json,
 .gemini\\oauth_creds.json). Only the paths named here are opened.
+
+What the agents remember and run on their own (ai_agent_memory.py reads them,
+the tables are created here):
+
+  ai_agent_memory       one row per version of every instruction, memory and
+                        definition file an agent reads (CLAUDE.md, AGENTS.md,
+                        GEMINI.md, Copilot / Cursor / Cline rules, Claude Code's
+                        auto-memory, sub-agents, commands, skills); earlier
+                        versions from Claude Code's file-history. Content masked
+                        and cut at `ai_agents_memory_chars` (default 20000)
+  ai_agent_automations  one row per thing that runs without a person: hooks,
+                        Claude Code scheduled tasks, MCP servers, plugin hooks,
+                        CI workflows an agent wrote, and Windows Scheduled
+                        Tasks, Run keys and services that start an AI CLI
+
+keep_secrets (the Sentinel agent's parse only; the desktop leaves it off):
+the masked text is unchanged and the values the mask replaced are kept in the
+row's `secrets` column, for the server to seal.
 """
 
 import datetime
 import glob
+import hashlib
 import json
 import logging
 import os
@@ -44,10 +63,14 @@ try:
     from Artifacts_Collectors.ai_agent_programs import program_of, shell_of_tool
     from Artifacts_Collectors import ai_agent_claude_extras as _extras
     from Artifacts_Collectors import ai_agent_more as _more
+    from Artifacts_Collectors import ai_agent_memory as _memory
+    from Artifacts_Collectors.ai_agent_programs import programs_of
 except ImportError:                                   # run from Artifacts_Collectors
     from ai_agent_programs import program_of, shell_of_tool
     import ai_agent_claude_extras as _extras
     import ai_agent_more as _more
+    import ai_agent_memory as _memory
+    from ai_agent_programs import programs_of
 from utils.time_utils import format_forensic_timestamp, get_current_forensic_timestamp
 
 logger = logging.getLogger(__name__)
@@ -107,14 +130,39 @@ SETTING_COLUMNS = [
     "agent", "user_name", "scope", "setting", "value", "source_path", "source_modified",
     "parsed_at"]
 SETTING_KEY = ["agent", "user_name", "scope", "setting", "value", "source_path"]
+# What an agent remembers or is told: one row per distinct version of a file.
+# sha256, size and secret_kinds describe the whole file; content is masked and
+# cut at ai_agents_memory_chars, content_length is the whole file's length.
+MEMORY_COLUMNS = [
+    "agent", "user_name", "scope", "kind", "name", "description", "path", "version",
+    "is_current", "version_source", "saved_at", "session_id", "size", "sha256", "created",
+    "modified", "line_count", "headings", "heading_count", "content", "content_length",
+    "content_cut", "secret_kinds", "secrets", "parsed_at"]
+MEMORY_KEY = ["agent", "user_name", "path", "sha256"]
+MEMORY_CHARS_DEFAULT = 20000
+# What runs on its own: one row per automation.
+AUTOMATION_COLUMNS = [
+    "agent", "user_name", "kind", "name", "trigger", "matcher", "action", "program", "program_dir",
+    "scope", "path", "enabled", "created", "modified", "last_run", "run_as", "evidence",
+    "created_by_session", "created_by_step", "caused_sessions", "secret_kinds", "secrets",
+    "parsed_at"]
+AUTOMATION_KEY = ["agent", "user_name", "kind", "name", "trigger", "matcher", "action", "path"]
+# Read again on every parse: what changes without the automation changing.
+_AUTOMATION_STATE = ("program", "program_dir", "scope", "enabled", "created", "modified", "last_run", "run_as",
+                     "evidence", "created_by_session", "created_by_step", "caused_sessions",
+                     "secret_kinds")
 # Step kinds updated on a re-read: what a newer parser derives for a step
 # already stored (its program, exit code, duration, or a kind it now knows).
 _REFRESHED = ("program", "exit_code", "duration_ms", "kind")
 
 # ---------------------------------------------------------------- secrets
-# (kind, pattern, triggers): a pattern runs only when one of its triggers is in
-# the text (lower-cased for the case-insensitive ones) - a plain substring test
-# in C, where running every pattern over every step was half the parse.
+# (kind, pattern, triggers, lowered): a pattern runs only when one of its
+# triggers is in the text (lower-cased for the case-insensitive ones) - a plain
+# substring test in C, where running every pattern over every step was half the
+# parse. A pattern with a group named `v` masks only that group, so the reader
+# still sees what it was (AccountKey=[masked: azure key]); any other masks its
+# whole match. Each kind is a plain name Sentinel labels ("aws secret key").
+_V40 = r"(?P<v>(?=[A-Za-z0-9/+]{0,39}[0-9/+])[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])"
 _SECRETS = [
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
      ("PRIVATE KEY-----",), False),
@@ -122,36 +170,209 @@ _SECRETS = [
     ("openai key", re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}"), ("sk-",), False),
     ("github token", re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"),
      ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), False),
+    ("gitlab token", re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"), ("glpat-",), False),
+    # Stripe's secret and restricted keys; a publishable pk_ key is public
+    ("stripe key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+     ("sk_live_", "sk_test_", "rk_live_", "rk_test_"), False),
+    ("hugging face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}"), ("hf_",), False),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}"), ("npm_",), False),
     ("aws key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), ("AKIA", "ASIA"), False),
+    # An AWS secret access key: 40 characters of base64, named as one, or
+    # written straight after its access key id (a credentials line, a CSV row)
+    ("aws secret key", re.compile(r"(?i)(?:aws_?)?secret_?access_?key[\"']?\s*[:=]\s*[\"']?" + _V40),
+     ("secret_access_key", "secretaccesskey"), True),
+    ("aws secret key", re.compile(r"\[masked: aws key\][\s:,;/\"'=|]{1,4}" + _V40),
+     ("[masked: aws key]",), False),
     ("google key", re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), ("AIza",), False),
+    ("slack webhook", re.compile(r"https://hooks\.slack\.com/services/(?P<v>[A-Za-z0-9_/\-]{10,})"),
+     ("hooks.slack.com",), False),
     ("slack token", re.compile(r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"), ("xox",), False),
+    # Azure storage and Service Bus connection strings
+    ("azure account key", re.compile(r"(?i)\b(?:AccountKey|SharedAccessKey)=(?P<v>[A-Za-z0-9+/=]{20,})"),
+     ("accountkey=", "sharedaccesskey="), True),
     ("cloudflare token", re.compile(r"(?i)(?<=CLOUDFLARE_API_TOKEN=)[^\s'\"]{20,}"),
      ("cloudflare_api_token=",), True),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
      ("eyJ",), False),
     ("bearer token", re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-~+/]{20,}=*"), ("bearer ",), True),
+    # HTTP Basic credentials: base64 of user:password after Authorization
+    ("basic auth", re.compile(r"(?i)authorization[\"']?\s*[:=]\s*[\"']?basic\s+(?P<v>[A-Za-z0-9+/]{8,}={0,2})"),
+     ("authorization",), True),
     ("password", re.compile(r"(?i)(?<=://)[^\s:/@'\"]+:[^\s@/'\"]+(?=@)"), ("://",), False),
+    # mysql -pSECRET (the value written against -p; -P is the port, -p alone asks)
+    ("password", re.compile(r"(?m)(?:^|(?<=[\s;&|(\"']))(?i:mysql(?:dump|admin|sh)?(?:\.exe)?)\s"
+                            r"(?:[^\n;&|]*?\s)?-p(?P<v>[^\s\"';&|]+)"), ("mysql",), True),
 ]
-# name = value: only the value is masked, so the reader still sees what it was.
-_NAMED_SECRET = re.compile(
-    r"(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)"
-    r"[\"']?\s*[:=]\s*[\"']?)(?!\[masked)([^\s\"',;]{6,})")
+# NAME = value, NAME: value, "NAME": "value" for a name holding PASSWORD,
+# SECRET, TOKEN, ACCESS_KEY, ACCOUNTKEY or API_KEY: only the value is masked,
+# so the reader still sees what it was. Names and the run before them are
+# bounded (a multi-megabyte token never backtracks), and a plain word followed
+# by a colon and a plain word is prose ("password: rotate monthly", "Token:
+# unknown"), not a value; an upper-case name is a variable ("PASSWORD: hunter").
+_NAMED_KEYWORD = re.compile(r"(?i)password|passphrase|passwd|pass|pwd|secret|token|access[_-]?key|"
+                            r"accountkey|api[_-]?key|key")
+# A name that is KEY or ends in _KEY holds a secret only when its value looks
+# like one: long hex, or base64 / a token with a digit in it.
+_KEY_VALUE = re.compile(r"^(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$)"
+                        r"(?:[A-Fa-f0-9]{16,}|(?=[A-Za-z0-9+/=_\-]*[0-9])[A-Za-z0-9+/=_\-]{20,})$")
+# After the keyword: the rest of the name, the separator, the value.
+_NAMED_TAIL = re.compile(r"([A-Za-z0-9_.\-]{0,40})([\"']?\s*([:=])\s*[\"']?)(?!\[masked)([^\s\"',;]{6,})")
+_NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
 _NAMED_TRIGGERS = ("pass", "pwd", "secret", "key", "token")
+
+
+
+def _masker(kind, placeholder, found):
+    def sub(m):
+        if "v" in m.re.groupindex:
+            a, b = m.span("v")
+            s0 = m.start()
+            value = m.group("v")
+            out = m.group(0)[:a - s0] + placeholder + m.group(0)[b - s0:]
+        else:
+            value, out = m.group(0), placeholder
+        if found is not None:
+            found.append((kind, value))
+        return out
+    return sub
+
+
+_NAME_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+
+
+def _secret_name(name) -> int:
+    """A name that holds a secret: a part of it (split at _ . - and camelCase)
+    is the keyword - DB_PASSWORD, DB_PASS, passphrase, apiKey, S3_ACCESS_KEY,
+    STORAGE_ACCOUNTKEY, and dbpassword / clientsecret ending in one - and never
+    a word that only contains it (tokenize, tokens, secrets, bypass,
+    token_count is a count). 2 for a name that is KEY or ends in _KEY: its
+    value must look like a key (_KEY_VALUE)."""
+    parts = [x.lower() for x in _NAME_PART.findall(name)]
+    for i, part in enumerate(parts):
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        if part in ("password", "passwd", "pass", "passphrase", "pwd", "secret", "token", "accountkey",
+                    "apikey", "accesskey"):
+            return 0 if (part == "token" and nxt in ("count", "counts", "limit", "budget", "cap")) else 1
+        if part.endswith(("password", "passwd", "passphrase", "secret")):
+            return 1
+        if part in ("access", "account", "api") and nxt == "key":
+            return 1
+    # KEY, or a variable ending in _KEY (ENCRYPTION_KEY); not a camelCase
+    # record field (turnAttributionKey holds an id)
+    if parts and parts[-1] == "key" and (name.lower() == "key" or name.lower().endswith(("_key", "-key"))):
+        return 2
+    # a key field by its kind (signingKey, encryptionKey, privateKey ...), its
+    # value still gated by _KEY_VALUE so a record id stays
+    if len(parts) >= 2 and parts[-1] == "key" and parts[-2] in _KEY_KINDS:
+        return 2
+    return 0
+
+
+_KEY_KINDS = frozenset(("signing", "encryption", "private", "client", "master", "session", "license"))
+
+
+def _named_mask(s, found):
+    """Every NAME = value whose name holds a secret's keyword, the value masked.
+
+    Found from each keyword outward (a regex tried at every position of a
+    multi-megabyte output doubled the parse). Not a value: a plain word, a
+    colon and a plain word ("password: rotate monthly", "Token: unknown"), and
+    a count ("input_tokens": 1234)."""
+    out, last, skip_to = [], 0, 0
+    for k in _NAMED_KEYWORD.finditer(s):
+        if k.start() < skip_to:
+            continue
+        a = k.start()
+        while a > 0 and k.start() - a < 40 and s[a - 1] in _NAME_CHARS:
+            a -= 1
+        if a > 0 and s[a - 1] in _NAME_CHARS:
+            continue                                   # inside a longer word or token
+        t = _NAMED_TAIL.match(s, k.end())
+        if not t:
+            continue
+        name = s[a:k.end()] + t.group(1)
+        sep, value = t.group(3), t.group(4)
+        quoted = a > 0 and s[a - 1] in "\"'"
+        low = name.lower()
+        bare = value.rstrip("}])").lower()
+        holds = _secret_name(name)
+        prose = sep == ":" and not quoted and name.isalpha() and not name.isupper()
+        if not holds or (holds == 2 and not _KEY_VALUE.match(value)) \
+                or (prose and (name.lower() == "pass" or value.startswith("`"))) \
+                or (sep == ":" and not quoted and name.isalpha() and not name.isupper() and value.isalpha()) \
+                or bare in ("true", "false", "null", "none", "undefined") or "(" in value \
+                or (bare.isdigit() and not any(w in low for w in ("pass", "pwd", "secret"))):
+            skip_to = t.end()
+            continue
+        if found is not None:
+            found.append(("secret", value))
+        out.append(s[last:t.start(4)])
+        out.append("[masked: secret]")
+        last = skip_to = t.end(4)
+    if not out:
+        return s
+    out.append(s[last:])
+    return "".join(out)
+
+
+def _mask(text, found=None):
+    s = str(text)
+    low = s.lower()
+    for kind, rx, triggers, lowered in _SECRETS:
+        hay = low if lowered else s
+        if any(t in hay for t in triggers):
+            placeholder = "[masked: %s]" % kind
+            if found is None and "v" not in rx.groupindex:
+                s = rx.sub(placeholder, s)
+            else:
+                s = rx.sub(_masker(kind, placeholder, found), s)
+    if any(t in low for t in _NAMED_TRIGGERS):
+        s = _named_mask(s, found)
+    return s
 
 
 def mask_secrets(text):
     """The text with every secret replaced by [masked: kind]."""
     if not text:
         return text
-    s = str(text)
-    low = s.lower()
-    for kind, rx, triggers, lowered in _SECRETS:
-        hay = low if lowered else s
-        if any(t in hay for t in triggers):
-            s = rx.sub("[masked: %s]" % kind, s)
-    if any(t in low for t in _NAMED_TRIGGERS):
-        s = _NAMED_SECRET.sub(lambda m: m.group(1) + "[masked: secret]", s)
-    return s
+    return _mask(text)
+
+
+def secrets_in(text):
+    """(text masked exactly as mask_secrets masks it, [(kind, value)] in the
+    order they stand in the text). The values are for keep_secrets only."""
+    if not text:
+        return text, []
+    original = str(text)
+    found = []
+    s = _mask(original, found)
+
+    def where(kv):
+        i = original.find(kv[1])
+        return i if i >= 0 else len(original)
+    return s, sorted(found, key=where)
+
+
+def _kinds(found) -> str:
+    out = []
+    for kind, _v in found:
+        if kind not in out:
+            out.append(kind)
+    return ", ".join(out)
+
+
+def _kept_secrets(column, kept_text, found) -> list:
+    """The values whose placeholder is in `kept_text` (a cut text keeps the
+    ones before the cut), as {column, placeholder, kind, value}."""
+    out, left = [], {}
+    for kind, value in found:
+        placeholder = "[masked: %s]" % kind
+        if placeholder not in left:
+            left[placeholder] = kept_text.count(placeholder)
+        if left[placeholder] > 0:
+            left[placeholder] -= 1
+            out.append({"column": column, "placeholder": placeholder, "kind": kind, "value": value})
+    return out
 
 
 # ---------------------------------------------------------------- helpers
@@ -224,6 +445,14 @@ def _result_chars() -> int:
         return int(read_global_setting("ai_agents_result_chars", RESULT_CHARS_DEFAULT))
     except Exception:
         return RESULT_CHARS_DEFAULT
+
+
+def _memory_chars() -> int:
+    try:
+        from config.case_history_manager import read_global_setting
+        return int(read_global_setting("ai_agents_memory_chars", MEMORY_CHARS_DEFAULT))
+    except Exception:
+        return MEMORY_CHARS_DEFAULT
 
 
 # What each tool is, by name, for all three agents.
@@ -985,7 +1214,7 @@ def _open(db_path):
     ensure_identity_index(conn, "ai_agent_steps", STEP_KEY)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_ai_agent_steps_ts ON ai_agent_steps (ts)")
     # Columns added after the first release. One statement each, written out:
-    # Sentinel's extract-schema reads ALTER TABLE ... ADD COLUMN from this file,
+    # A schema reader reads ALTER TABLE ... ADD COLUMN from this file,
     # and a loop over (name, type) pairs reads to it as tables (CLAUDE.md).
     have = {r[1] for r in conn.execute("PRAGMA table_info(ai_agent_sessions)")}
     if "app" not in have:
@@ -1031,6 +1260,13 @@ def _open(db_path):
     # total read the whole table, text included (11 s -> 0.05 s on 287k steps).
     conn.execute("CREATE INDEX IF NOT EXISTS ix_ai_agent_steps_acts "
                  "ON ai_agent_steps (kind, role, ts, agent, user_name, session_id)")
+    # The calls refused before they ran, newest first (the AI dashboard's
+    # insight): a few rows of a large table, which otherwise walk the whole
+    # time index (D152-PERF). Made here, at parse time, only: viewing never
+    # writes to the evidence, so a case parsed before it is read without it
+    # (the bridge scans once and keeps the answer beside the case, D152-PERF2).
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_ai_agent_steps_rejected "
+                 "ON ai_agent_steps (ts) WHERE status = 'rejected'")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_agent_file_versions (
         agent TEXT, user_name TEXT, session_id TEXT, file_path TEXT, version INTEGER,
         saved_at TEXT, size INTEGER, sha1 TEXT, backup_path TEXT, in_case_path TEXT,
@@ -1045,11 +1281,33 @@ def _open(db_path):
         agent TEXT, user_name TEXT, scope TEXT, setting TEXT, value TEXT,
         source_path TEXT, source_modified TEXT, parsed_at TEXT)""")
     ensure_identity_index(conn, "ai_agent_settings", SETTING_KEY)
+    # What the agents remember or are told (instruction, memory and definition
+    # files, one row per version) and what runs on its own (hooks, scheduled
+    # tasks, MCP servers, Windows tasks and Run keys that start an AI CLI).
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_agent_memory (
+        agent TEXT, user_name TEXT, scope TEXT, kind TEXT, name TEXT, description TEXT,
+        path TEXT, version INTEGER, is_current INTEGER, version_source TEXT, saved_at TEXT,
+        session_id TEXT, size INTEGER, sha256 TEXT, created TEXT, modified TEXT,
+        line_count INTEGER, headings TEXT, heading_count INTEGER, content TEXT,
+        content_length INTEGER, content_cut INTEGER, secret_kinds TEXT, secrets TEXT,
+        parsed_at TEXT, user_sid TEXT)""")
+    ensure_identity_index(conn, "ai_agent_memory", MEMORY_KEY)
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_agent_automations (
+        agent TEXT, user_name TEXT, kind TEXT, name TEXT, trigger TEXT, matcher TEXT,
+        action TEXT, program TEXT, program_dir TEXT, scope TEXT, path TEXT, enabled INTEGER,
+        created TEXT, modified TEXT, last_run TEXT, run_as TEXT, evidence TEXT,
+        created_by_session TEXT, created_by_step TEXT, caused_sessions TEXT, secret_kinds TEXT,
+        secrets TEXT, parsed_at TEXT, user_sid TEXT)""")
+    ensure_identity_index(conn, "ai_agent_automations", AUTOMATION_KEY)
+    # program_dir came with round AM's second review: one ALTER, written out.
+    have = {r[1] for r in conn.execute("PRAGMA table_info(ai_agent_automations)")}
+    if "program_dir" not in have:
+        conn.execute("ALTER TABLE ai_agent_automations ADD COLUMN program_dir TEXT")
     # The profile owner's SID (user_sid), filled after the parse from this
     # machine's ProfileList or the case's own SOFTWARE hive (_fill_sids). Not
     # part of any row's identity: a profile read once without a SOFTWARE hive
     # and once with one is the same rows. One ALTER per table, written out
-    # (Sentinel's extract-schema reads them; a loop reads as tables).
+    # (a schema reader reads them; a loop reads as tables).
     have = {r[1] for r in conn.execute("PRAGMA table_info(ai_agent_sessions)")}
     if "user_sid" not in have:
         conn.execute("ALTER TABLE ai_agent_sessions ADD COLUMN user_sid TEXT")
@@ -1191,7 +1449,7 @@ def _parent_name(conn, s) -> str:
 
 
 SID_TABLES = ("ai_agent_sessions", "ai_agent_steps", "ai_agent_file_versions",
-              "ai_agent_processes", "ai_agent_settings")
+              "ai_agent_processes", "ai_agent_settings", "ai_agent_memory", "ai_agent_automations")
 
 
 def sid_map_from_profile_list(profiles) -> Dict[str, str]:
@@ -1490,9 +1748,611 @@ def _loose_step(agent, user, session_id, step_id, ts, role, kind, source, **kw):
     st.update(kw)
     return st
 
+# ------------------------------------------------- what the agents remember
+def _memory_version(agent, user, scope, kind, path, data, limit, keep, **kw) -> dict:
+    """One ai_agent_memory row from a file version's bytes."""
+    text = _memory.decode(data)
+    masked, found = secrets_in(text)
+    masked = masked or ""
+    # The cap is the masked text's: what is stored, and what the trailer counts.
+    if limit and limit > 0 and len(masked) > limit:
+        kept = masked[:limit]
+        content = kept + "\n[... %d more characters not kept]" % (len(masked) - limit)
+        cut = 1
+    else:
+        kept = content = masked
+        cut = 0
+    meta = _memory.frontmatter(text)
+    heads = [mask_secrets(h) for h in _memory.headings(text)]
+    row = {"agent": agent, "user_name": user, "scope": scope, "kind": kind,
+           "name": mask_secrets(meta.get("name") or "") or os.path.basename(path),
+           "description": mask_secrets(meta.get("description") or ""), "path": path,
+           "version": None, "is_current": 0, "version_source": "", "saved_at": "",
+           "session_id": "", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+           "created": "", "modified": "", "line_count": _memory.line_count(text),
+           "headings": json.dumps(heads, ensure_ascii=False), "heading_count": len(heads),
+           "content": content, "content_length": len(text), "content_cut": cut,
+           "secret_kinds": _kinds(found),
+           "secrets": json.dumps(_kept_secrets("content", kept, found), ensure_ascii=False)
+           if keep and found else ""}
+    row.update(kw)
+    return row
 
-def parse_users_root(users_root, db_path, progress=None, sid_map=None) -> dict:
-    """Parse every profile under a Users folder (live C:\\Users, or one from an image)."""
+
+def _store_memory_file(conn, rows, tally, keep):
+    """Every version of one file: those stored before and those read now.
+    Versions count in time order and the file on disk is the highest; a
+    version already stored keeps its row (only its number and is_current
+    move), so a re-parse adds only what is new."""
+    if not rows:
+        return
+    current = rows[-1]
+    agent, user, path = current["agent"], current["user_name"], current["path"]
+    stored = conn.execute(
+        "SELECT rowid, sha256, saved_at, modified, version, version_source FROM ai_agent_memory "
+        "WHERE agent = ? AND user_name = ? AND path = ?", (agent, user, path)).fetchall()
+    by_sha = {}
+    for rowid, sha, saved_at, modified, version, source in stored:
+        by_sha[sha] = {"rowid": rowid, "when": saved_at or modified or "", "order": version or 0,
+                       "row": None}
+        # The file on disk now holds what an earlier copy held: that row is
+        # the file on disk, with its time (a copy's time would date it wrong).
+        if sha == current["sha256"] and source != "disk":
+            conn.execute("UPDATE ai_agent_memory SET version_source = 'disk', session_id = '', "
+                         "saved_at = '', created = ?, modified = ? WHERE rowid = ?",
+                         (current["created"], current["modified"], rowid))
+    # The file on disk first, then the copies oldest first: a copy equal to
+    # the file on disk, or to an older copy, is the same version.
+    copies = sorted(rows[:-1], key=lambda r: r["saved_at"] or r["modified"] or "")
+    for r in [current] + copies:
+        e = by_sha.get(r["sha256"])
+        if e is None:
+            by_sha[r["sha256"]] = {"rowid": None, "when": r["saved_at"] or r["modified"] or "",
+                                   "order": 1 << 30, "row": r}
+        elif e["rowid"] is not None and keep and r["secrets"]:
+            conn.execute("UPDATE ai_agent_memory SET secrets = ? WHERE rowid = ?",
+                         (r["secrets"], e["rowid"]))
+    earlier = sorted((k for k in by_sha if k != current["sha256"]),
+                     key=lambda k: (by_sha[k]["when"], by_sha[k]["order"]))
+    ordered = earlier + [current["sha256"]]
+    new = []
+    for n, sha in enumerate(ordered, 1):
+        e = by_sha[sha]
+        is_current = 1 if sha == current["sha256"] else 0
+        if e["rowid"] is not None:
+            conn.execute("UPDATE ai_agent_memory SET version = ?, is_current = ? WHERE rowid = ?",
+                         (n, is_current, e["rowid"]))
+        else:
+            e["row"].update(version=n, is_current=is_current)
+            new.append(e["row"])
+    return new
+
+
+# The evidence's own system volume: an offline parse reads C:\\rest of a
+# transcript as <windows_root>\\rest, and no other volume.
+EVIDENCE_VOLUME = "C:"
+
+
+def _evidence_path(path, windows_root, live=False) -> str:
+    """Where a path a transcript names lies in the evidence, or ''.
+
+    A transcript names a folder by its path on the machine it came from. Live,
+    that is the path itself, on any of the machine's volumes. Offline (an image
+    or a collected tree under windows_root), C:\\x is read as
+    <windows_root>\\x and never at C:\\x itself: that is the analyst's own
+    disk, and reading it would put this machine's files into the evidence. A
+    path on another volume (D:\\x) is not in the evidence and is never read."""
+    try:
+        full = os.path.abspath(path)
+    except (TypeError, ValueError):
+        return ""
+    if live:
+        return full
+    root = os.path.normcase(os.path.abspath(windows_root or "")).rstrip("\\/") + os.sep
+    if os.path.normcase(full).startswith(root):
+        return full
+    if os.path.splitdrive(str(path))[0].upper() != EVIDENCE_VOLUME:
+        return ""
+    return _memory.on_root(path, windows_root)
+
+
+def _project_dirs(conn, profile, user, windows_root, live=False):
+    """The project folders the sessions name, wherever they lie in the
+    evidence (_evidence_path): inside the profile or outside it."""
+    out = []
+    for (proj,) in conn.execute("SELECT DISTINCT project_path FROM ai_agent_sessions WHERE "
+                                "user_name = ? AND COALESCE(project_path, '') != ''", (user,)):
+        full = _evidence_path(proj, windows_root, live)
+        if full and os.path.isdir(full) and full not in out:
+            out.append(full)
+    return out
+
+
+def _named_in_steps(conn, profile, user, windows_root, live=False):
+    """Instruction files the steps read or wrote in a subfolder (CLAUDE.md ...)."""
+    out = []
+    for (target,) in conn.execute(
+            "SELECT DISTINCT target FROM ai_agent_steps WHERE user_name = ? AND kind IN "
+            "('file_read', 'file_write', 'file_edit') AND (lower(target) LIKE '%.md')", (user,)):
+        named = _memory.named_file(target)
+        if not named:
+            continue
+        full = _evidence_path(target, windows_root, live)
+        if full and os.path.isfile(full):
+            out.append((named[0], named[1], full))
+    return out
+
+
+def _history_copies(conn, agent, user, windows_root, live=False):
+    """{normcased file path: [(session, saved_at, backup)]} from file-history,
+    keyed by where the file lies in the evidence (_evidence_path)."""
+    out = {}
+    for session, fpath, saved_at, backup in conn.execute(
+            "SELECT session_id, file_path, saved_at, backup_path FROM ai_agent_file_versions "
+            "WHERE agent = ? AND user_name = ? AND COALESCE(backup_path, '') != ''", (agent, user)):
+        where = _evidence_path(fpath or "", windows_root, live)
+        if where:
+            out.setdefault(os.path.normcase(where), []).append((session, saved_at or "", backup))
+    return out
+
+
+def _memory_rows_for(conn, found, limit, keep, tally, history):
+    """Store every found file's versions; returns the current rows."""
+    current_rows = []
+    pending = []
+    for agent, kind, path, user, scope in found:
+        if not _memory.is_memory_candidate(path):
+            continue
+        # Unchanged since the last parse (same size and time as its current
+        # row): nothing new to read - a re-parse of a real profile otherwise
+        # reads every file and its history again (9 s of 28 s on 518 files).
+        modified = _memory.mtime_ts(path)
+        try:
+            size_now = os.path.getsize(path)
+        except OSError:
+            continue
+        same = conn.execute(
+            "SELECT size, content_cut, secret_kinds, secrets FROM ai_agent_memory WHERE agent = ? AND "
+            "user_name = ? AND path = ? AND is_current = 1 AND modified = ? AND size = ?",
+            (agent, user, path, modified, size_now)).fetchone()
+        if same and (not keep or not same[2] or same[3]):
+            current_rows.append({"user_name": user, "size": same[0], "content_cut": same[1]})
+            continue
+        data = _memory.read_bytes(path)
+        if data is None:
+            continue
+        sha, size = _memory.sha256_of(path)
+        now = _memory_version(agent, user, scope, kind, path, data, limit, keep,
+                              version_source="disk", created=_memory.ctime_ts(path),
+                              modified=_memory.mtime_ts(path))
+        if sha:
+            now.update(sha256=sha, size=size)
+        rows = []
+        for session, saved_at, backup in history.get((agent, user), {}).get(
+                os.path.normcase(os.path.abspath(path)), []):
+            old = _memory.read_bytes(backup)
+            if old is None:
+                continue
+            rows.append(_memory_version(agent, user, scope, kind, path, old, limit, keep,
+                                        version_source="file-history", session_id=session,
+                                        saved_at=saved_at, modified=saved_at))
+        rows.append(now)
+        pending += _store_memory_file(conn, rows, tally, keep) or []
+        current_rows.append(now)
+    if pending:
+        insert_new(conn, "ai_agent_memory", MEMORY_COLUMNS,
+                   [[r.get(c) for c in MEMORY_COLUMNS] for r in pending], key_cols=MEMORY_KEY,
+                   tally=tally)
+    else:
+        tally.add("ai_agent_memory", 0, 0)
+    return current_rows
+
+
+def _store_memory(conn, profiles, windows_root, limit, keep, parsed_at, tally, live=False) -> dict:
+    """ai_agent_memory for every profile and the machine; returns
+    {profile folder: {"files", "bytes", "cut"}}."""
+    found, seen = [], set()
+
+    def add(agent, kind, path, user, scope):
+        key = os.path.normcase(os.path.abspath(path))
+        if key not in seen:
+            seen.add(key)
+            found.append((agent, kind, path, user, scope))
+
+    history = {}
+    for profile, user in profiles:
+        for agent, kind, path in _memory.user_files(profile):
+            add(agent, kind, path, user, "user")
+        for proj in _project_dirs(conn, profile, user, windows_root, live):
+            for agent, kind, path in _memory.project_files(proj):
+                add(agent, kind, path, user, "project")
+        for agent, kind, path in _named_in_steps(conn, profile, user, windows_root, live):
+            add(agent, kind, path, user, "project")
+        history[(CLAUDE_CODE, user)] = _history_copies(conn, CLAUDE_CODE, user, windows_root, live)
+    for agent, kind, path in _memory.enterprise_files(windows_root):
+        add(agent, kind, path, "", "enterprise")
+    current = _memory_rows_for(conn, found, limit, keep, tally, history)
+    conn.execute("UPDATE ai_agent_memory SET parsed_at = ? WHERE parsed_at IS NULL", (parsed_at,))
+    by_profile = {user: {"files": 0, "bytes": 0, "cut": 0} for _p, user in profiles}
+    for r in current:
+        if r["user_name"] in by_profile:
+            b = by_profile[r["user_name"]]
+            b["files"] += 1
+            b["bytes"] += int(r["size"] or 0)
+            b["cut"] += int(r["content_cut"] or 0)
+    return by_profile
+
+
+# ------------------------------------------------- what runs on its own
+_REGISTERS = re.compile(r"(?i)\bschtasks(?:\.exe)?\b.*?/create|register-scheduledtask|new-scheduledtask"
+                        r"|\breg(?:\.exe)?\s+add\b|new-itemproperty|set-itemproperty"
+                        r"|\bsc(?:\.exe)?\s+create\b|new-service")
+_WORKFLOW = re.compile(r"(?i)[\\/]\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$")
+
+
+class _Steps:
+    """What the steps say about an automation: the step that wrote its file,
+    the command that registered it, the sessions it started."""
+
+    def __init__(self, conn, windows_root, live=False):
+        self.writes = {}
+        for user, session, step, ts, target in conn.execute(
+                "SELECT user_name, session_id, step_id, ts, target FROM ai_agent_steps "
+                "WHERE kind IN ('file_write', 'file_edit') AND COALESCE(target, '') != ''"):
+            # keyed where the file lies in the evidence, as the automations' paths are
+            where = _evidence_path(target, windows_root, live)
+            if not where:
+                continue
+            key = os.path.normcase(where)
+            have = self.writes.get(key)
+            if have is None or (ts or "") < (have[2] or ""):
+                self.writes[key] = (session, step, ts, user)
+        self.registers = []
+        for user, session, step, ts, command in conn.execute(
+                "SELECT user_name, session_id, step_id, ts, command FROM ai_agent_steps "
+                "WHERE kind = 'command' AND (lower(command) LIKE '%schtasks%' OR lower(command) LIKE "
+                "'%scheduledtask%' OR lower(command) LIKE '%reg%add%' OR lower(command) LIKE "
+                "'%itemproperty%' OR lower(command) LIKE '%sc%create%' OR lower(command) LIKE "
+                "'%new-service%')"):
+            if command and _REGISTERS.search(command):
+                self.registers.append((ts or "", session, step, command))
+        self.registers.sort()
+        self.scheduled = {}
+        for user, session, origin, ts in conn.execute(
+                "SELECT user_name, session_id, origin, min(ts) FROM ai_agent_steps "
+                "WHERE origin LIKE 'scheduled task %' GROUP BY user_name, session_id, origin"):
+            self.scheduled.setdefault((user, origin[len("scheduled task "):]), []).append((ts or "", session))
+        self.crons = {}
+        for user, session, step, ts in conn.execute(
+                "SELECT user_name, session_id, step_id, ts FROM ai_agent_steps WHERE tool = 'CronCreate' "
+                "ORDER BY ts"):
+            self.crons.setdefault((user, session), step)
+        self.workflows = []
+        for user, session, step, ts, target in conn.execute(
+                "SELECT user_name, session_id, step_id, ts, target FROM ai_agent_steps "
+                "WHERE kind IN ('file_write', 'file_edit') AND lower(target) LIKE '%workflows%'"):
+            if target and _WORKFLOW.search(target):
+                self.workflows.append((user, session, step, ts, target))
+
+    def wrote(self, path):
+        try:
+            hit = self.writes.get(os.path.normcase(os.path.abspath(path)))
+        except (TypeError, ValueError):
+            hit = None
+        return (hit[0], hit[1]) if hit else ("", "")
+
+    def registered(self, name):
+        leaf = str(name or "").rstrip("\\").rsplit("\\", 1)[-1]
+        if not leaf:
+            return "", ""
+        rx = re.compile(r"(?i)(?<![\w-])" + re.escape(leaf) + r"(?![\w-])")
+        for _ts_, session, step, command in self.registers:
+            if rx.search(command):
+                return session, step
+        return "", ""
+
+    def caused(self, user, task_id):
+        return [s for _t, s in sorted(self.scheduled.get((user, task_id), []))]
+
+
+def _automation(agent, user, kind, name, trigger, action, keep, **kw) -> dict:
+    """One ai_agent_automations row; the action masked, its values kept only
+    under keep_secrets."""
+    masked, found = secrets_in(action or "")
+    row = {c: "" for c in AUTOMATION_COLUMNS}
+    row.update(agent=agent, user_name=user, kind=kind, name=name, trigger=trigger, matcher="",
+               action=masked or "", enabled=1, caused_sessions="[]", secret_kinds=_kinds(found),
+               secrets=json.dumps(_kept_secrets("action", masked or "", found), ensure_ascii=False)
+               if keep and found else "")
+    row.update(kw)
+    return row
+
+
+def _first_program(command) -> str:
+    try:
+        names = programs_of(command)
+    except Exception:
+        names = []
+    return names[0] if names else ""
+
+
+def _profile_automations(conn, profile, user, steps, keep, windows_root, live=False) -> List[dict]:
+    rows = []
+    projects = _project_dirs(conn, profile, user, windows_root, live)
+    for scope, path in _memory.settings_files(profile, projects):
+        j = _memory.read_json(path)
+        if not isinstance(j, dict):
+            continue
+        enabled = 0 if j.get("disableAllHooks") else 1
+        made = steps.wrote(path)
+        for event, matcher, command in _memory.hook_entries(j):
+            rows.append(_automation(CLAUDE_CODE, user, "hook", event, event, command, keep,
+                                    matcher=matcher, program=_first_program(command),
+                                    program_dir=_memory.program_folder(command), scope=scope,
+                                    path=path, enabled=enabled, modified=_memory.mtime_ts(path),
+                                    run_as=user, created_by_session=made[0], created_by_step=made[1]))
+    for plugin, path in _memory.plugin_hook_files(profile):
+        j = _memory.read_json(path)
+        for event, matcher, command in _memory.hook_entries(j):
+            rows.append(_automation(CLAUDE_CODE, user, "plugin", plugin, event, command, keep,
+                                    matcher=matcher, program=_first_program(command),
+                                    program_dir=_memory.program_folder(command), scope="user",
+                                    path=path, modified=_memory.mtime_ts(path), run_as=user,
+                                    evidence="plugin %s" % plugin))
+    for scope, path in _memory.scheduled_task_files(profile, projects):
+        j = _memory.read_json(path)
+        tasks = j.get("tasks") if isinstance(j, dict) else None
+        for t in tasks if isinstance(tasks, list) else []:
+            if not isinstance(t, dict) or not t.get("id"):
+                continue
+            tid = str(t["id"])
+            session = str(t.get("createdBySessionId") or "")
+            made = (session, steps.crons.get((user, session), "")) if session else steps.wrote(path)
+            rows.append(_automation(CLAUDE_CODE, user, "scheduled_task", tid, str(t.get("cron") or ""),
+                                    str(t.get("prompt") or ""), keep, program="claude", scope=scope,
+                                    path=path, created=_memory.epoch_ts(t.get("createdAt")),
+                                    modified=_memory.mtime_ts(path),
+                                    last_run=_memory.epoch_ts(t.get("lastFiredAt")), run_as=user,
+                                    created_by_session=made[0], created_by_step=made[1],
+                                    caused_sessions=json.dumps(steps.caused(user, tid))))
+    # MCP servers: what the settings rows already hold (command, arguments and
+    # the env variable NAMES - never a value), each one a thing that runs.
+    # Only those a configuration file defines (scope user / project): a Claude
+    # desktop session records each server's connection state ("connected"),
+    # once per session, which is no command (776 such rows on one machine).
+    for agent, scope, setting, value, source, modified in conn.execute(
+            "SELECT agent, scope, setting, value, source_path, source_modified FROM ai_agent_settings "
+            "WHERE user_name = ? AND setting LIKE 'mcp_server %' AND (scope = 'user' OR scope LIKE "
+            "'user %' OR scope LIKE 'project%')", (user,)).fetchall():
+        runs = re.sub(r"\s+\[env: [^\]]*\]$", "", value or "")
+        kinds = []
+        for k in re.findall(r"\[masked: ([^\]]+)\]", value or ""):
+            if k not in kinds:
+                kinds.append(k)
+        url = re.match(r"(?i)^https?://", runs)
+        row = _automation(agent, user, "mcp_server", setting[len("mcp_server "):], "on demand", "", keep,
+                          program="" if url else (_memory.program_name(runs) or _first_program(runs)),
+                          program_dir="" if url else _memory.program_folder(runs),
+                          scope="project" if str(scope).startswith("project") else "user",
+                          path=source, modified=modified or "", run_as=user,
+                          secret_kinds=", ".join(kinds))
+        row["action"] = value or ""
+        rows.append(row)
+    # CI workflow files an agent wrote
+    home = os.path.normcase(os.path.abspath(profile)) + os.sep
+    for wuser, session, step, ts, target in steps.workflows:
+        if wuser != user:
+            continue
+        full = os.path.abspath(target)
+        here = os.path.normcase(full).startswith(home) and os.path.isfile(full)
+        rows.append(_automation(_agent_of_session(conn, user, session), user, "ci_workflow",
+                                os.path.basename(target), _memory.workflow_trigger(full) if here else "",
+                                "", keep, scope="project", path=target, enabled=1 if here else 0,
+                                modified=_memory.mtime_ts(full) if here else "", run_as="",
+                                created_by_session=session, created_by_step=step))
+    return rows
+
+
+def _agent_of_session(conn, user, session) -> str:
+    row = conn.execute("SELECT agent FROM ai_agent_steps WHERE user_name = ? AND session_id = ? LIMIT 1",
+                       (user, session)).fetchone()
+    return row[0] if row else ""
+
+
+def _machine_automations(conn, users_root, windows_root, db_path, sid_map, steps, keep,
+                         live=False) -> List[dict]:
+    """Windows Scheduled Tasks, Run keys and services that start an AI CLI or a
+    script that does, and the enterprise hooks. A task's TaskCache entry is the
+    same task, never a second row. The Run keys, services and TaskCache come
+    from Regclaw's registry_data.db beside ai_agents.db; a live parse without
+    it (the Sentinel agent's order) reads them from the registry itself."""
+    rows = []
+    names = {}
+    for p in glob.glob(os.path.join(users_root, "*")):
+        if os.path.isdir(p):
+            names[os.path.basename(p).lower()] = os.path.basename(p)
+    registry_db = os.path.join(os.path.dirname(os.path.abspath(db_path)), "registry_data.db")
+    from_registry = live and not os.path.isfile(registry_db)
+    cache, run_keys, services = {}, [], []
+    if from_registry:
+        try:
+            cache = _memory.live_taskcache()
+        except Exception as e:
+            logger.info("AI agents: TaskCache not read: %s", e)
+        try:
+            run_keys = _memory.live_run_keys(sid_map)
+        except Exception as e:
+            logger.info("AI agents: Run keys not read: %s", e)
+        try:
+            services = _memory.live_services()
+        except Exception as e:
+            logger.info("AI agents: services not read: %s", e)
+    else:
+        for r in _memory.registry_rows(registry_db, "ScheduledTasks",
+                                       ["task_path", "command", "arguments", "last_run"]):
+            cache[str(r.get("task_path") or "").lower()] = r
+        run_keys = _memory.registry_rows(registry_db, "AutoStartPrograms",
+                                         ["location", "program_name", "command", "startup_state",
+                                          "last_written"])
+        services = _memory.registry_rows(registry_db, "SystemServices",
+                                         ["service_name", "image_path", "start_type"])
+    by_sid = {sid.lower(): names.get(folder.lower(), folder) for folder, sid in (sid_map or {}).items() if sid}
+    used = set()
+
+    def launches(command):
+        cli = _memory.ai_cli_of(command)
+        if cli:
+            return cli, ""
+        for script in _memory.scripts_in(command):
+            cli = _memory.script_cli(script, windows_root)
+            if cli:
+                return cli, script
+        return "", ""
+
+    for path in _memory.task_files(windows_root):
+        task = _memory.read_task(path)
+        if not task:
+            continue
+        name = _memory.task_name(path, windows_root, task["uri"])
+        for command, arguments in task["execs"]:
+            full = ("%s %s" % (command, arguments)).strip()
+            cli, script = launches(full)
+            if not cli:
+                continue
+            tc = cache.get(name.lower())
+            evidence = ["Tasks XML %s" % path]
+            if tc:
+                used.add(name.lower())
+                evidence.append("TaskCache %s%s" % (name, (" (last run %s)" % tc["last_run"])
+                                                    if tc.get("last_run") else ""))
+            if script:
+                evidence.append("script %s" % script)
+            made = steps.registered(name)
+            rows.append(_automation(
+                _memory.AI_CLIS[cli], "", "windows_task", name, task["trigger"], full, keep,
+                program=_first_program(command) or cli if script else cli,
+                program_dir=_memory.program_folder(command), scope="machine", path=path,
+                enabled=1 if task["enabled"] else 0, created=_memory.iso_ts(task["date"]),
+                modified=_memory.mtime_ts(path), last_run=(tc or {}).get("last_run") or "",
+                run_as=_memory.run_as_name(task["user"], sid_map, names), evidence="; ".join(evidence),
+                created_by_session=made[0], created_by_step=made[1]))
+            break
+    # A task Windows still knows (TaskCache) whose XML is gone
+    for key, tc in cache.items():
+        if key in used:
+            continue
+        full = ("%s %s" % (tc.get("command") or "", tc.get("arguments") or "")).strip()
+        cli, script = launches(full)
+        if not cli or any(r["kind"] == "windows_task" and r["name"].lower() == key for r in rows):
+            continue
+        name = str(tc.get("task_path") or "")
+        made = steps.registered(name)
+        rows.append(_automation(
+            _memory.AI_CLIS[cli], "", "windows_task", name, "", full, keep,
+            program=cli if not script else _first_program(tc.get("command") or "") or cli,
+            program_dir=_memory.program_folder(tc.get("command") or ""), scope="machine", path="TaskCache", last_run=tc.get("last_run") or "",
+            evidence="TaskCache %s (no Tasks XML)%s" % (name, ("; script %s" % script) if script else ""),
+            created_by_session=made[0], created_by_step=made[1]))
+    for r in run_keys:
+        location = str(r.get("location") or "")
+        low = location.lower()
+        if low.startswith("taskcache") or "run" not in low:
+            continue
+        cli, script = launches(r.get("command") or "")
+        if not cli:
+            continue
+        user = by_sid.get(str(r.get("sid") or "").lower(), "") or (
+            names.get(_memory.user_in_path(r.get("command"), names).lower(), "")
+            if low.startswith("hkcu") else "")
+        made = steps.registered(r.get("program_name"))
+        state = str(r.get("startup_state") or "").lower()
+        rows.append(_automation(
+            _memory.AI_CLIS[cli], user, "run_key", str(r.get("program_name") or ""), "logon",
+            r.get("command") or "", keep,
+            program=cli if not script else _first_program(r.get("command") or "") or cli,
+            program_dir=_memory.program_folder(r.get("command") or ""),
+            scope="user" if low.startswith("hkcu") else "machine", path=location,
+            enabled=0 if "disabled" in state else 1, modified=r.get("last_written") or "",
+            run_as=user, evidence="%s %s%s" % (location, r.get("program_name") or "",
+                                                ("; script %s" % script) if script else ""),
+            created_by_session=made[0], created_by_step=made[1]))
+    starts = {0: "at boot", 1: "at system start", 2: "at startup", 3: "on demand", 4: "disabled"}
+    for r in services:
+        cli, script = launches(r.get("image_path") or "")
+        if not cli:
+            continue
+        name = str(r.get("service_name") or "")
+        made = steps.registered(name)
+        try:
+            start = int(r.get("start_type"))
+        except (TypeError, ValueError):
+            start = None
+        rows.append(_automation(
+            _memory.AI_CLIS[cli], "", "service", name, starts.get(start, ""), r.get("image_path") or "",
+            keep, program=cli if not script else _first_program(r.get("image_path") or "") or cli,
+            program_dir=_memory.program_folder(r.get("image_path") or ""),
+            run_as=_memory.run_as_name(r.get("object_name"), sid_map, names) if r.get("object_name") else "",
+            scope="machine", path="Services", enabled=0 if start == 4 else 1,
+            evidence="Services %s%s" % (name, ("; script %s" % script) if script else ""),
+            created_by_session=made[0], created_by_step=made[1]))
+    managed = os.path.join(windows_root or "", "ProgramData", "ClaudeCode", "managed-settings.json")
+    if os.path.isfile(managed):
+        j = _memory.read_json(managed)
+        for event, matcher, command in _memory.hook_entries(j):
+            rows.append(_automation(CLAUDE_CODE, "", "hook", event, event, command, keep, matcher=matcher,
+                                    program=_first_program(command),
+                                    program_dir=_memory.program_folder(command), scope="machine", path=managed,
+                                    modified=_memory.mtime_ts(managed)))
+    return rows
+
+
+def _store_automations(conn, rows, parsed_at, keep, tally):
+    """New automations added; one already stored gets its state read now."""
+    for r in rows:
+        r["parsed_at"] = parsed_at
+    insert_new(conn, "ai_agent_automations", AUTOMATION_COLUMNS,
+               [[r.get(c) for c in AUTOMATION_COLUMNS] for r in rows], key_cols=AUTOMATION_KEY, tally=tally)
+    cols = list(_AUTOMATION_STATE) + (["secrets"] if keep else [])
+    where = " AND ".join("%s IS ?" % k for k in AUTOMATION_KEY)
+    conn.executemany("UPDATE ai_agent_automations SET %s WHERE %s"
+                     % (", ".join("%s = ?" % c for c in cols), where),
+                     [[r.get(c) for c in cols] + [r.get(k) for k in AUTOMATION_KEY] for r in rows])
+    if not rows:
+        tally.add("ai_agent_automations", 0, 0)
+
+
+def _remember_and_automate(conn, users_root, db_path, profiles, windows_root, sid_map, keep,
+                           parsed_at, tally, live=False) -> dict:
+    by_profile = _store_memory(conn, profiles, windows_root, _memory_chars(), keep, parsed_at, tally, live)
+    conn.commit()
+    steps = _Steps(conn, windows_root, live)
+    rows = []
+    for profile, user in profiles:
+        try:
+            rows += _profile_automations(conn, profile, user, steps, keep, windows_root, live)
+        except (OSError, ValueError) as e:
+            logger.warning("AI agents: automations in %s not read: %s", profile, e)
+    try:
+        rows += _machine_automations(conn, users_root, windows_root, db_path, sid_map, steps, keep, live)
+    except (OSError, ValueError) as e:
+        logger.warning("AI agents: Windows automations not read: %s", e)
+    _store_automations(conn, rows, parsed_at, keep, tally)
+    conn.commit()
+    return by_profile
+
+
+def parse_users_root(users_root, db_path, progress=None, sid_map=None, windows_root=None,
+                     keep_secrets=False, live=False) -> dict:
+    """Parse every profile under a Users folder (live C:\\Users, or one from an image).
+
+    windows_root holds Windows\\ and ProgramData\\ (by default the parent of
+    users_root). keep_secrets keeps the values the mask replaced beside the
+    masked text (the Sentinel agent's parse; the desktop leaves it off). live is
+    the running machine's own parse: the projects the sessions name are read
+    wherever they are, and with no registry_data.db beside the database the
+    Run keys, services and TaskCache are read from the registry itself."""
+    if windows_root is None:
+        windows_root = os.path.dirname(os.path.abspath(users_root).rstrip("\\/"))
     limit = _result_chars()
     tally = Tally()
     upgrade = False
@@ -1511,11 +2371,14 @@ def parse_users_root(users_root, db_path, progress=None, sid_map=None) -> dict:
     conn = _open(db_path)
     parsed_at = get_current_forensic_timestamp()
     files = skipped = errors = 0
+    profiles = []
+    memory_by_profile = {}
     try:
         for profile in sorted(glob.glob(os.path.join(users_root, "*"))):
             if not os.path.isdir(profile):
                 continue
             user = os.path.basename(profile)
+            profiles.append((profile, user))
             try:
                 sources = profile_sources(profile)
             except OSError as e:
@@ -1576,6 +2439,12 @@ def parse_users_root(users_root, db_path, progress=None, sid_map=None) -> dict:
                 errors += 1
                 logger.warning("AI agents: other agents' records in %s not read: %s", profile, e)
         _name_and_link(conn)
+        try:
+            memory_by_profile = _remember_and_automate(conn, users_root, db_path, profiles, windows_root,
+                                                       sid_map, keep_secrets, parsed_at, tally, live)
+        except (OSError, MemoryError, sqlite3.Error) as e:
+            errors += 1
+            logger.warning("AI agents: memory and automations not read: %s", e)
         _fill_sids(conn, sid_map)
         conn.execute("PRAGMA user_version = %d" % DERIVE_VERSION)
         conn.commit()
@@ -1586,11 +2455,17 @@ def parse_users_root(users_root, db_path, progress=None, sid_map=None) -> dict:
         print("[OK] AI agents: %d saved file version(s) copied into the case%s"
               % (copied, (", %d failed" % failed) if failed else ""))
     print("[OK] AI agents: %d session file(s) read, %d unchanged since the last parse" % (files, skipped))
+    print("[OK] AI agents: %d instruction and memory file(s) in %d profile(s)%s" % (
+        sum(v["files"] for v in memory_by_profile.values()), len(memory_by_profile),
+        (", %d cut at ai_agents_memory_chars" % sum(v["cut"] for v in memory_by_profile.values()))
+        if any(v["cut"] for v in memory_by_profile.values()) else ""))
     return tally.as_result(primary="ai_agent_steps", success=True, output_path=db_path,
-                           files=files, unchanged_files=skipped, errors=errors)
+                           files=files, unchanged_files=skipped, errors=errors,
+                           memory_by_profile=memory_by_profile)
 
 
-def parse_ai_agent_data(case_artifacts_dir, windows_partition="C:", users_root=None) -> dict:
+def parse_ai_agent_data(case_artifacts_dir, windows_partition="C:", users_root=None,
+                        keep_secrets=False) -> dict:
     """The live parse: every profile under <partition>\\Users into ai_agents.db."""
     root = users_root or os.path.join((windows_partition or "C:").rstrip("\\/") + "\\", "Users")
     if not os.path.isdir(root):
@@ -1609,7 +2484,8 @@ def parse_ai_agent_data(case_artifacts_dir, windows_partition="C:", users_root=N
             sid_map = sid_map_from_profile_list(_profile_list_live())
         except Exception as exc:
             logger.info("AI agents: no SIDs for the profiles (%s)", exc)
-    return parse_users_root(root, db_path, progress=lambda m: print(m, end=""), sid_map=sid_map)
+    return parse_users_root(root, db_path, progress=lambda m: print(m, end=""), sid_map=sid_map,
+                            keep_secrets=keep_secrets, live=users_root is None)
 
 
 if __name__ == "__main__":  # pragma: no cover - manual run

@@ -41,7 +41,9 @@ attributes stored in extension records are merged into its base record.
   $STANDARD_INFORMATION times (user-settable - the timestomp target).
 - `mft_file_names`: every $FILE_NAME of the record (`namespace` 0 POSIX, 1 Win32,
   2 DOS 8.3, 3 Win32+DOS), with its own four times and `parent_record` /
-  `parent_sequence`.
+  `parent_sequence`, and `mft_sequence_number`: the sequence of the record that held the
+  name. A reused record keeps its earlier occupants' names beside its own; the current names
+  are the rows whose `mft_sequence_number` equals the record's in `mft_records`.
 
 ## Database Schema
 Database `mft_claw_analysis.db`: `mft_records`, `mft_standard_info`,
@@ -55,6 +57,26 @@ Database `mft_claw_analysis.db`: `mft_records`, `mft_standard_info`,
 the $FILE_NAME times (`created`, `modified`, `accessed`, `mft_modified`), written
 by the kernel - $SI creation later than $FN creation is the classic timestomp
 signature. A $SI time of 1601 is a zero FILETIME, not a date.
+
+## Who owns a file: $Secure (`ntfs_secure_owners`)
+Every record's $STANDARD_INFORMATION holds a `security_id` (`mft_standard_info.security_id`). The
+descriptor it names is kept once per volume in the `$Secure` metafile (record 9): the `$SDS` stream
+holds the descriptors, the `$SII` index finds one by id. Each parse reads it and stores ONE row per
+security_id in `ntfs_secure_owners` (`volume_letter`, `security_id`, `owner_sid`, `owner_name`,
+`sds_offset`, `source` = `$SII` live or `$SDS scan` from a collected copy). Every descriptor's hash
+is checked; an id that does not check out is left out, never guessed.
+- The owner is who OWNS the file (usually the account that created it, or SYSTEM /
+  Administrators / TrustedInstaller for Windows' files) - not who last read or changed it.
+- `owner_name` is filled for well-known SIDs, and on a live parse from the machine's own accounts;
+  otherwise resolve `owner_sid` through the case's user accounts.
+- Offline: read only when the volume's `$Secure_$SDS` was collected beside the `$MFT`. Crow-Claw
+  collects it with every `$MFT` (raw, after the `$MFT`, named as KAPE names it); the image and
+  folder imports file it beside its `$MFT`. It is used only when it is that volume's: its size is
+  the size the `$MFT`'s record 9 records for `$SDS`, and it holds the security ids the records use.
+  Otherwise (missing, another volume's, or older than the `$MFT`) the table stays empty and the
+  parse says why - never another volume's owners. Every record still has its `security_id`.
+- A record's history rows (earlier occupants) keep their own security_id; match the current file
+  on `mft_records.mft_sequence_number`.
 
 ## NTFS integrity checks and the delta parse
 Every MFT parse (live or from a collected $MFT) digests each record and runs the integrity
@@ -101,6 +123,11 @@ How to weigh the rules:
 - **NTFS integrity findings, most serious first (`mft_claw_analysis.db`):**
   ```sql
   SELECT severity, rule, check_name, record_number, file_name, detail, evidence FROM ntfs_integrity_findings ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, rule LIMIT 50;
+  ```
+
+- **Files and their owners (`mft_claw_analysis.db`):**
+  ```sql
+  SELECT r.file_name, o.owner_sid, o.owner_name FROM mft_records r JOIN mft_standard_info s ON s.record_number = r.record_number AND s.volume_letter = r.volume_letter JOIN ntfs_secure_owners o ON o.volume_letter = s.volume_letter AND o.security_id = s.security_id WHERE r.in_use = 1 AND o.owner_sid LIKE 'S-1-5-21-%' LIMIT 50;
   ```
 
 - **Timestomp judged in ticks (`mft_claw_analysis.db`):**

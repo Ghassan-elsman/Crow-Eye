@@ -1,6 +1,7 @@
 """Site categories for the browser rules - data in uba/config/site_categories.json.
 
-``categorize(host)``  -> category key ("file_sharing", "paste", ...) or None
+``categorize(host)``  -> category key ("file_sharing", "paste", ...) or None;
+                         own=True names a part ("throwaway_hosting") over its parent
 ``search_term(url)``  -> (engine name, the words searched) or None
 ``is_raw_ip(host)``   -> a literal IPv4/IPv6 address instead of a name
 ``validate(data)``    -> list of problems in a categories file (empty = fine)
@@ -83,8 +84,23 @@ def _under(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
-def categorize(url_or_host: str) -> Optional[str]:
-    """The category of a URL or host, or None."""
+def parent_of(cat: str) -> Optional[str]:
+    """The category a part belongs to ('throwaway_hosting' -> 'file_sharing');
+    the category itself when it has no parent."""
+    spec = (load().get("categories") or {}).get(cat) or {}
+    return spec.get("parent") or cat
+
+
+def categorize(url_or_host: str, own: bool = False) -> Optional[str]:
+    """The category of a URL or host, or None. A category with a 'parent'
+    is a part of it: UBA's rules read the parent (throwaway hosts are
+    file-sharing sites), ``own=True`` the part itself (round CE48-5: the
+    first-seen origin tells a throwaway host from mainstream storage)."""
+    found = _categorize(url_or_host)
+    return found if own or found is None else parent_of(found)
+
+
+def _categorize(url_or_host: str) -> Optional[str]:
     host, path = _split(url_or_host)
     if not host:
         return None
@@ -183,6 +199,10 @@ def validate(data: dict) -> List[str]:
             if low in seen:
                 problems.append("%r listed in both %s and %s" % (low, seen[low], cat))
             seen[low] = cat
+        parent = spec.get("parent")
+        if parent is not None and (parent == cat or parent not in data["categories"]
+                                   or data["categories"][parent].get("parent")):
+            problems.append("%s: parent %r is not a category of its own" % (cat, parent))
     for eng in data.get("search_engines") or []:
         if not eng.get("host") or not eng.get("params"):
             problems.append("search engine without host or params: %r" % eng)

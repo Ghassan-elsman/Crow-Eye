@@ -295,7 +295,9 @@ class _PreviewWorker(QtCore.QThread):
         try:
             result = declarative.preview_table_rule(self.artifacts_dir, self.rule)
         except Exception as e:                  # pragma: no cover - reported, not raised
-            logger.exception("UBA: rule preview failed")
+            # the type only, no traceback: its text can quote a person's path
+            # (round UBA-R3, revision 11, L-A); the dialog keeps the message
+            logger.warning("UBA: rule preview failed (%s)", type(e).__name__)
             result = {"ok": False, "problems": ["The test failed: %s" % e], "events": [], "count": 0}
         self.done.emit(result)
 
@@ -702,7 +704,9 @@ class BehaviourRuleDialog(QtWidgets.QDialog):
                     conn.close()
                 self.table_combo.addItems(names)
             except Exception as e:
-                logger.warning("UBA: cannot list tables of %s: %s", entry.get("path"), e)
+                # never the database's path, which can carry a person's name,
+                # nor the error's text (round UBA-R3, revision 11, L-A)
+                logger.warning("UBA: cannot list the tables of a database (%s)", type(e).__name__)
         self.table_combo.blockSignals(False)
         self._table_changed()
 
@@ -724,7 +728,7 @@ class BehaviourRuleDialog(QtWidgets.QDialog):
                 finally:
                     conn.close()
             except Exception as e:
-                logger.warning("UBA: cannot read columns of %s: %s", table, e)
+                logger.warning("UBA: cannot read a table's columns (%s)", type(e).__name__)
             self._columns_cache[key] = (cols, count)
         return self._columns_cache[key][0]
 
@@ -918,7 +922,7 @@ class BehaviourRuleDialog(QtWidgets.QDialog):
                 self.store = store
                 self._store_built = (meta or {}).get("built_at_utc")
             except Exception as e:
-                logger.debug("UBA: no stored analysis for the rule editor: %s", e)
+                logger.debug("UBA: no stored analysis for the rule editor (%s)", type(e).__name__)
         return self.store
 
     # ------------------------------------------------------------- load/save

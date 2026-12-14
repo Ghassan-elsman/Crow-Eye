@@ -10,6 +10,7 @@ This script:
 """
 
 import os
+import socket
 import sys
 import sqlite3
 import subprocess
@@ -229,6 +230,11 @@ CORRELATED_COLUMNS = [
     'usn_security_id',
     'has_mft_record', 'has_usn_event', 'correlation_confidence',
     'filename_change_timeline', 'namespace_evolution',
+    # Every field of the journal row is on its join row, so the joined row
+    # loses nothing of the journal's (Sentinel keeps a joined event once, in
+    # the join): which journal it came from (a journal deleted and made again
+    # is an anti-forensics sign), its record's version and length.
+    'usn_journal_id', 'usn_major_version', 'usn_record_length',
 ]
 
 CORRELATED_INSERT = "INSERT OR IGNORE INTO mft_usn_correlated (%s) VALUES (%s)" % (
@@ -802,6 +808,11 @@ class MFTUSNCorrelator:
             usn_frn TEXT,
             usn_parent_frn TEXT,
             usn_security_id INTEGER,
+            -- The rest of the journal row: its journal's id, its record's
+            -- major version and length. NULL where the journal did not say.
+            usn_journal_id INTEGER,
+            usn_major_version INTEGER,
+            usn_record_length INTEGER,
 
             -- Correlation & Analysis Fields
             has_mft_record INTEGER,
@@ -822,7 +833,8 @@ class MFTUSNCorrelator:
         """)
     
     # The journal columns the correlator reads, in the order its rows carry
-    # them (and the order the journal store's c0..c10 hold them).
+    # them (and the order the journal store's c0..c12 hold them). A journal
+    # database without one of them (an older parser's) reads it as NULL.
     USN_COLUMNS = [
         "frn",             # File Reference Number
         "parent_frn",      # Parent File Reference Number
@@ -835,6 +847,8 @@ class MFTUSNCorrelator:
         "filename",        # Filename
         "record_length",   # Record length
         "volume_letter",   # An MFT record number is unique per volume only
+        "major_version",   # The record's major version (2 or 3)
+        "usn_journal_id",  # The journal's id: a new one is a journal made again
     ]
 
     # MFT records correlated per round trip to the journal store, and the most
@@ -873,8 +887,8 @@ class MFTUSNCorrelator:
     # spills to an anonymous file in the TEMP folder, opened delete-on-close,
     # so nothing is left behind even by a run that is killed - and TEMP is
     # where a host expects working copies: a Sentinel agent points a parser
-    # child's TEMP at a folder of its own and shreds it after every run
-    # (decision 26). TEMP tables, too, because Sentinel's schema gate reads
+    # child's TEMP at a folder of its own and shreds it after every run.
+    # TEMP tables, too, because a schema reader reads
     # this source and models every table a parser creates; these hold no
     # evidence of their own and are gone when the correlation ends.
     # Untyped columns, so every value comes back exactly as the journal
@@ -914,7 +928,9 @@ class MFTUSNCorrelator:
             jcols, ", ".join("?" * (len(cols) + 3)))
         frn_i, vol_i = cols.index("frn"), cols.index("volume_letter")
         cur = usn_conn.cursor()
-        cur.execute(f"SELECT {', '.join(cols)} FROM journal_events ORDER BY usn")
+        have = set(r[1] for r in cur.execute("PRAGMA table_info(journal_events)"))
+        picks = ", ".join(c if c in have else "NULL" for c in cols)
+        cur.execute(f"SELECT {picks} FROM journal_events ORDER BY usn")
         total = 0
         no_key = (None, None, None)
         while True:
@@ -1347,6 +1363,13 @@ class MFTUSNCorrelator:
         i_attrs, i_name = cols.index('file_attributes'), cols.index('filename')
         i_frn, i_pfrn = cols.index('frn'), cols.index('parent_frn')
         i_sid = cols.index('security_id')
+        # The rest of the journal row, at the end of every correlated row
+        # (CORRELATED_COLUMNS): journal id, major version, record length.
+        i_jid, i_major = cols.index('usn_journal_id'), cols.index('major_version')
+        i_len = cols.index('record_length')
+
+        def journal_rest(event):
+            return (event[i_jid], event[i_major], event[i_len])
 
         # 1. The parent map. Keyed by (volume, record) - see the note on VOL.
         print(f"\n{COLOR_INFO}Retrieving MFT data...{COLOR_RESET}")
@@ -1449,7 +1472,8 @@ class MFTUSNCorrelator:
                 first = next(stream, None)
                 if first is None:
                     # No journal event: one row for the MFT record alone.
-                    yield mft_part + (None,) * 9 + (1, 0, 'MEDIUM', None, other_names)
+                    yield mft_part + (None,) * 9 + (1, 0, 'MEDIUM', None, other_names) + \
+                        (None, None, None)
                     continue
                 matched.append(first[0])
                 matched_with_usn += 1
@@ -1475,7 +1499,7 @@ class MFTUSNCorrelator:
                         'HIGH',
                         None,  # filename_change_timeline - the renames, filled below
                         other_names,  # namespace_evolution - the record's other names
-                    )
+                    ) + journal_rest(usn_event)
             if matched and jdb is not None:
                 jdb.executemany("UPDATE keys SET matched = 1 "
                                 "WHERE k_rec IS ? AND k_vol IS ? AND k_seq IS ?",
@@ -1581,7 +1605,7 @@ class MFTUSNCorrelator:
                         1,   # has_usn_event
                         'JOURNAL_ONLY',
                         None, None
-                    ))
+                    ) + journal_rest(usn_event))
                     orphan_count += 1
                     if len(insert_batch) >= batch_size:
                         corr_cursor.executemany(CORRELATED_INSERT, insert_batch)
@@ -1780,7 +1804,7 @@ class MFTUSNCorrelator:
             "WHERE has_mft_record = 1 AND " + timestomp_sql('si_created_after_fn_created'),
             # The USN strip and the overview group events by day and reason:
             # covering, so the reason is read from the index, not 3.8 M rows
-            # (2.6 s -> 0.5 s on case 7.10.2026).
+            # (2.6 s -> 0.5 s on a large test case).
             "CREATE INDEX IF NOT EXISTS idx_corr_usn_reason ON mft_usn_correlated"
             "(has_usn_event, usn_timestamp, usn_reason)",
             # Files with alternate data streams: a few thousand rows, which the
@@ -2069,6 +2093,145 @@ class MFTUSNCorrelator:
             except sqlite3.Error:
                 return False
         return _rows(self.mft_db, "mft_records"), _rows(self.usn_db, "journal_events")
+
+    def has_file_owners(self):
+        """True when the MFT database holds File Owners rows (ntfs_secure_owners,
+        the volume's $Secure). A case parsed before 0.15.2 has MFT rows and no
+        owners: its MFT has to be read once more to add them."""
+        if not os.path.exists(self.mft_db):
+            return False
+        try:
+            conn = sqlite3.connect(self.mft_db)
+            try:
+                return conn.execute(
+                    "SELECT 1 FROM ntfs_secure_owners LIMIT 1").fetchone() is not None
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return False
+
+    def file_owners_refusal(self):
+        """Why this computer's MFT must not be read into this case for its File
+        Owners, in words - or None when the case was collected here.
+
+        The case's computer is the one its live runs ran on: the custody
+        ledger's "run started" lines of a live parse or a Crow-Claw live
+        collection (utils.custody.live_run_hosts). Owners may come from this
+        computer's MFT only when every one of those is this computer
+        (socket.gethostname(), without regard to case). A case collected
+        elsewhere, live runs on two computers, or no recorded live run at all
+        (a case from before the ledger, a ledger removed) is refused: reading
+        this MFT would put another computer's files into its evidence. So is a
+        case whose ledger fails its own check (utils.custody.verify_ledger):
+        what it says about the computer cannot be trusted."""
+        here = socket.gethostname()
+        try:
+            from utils import custody
+            if custody.collected_on_this_computer(self.case_directory):
+                return None
+            check = custody.verify_ledger(self.case_directory)
+            hosts = custody.live_run_hosts(self.case_directory)
+        except Exception:
+            check, hosts = {"ok": True}, []
+        if not check.get("ok"):
+            problems = check.get("problems") or []
+            return ("File owners were not added: this case's custody record (its ledger) "
+                    "fails its check%s, so where the case was collected cannot be trusted, "
+                    "and this computer's (%s) MFT is not read into it."
+                    % (" (%s)" % problems[0].rstrip(".") if problems else "", here))
+        if not hosts:
+            return ("File owners were not added: this case does not record which computer it "
+                    "was collected on (its custody ledger holds no live parse or live "
+                    "collection run), so this computer's (%s) MFT is not read into it." % here)
+        named = [h or "a computer the ledger does not name" for h in hosts]
+        if len(named) == 1:
+            return ("File owners were not added: this case was collected on %s, not on this "
+                    "computer (%s). Reading this computer's MFT would put its files and owners "
+                    "into another computer's evidence." % (named[0], here))
+        return ("File owners were not added: this case's live runs were recorded on more than "
+                "one computer (%s), and this computer is %s. Reading this computer's MFT would "
+                "mix its files and owners into evidence from another computer."
+                % (", ".join(named), here))
+
+    def _file_owner_attempts(self):
+        """The "file owners attempt" lines of the case's custody ledger."""
+        try:
+            from utils import custody
+            entries = custody.read_ledger(self.case_directory)
+        except Exception:
+            return []
+        return [e for e in entries if e.get("event") == "file owners attempt"]
+
+    def add_file_owners(self):
+        """Parse this computer's MFT once more so a live case collected on this
+        computer gains its File Owners; the USN journal is not parsed again. A
+        re-parse adds only new rows.
+
+        Refused, in words, for a case collected elsewhere (file_owners_refusal).
+        Every attempt is recorded in the case's custody ledger with whether
+        the parse ran (parse_ok), whether it wrote owners, and the two things
+        that decide whether $Secure can be read here: elevation and the
+        Crow-Eye version (utils.custody._is_admin / _tool_version, as every
+        custody record stores them). Only an attempt whose parse RAN and wrote
+        no owners blocks a repeat: the MFT is read again only when elevation
+        or the version differs from every such attempt - not because time
+        passed, a window was opened or the case was copied. A parse that
+        failed (an exception, a full disk, a locked database) never reached
+        $Secure, so it never blocks the next click. Returns run_parsers()'s
+        result, or False when nothing was parsed."""
+        kept = " The MFT and USN rows the case holds are correlated as they are."
+        refusal = self.file_owners_refusal()
+        if refusal:
+            self._notify(status="File owners not added: the case was not collected here",
+                         log=refusal + kept)
+            return False
+        try:
+            from utils import custody
+            elevated, version = custody._is_admin(), custody._tool_version()
+        except Exception:
+            custody, elevated, version = None, None, None
+        for entry in self._file_owner_attempts():
+            f = entry.get("fields") or {}
+            if not f.get("parse_ok") or f.get("owners_written") \
+                    or f.get("elevated") != elevated or f.get("tool_version") != version:
+                continue
+            retry = ("Run Crow-Eye as administrator (or a newer version) to try once more."
+                     if not elevated else
+                     "A newer Crow-Eye version will try once more.")
+            self._notify(
+                status="File owners not added: already tried, nothing has changed",
+                log="File owners were not added: this computer's MFT was already read for them "
+                    "(%s, Crow-Eye %s, %s) and no owners could be read from $Secure. Nothing "
+                    "that decides it has changed since, so the MFT is not read again. %s%s"
+                    % (entry.get("utc") or "an earlier attempt", version,
+                       "elevated" if elevated else "not elevated", retry, kept))
+            return False
+        self._notify(
+            status="Adding file owners: reading this computer's MFT once more...",
+            log="This case's MFT was parsed before File Owners were recorded. Crow-Eye is "
+                "reading this computer's MFT once more to add the owner of every file "
+                "($Secure). Rows the case holds are kept; the USN journal is not "
+                "parsed again.")
+        ok = self.run_parsers(run_mft=True, run_usn=False)
+        written = bool(ok) and self.has_file_owners()
+        if custody is not None:
+            custody.ledger(self.case_directory, "file owners attempt", elevated=elevated,
+                           tool_version=version, parse_ok=bool(ok), owners_written=written)
+        if not ok:
+            self._notify(
+                status="File owners could not be added: the MFT parse failed",
+                log="File owners were not added: the MFT parse failed before it finished, so "
+                    "$Secure was not reached. The MFT and USN rows the case holds are "
+                    "correlated as they are. The next click tries the parse again.")
+        elif not written:
+            self._notify(
+                status="File owners could not be added: $Secure gave none",
+                log="The MFT was read again, but $Secure gave no file owners. The MFT and "
+                    "USN rows the case holds are correlated as they are. The MFT is read "
+                    "again for them only %s."
+                    % ("when Crow-Eye runs as administrator or in a newer version"
+                       if not elevated else "by a newer Crow-Eye version"))
+        return ok
 
     def correlate_existing(self):
         """Correlate the MFT and USN databases ALREADY parsed - never a parser.

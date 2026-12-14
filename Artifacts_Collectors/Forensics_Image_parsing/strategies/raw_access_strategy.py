@@ -2,7 +2,8 @@
 Raw/DD Access Strategy Implementation
 
 This module implements the RawAccessStrategy for accessing Raw/DD (bit-for-bit)
-disk images using the dissect ecosystem for file system access.
+disk images: one file, or split pieces read as one disk by Crow-Eye's own code
+(disk_streams.ConcatStream).
 """
 
 import logging as _logging_mod
@@ -11,13 +12,16 @@ import os
 import time
 from typing import List, Optional, Union
 
-# Optional imports - gracefully handle missing dependencies
+# The container is read by the libyal library for its format (LGPL-3.0) or Crow-Eye's own
+# code, not by the AGPL dissect.target. disk_streams raises in words naming
+# the image when it cannot open or read it.
 try:
-    from dissect.target.container import open as open_container
-    DISSECT_AVAILABLE = True
-except ImportError:
-    DISSECT_AVAILABLE = False
-    _log.warning("Warning: dissect not available - Raw/DD file system access will be limited")
+    if __package__ or "." in __name__:
+        from ..disk_streams import open_raw
+    else:
+        from disk_streams import open_raw
+except (ImportError, ValueError):
+    from disk_streams import open_raw
 
 # Handle both relative and absolute imports
 try:
@@ -48,11 +52,10 @@ except (ImportError, ValueError):
 
 class RawAccessStrategy(FileAccessStrategy):
     """
-    Strategy for accessing Raw/DD (bit-for-bit) disk images using dissect.
+    Strategy for accessing Raw/DD (bit-for-bit) disk images.
     
     Raw/DD images are uncompressed, unencrypted bit-for-bit copies of storage devices.
-    They have no container format or metadata - just raw disk data. dissect can open
-    these images directly.
+    They have no container format or metadata - just raw disk data, read as it is.
     """
     
     # Raw/DD file extensions
@@ -124,86 +127,33 @@ class RawAccessStrategy(FileAccessStrategy):
         return False
     
     def _open_image(self, file_source: Union[str, List[str]]) -> bool:
-        if not DISSECT_AVAILABLE:
-            _log.error("Cannot open Raw/DD image: dissect is not installed")
-            return False
-
+        """One raw file, or its split pieces: a list given, or found beside a .001 / .01."""
+        self._close_image()
         try:
-            from typing import List, Union
-            import os
-
-            # Normalize file_source: if it's a list of 1, treat as single string
-            if isinstance(file_source, list) and len(file_source) == 1:
-                file_source = str(file_source[0])
-            elif isinstance(file_source, list):
-                # Ensure all elements are strings
+            if isinstance(file_source, (list, tuple)):
                 file_source = [str(s) for s in file_source]
+                if len(file_source) > 1:
+                    _log.info(f"Chaining {len(file_source)} explicit Raw/DD segments")
             else:
                 file_source = str(file_source)
-
-            if isinstance(file_source, list):
-                # Explicit list of multiple segments provided by user
-                _log.info(f"Chaining {len(file_source)} explicit Raw/DD segments")
-                try:
-                    from dissect.util.stream import MultipartStream
-                    self._segment_handles = [open(s, 'rb') for s in file_source]
-                    self.img_info = MultipartStream(self._segment_handles)
-                    return True
-                except ImportError:
-                    _log.warning("MultipartStream not found in dissect.util.stream. Using alternative split container.")
-                    try:
-                        self.img_info = open_container(file_source)
-                        self._segment_handles = []
-                        return True
-                    except Exception as e:
-                        _log.error(f"Split container failed: {e}. Trying first segment only.")
-                        file_source = file_source[0]
-                        # Fall through to single file logic below
-
-            # Single file path provided - use existing autodiscovery logic
-            if not isinstance(file_source, list):
-                file_path = file_source
-                directory = os.path.dirname(os.path.abspath(file_path))
-                filename = os.path.basename(file_path)
-                base, ext = os.path.splitext(filename)
-
-                import glob
-                import re
-
-                segments = [file_path]
-                # If it's a numeric extension like .001 or .01, search for siblings
-                # ONLY if we aren't already coming from a failed list-open
-                if re.match(r'\.\d{2,3}$', ext):
-                    pattern = os.path.join(directory, base + ".[0-9]" * (len(ext) - 1))
-                    found_segments = sorted(glob.glob(pattern))
-                    if len(found_segments) > 1:
-                        segments = found_segments
-
-                if len(segments) > 1:
-                    _log.info(f"Auto-chaining {len(segments)} Raw/DD segments starting with {filename}")
-                    try:
-                        from dissect.util.stream import MultipartStream
-                        self._segment_handles = [open(s, 'rb') for s in segments]
-                        self.img_info = MultipartStream(self._segment_handles)
-                    except ImportError:
-                        _log.warning("MultipartStream not found in dissect.util.stream. Using split container fallback.")
-                        self.img_info = open_container(segments)
-                        self._segment_handles = []
-                else:
-                    self.img_info = open_container(file_path)
-                    self._segment_handles = []
-
-                return True
+            self.img_info = open_raw(file_source)
+            if getattr(self.img_info, "kind", "") == "split":
+                _log.info(f"Raw/DD image read as {len(self.img_info.paths)} segments "
+                          f"starting with {os.path.basename(self.img_info.paths[0])}")
+            self._segment_handles = []
+            return True
         except Exception as e:
+            self.last_error = str(e)
             _log.error(f"Failed to open Raw/DD image: {e}")
             return False
+
     def _close_image(self):
         if self.img_info:
             try:
-                # Close the main info if it came from open_container
+                # The stream closes the files it opened (every piece of a split image)
                 if hasattr(self.img_info, 'close'):
                     self.img_info.close()
-                # Close individual segment handles if we used MultipartStream
+                # Handles an older caller opened, if any
                 if hasattr(self, '_segment_handles'):
                     for fh in self._segment_handles:
                         try: fh.close()

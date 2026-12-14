@@ -9,12 +9,18 @@ allowing for the extraction of AppCompatCache data from offline SYSTEM hives.
 import os
 import sys
 import logging
-from Registry import Registry
 
 # Add parent directory to path for imports
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if parent_dir not in sys.path:
     sys.path.insert(0, parent_dir)
+
+# Crow-Eye's own hive reader, python-registry's method shapes.
+try:
+    from Artifacts_Collectors.crow_regf import Registry
+except ImportError:                                   # pragma: no cover
+    sys.path.insert(0, os.path.dirname(parent_dir))
+    from Artifacts_Collectors.crow_regf import Registry
 
 try:
     import registry_transaction_log
@@ -54,31 +60,25 @@ class OfflineShimCacheParser(ShimCacheParser):
         try:
             # AppCompatCache lives in SYSTEM, which is dirty on any running
             # machine. Read the recovered state, not the flushed one.
-            reg = Registry.Registry(
-                registry_transaction_log.hive_for_reading(system_hive_path))
-            
-            # Paths to check in the SYSTEM hive
-            # Note: These are relative to the hive root
-            paths = [
-                r"ControlSet001\Control\Session Manager\AppCompatCache",
-                r"ControlSet002\Control\Session Manager\AppCompatCache",
-                r"Select" # To find CurrentControlSet if needed, but usually we scan all CS
-            ]
-            
-            # First, try to find all ControlSets
-            root = reg.root()
-            for key in root.subkeys():
-                if key.name().startswith("ControlSet"):
-                    try:
-                        target_path = f"{key.name()}\\Control\\Session Manager\\AppCompatCache"
-                        target_key = reg.open(target_path)
-                        value = target_key.value("AppCompatCache")
-                        if value:
-                            results.append((value.value(), target_path))
-                            print(f"[OK] Found ShimCache data in {target_path}")
-                    except Exception:
-                        continue
-                        
+            # A replay that cannot run is never silent: hive_for_reading
+            # records and warns, and so does crow_regf when it reads the
+            # dirty file as collected.
+            with Registry.Registry(
+                    registry_transaction_log.hive_for_reading(system_hive_path)) as reg:
+                # First, try to find all ControlSets (relative to the hive root)
+                root = reg.root()
+                for key in root.subkeys():
+                    if key.name().startswith("ControlSet"):
+                        try:
+                            target_path = f"{key.name()}\\Control\\Session Manager\\AppCompatCache"
+                            target_key = reg.open(target_path)
+                            value = target_key.value("AppCompatCache")
+                            if value:
+                                results.append((value.value(), target_path))
+                                print(f"[OK] Found ShimCache data in {target_path}")
+                        except Exception:
+                            continue
+
             return results
         except Exception as e:
             print(f"[FAIL] Error reading offline hive: {e}")

@@ -73,6 +73,23 @@ def classify_sid(sid) -> str:
     (S-1-5-21-...) — whether it maps to a real person is decided by the
     UserProfiles lookup, never assumed here.
     """
+    # A case names a few SIDs, asked once per event (D152-PERF2: 390,000
+    # calls for the SRUM hours alone): each text is classified once.
+    if type(sid) is str:
+        hit = _CLASS_OF.get(sid)
+        if hit is None:
+            hit = _classify_sid(sid)
+            if len(_CLASS_OF) >= 10000:
+                _CLASS_OF.clear()
+            _CLASS_OF[sid] = hit
+        return hit
+    return _classify_sid(sid)
+
+
+_CLASS_OF = {}
+
+
+def _classify_sid(sid) -> str:
     sid = normalize_sid(sid)
     if not sid:
         return "unknown"
@@ -87,7 +104,7 @@ def classify_sid(sid) -> str:
 
 
 def is_machine_account(account_name) -> bool:
-    """Machine accounts end with '$' (e.g. 'DAN$', 'DESKTOP-BGU9AOP$')."""
+    """Machine accounts end with '$' (e.g. 'WORKSTATION-01$', 'DESKTOP-0A1B2C3$')."""
     return bool(account_name) and str(account_name).strip().endswith("$")
 
 

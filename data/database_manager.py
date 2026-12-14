@@ -211,6 +211,13 @@ class DatabaseManager:
             "description": "What AI agents (Claude Code, Codex, Gemini CLI, Copilot, Antigravity, Roo/Kilo) "
                            "were asked and did: prompts, commands and the programs they started, files "
                            "changed and their saved copies, pages driven, processes, settings"
+        },
+        "processes.db": {
+            "category": "Processes",
+            "display_name": "Running Processes",
+            "description": "A live snapshot of what was running: each process with its command line "
+                           "(redacted by default), user, integrity and protection, the images mapped "
+                           "into it and the TCP/UDP endpoints it owned"
         }
     }
     
@@ -294,7 +301,10 @@ class DatabaseManager:
                                 "browser_credentials", "browser_local_storage", "browser_cache"],
         # AI Agents
         "ai_agents.db": ["ai_agent_sessions", "ai_agent_steps", "ai_agent_file_versions",
-                         "ai_agent_processes", "ai_agent_settings"],
+                         "ai_agent_processes", "ai_agent_settings", "ai_agent_memory",
+                         "ai_agent_automations"],
+        # Running processes (live snapshot)
+        "processes.db": ["processes", "process_modules", "process_connections", "process_snapshots"],
     }
     
     def __init__(self, case_directory: Union[str, Path]):
@@ -408,7 +418,8 @@ class DatabaseManager:
                     for cand in candidate_dbs:
                         try:
                             # Open read-only and check table names
-                            uri = f"file:{cand}?mode=ro"
+                            from utils.evidence_db import uri as _evidence_uri   # D152-PERF2
+                            uri = _evidence_uri(str(cand))
                             conn = sqlite3.connect(uri, uri=True, timeout=10.0)
                             conn.row_factory = sqlite3.Row
                             cur = conn.cursor()
@@ -529,7 +540,8 @@ class DatabaseManager:
                     # Try to introspect it
                     try:
                         # Open read-only
-                        uri = f"file:{cand}?mode=ro"
+                        from utils.evidence_db import uri as _evidence_uri   # D152-PERF2
+                        uri = _evidence_uri(str(cand))
                         conn = sqlite3.connect(uri, uri=True, timeout=5.0)
                         conn.row_factory = sqlite3.Row
                         cur = conn.cursor()
@@ -589,8 +601,10 @@ class DatabaseManager:
             return False
         
         try:
-            # Open in read-only mode with URI
-            uri = f"file:{db_path}?mode=ro"
+            # Open in read-only mode with URI: plain mode=ro, never immutable -
+            # the connection is kept between queries (D152-PERF2 review N3)
+            from utils.evidence_db import uri as _evidence_uri   # D152-PERF2
+            uri = _evidence_uri(str(db_path))
             conn = sqlite3.connect(uri, uri=True, timeout=30.0)
             
             # Return rows as dictionaries

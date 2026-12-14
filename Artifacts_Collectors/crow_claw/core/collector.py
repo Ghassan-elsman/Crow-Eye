@@ -27,6 +27,7 @@ from .windows_version_detector import WindowsVersionDetector, WindowsVersion
 from .manifest import CollectionManifest
 from .artifacts import browser_dir_skipped, browser_root_excluded, PER_USER_TYPES, UserFolderPlacer
 from .shadow_copy_manager import delete_created_shadow_copies
+from . import source_read as _source_read
 
 try:
     from utils import custody as _custody
@@ -36,6 +37,38 @@ except Exception:                                   # standalone Crow-Claw
 # __name__ is crow_claw.core.collector (or Artifacts_Collectors.crow_claw...):
 # both are routed to <case>/logs/crow_claw.log by the case logging.
 logger = logging.getLogger(__name__)
+
+
+def _error_words(exc):
+    """What a recorded error says of an exception (D152-FIX).
+
+    `str()` of an OSError holds its `filename` and `filename2`: the evidence
+    path, with the user's name, and the copy's path under the examiner's own
+    profile. Both ended up in result.errors, the statistics, the report and
+    the custody record. As Crow-Eye Sentinel's agent words it:
+    an OSError is its class name and Windows' own
+    words (strerror), with the Windows error number where there is one, and
+    never its file names. Any other exception is its class name and its
+    message with every path taken out. One rule for the collector and the
+    copy rungs alike: source_read.error_words."""
+    return _source_read.error_words(exc)
+
+
+def _stored_words(text):
+    """What is stored of a rung's (or the ladder's) error, after the walk's
+    own "Failed to collect <source>: " prefix: the words with every path
+    taken out (D152-FIX2 M1). Each rung already words its exception without
+    one (source_read.error_words); this also covers text a rung quotes from
+    elsewhere (the shadow-copy creation report, a classifier's message)."""
+    return _source_read.scrub_paths(text or "") or "Unknown error"
+
+
+def _disk_full_words(text):
+    """True when a rung's (or the ladder's) error says the disk is full,
+    whichever rung met it (D152-FIX2 M2): every rung words a full disk
+    "disk full (code 112)" (source_read.error_words)."""
+    msg = (text or "").lower()
+    return "code 112" in msg or "disk full" in msg or "not enough space" in msg
 
 
 def _now():
@@ -78,7 +111,7 @@ def _extended_if_long(path, at=240):
     put the destination over 260 characters, and on a machine with
     LongPathsEnabled = 0 - the Windows default - every copy strategy refused
     it with "No such file or directory (code 2)": 13 of 4,445 Recent
-    shortcuts in every cycle on a real laptop (Sentinel decision 168). The
+    shortcuts in every cycle on a real laptop. The
     file keeps its name; only the form of the path it is written to changes.
     """
     if not path or os.name != "nt":
@@ -506,8 +539,22 @@ class ArtifactCollector:
         self.statistics.total_artifacts_requested = len(enabled_artifacts)
 
         if not self.validate_output_directory(output_directory):
-            self.statistics.add_error(f"Invalid output directory: {output_directory}")
+            # The folder is the examiner's own path: logged, never stored
+            # (FIX2 rev 2 L-b).
+            self.log(f"[ERROR] Invalid output directory: {output_directory}")
+            self.statistics.add_error(
+                f"Invalid output directory: {_stored_words(str(output_directory))}")
             return False, self.statistics
+
+        # A run killed between a copy's write and its rename leaves its
+        # marker (source_read.partial_path) in this output folder: half a
+        # file, never evidence. Cleared before the first artifact is
+        # collected, from this output folder only, the marker only
+        # (D152-FIX2 L2, FIX2 rev 2 M-B).
+        swept = _source_read.sweep_partials(output_directory)
+        if swept:
+            self.log(f"[OK] Removed {swept} partial cop{'y' if swept == 1 else 'ies'} "
+                     f"an earlier, interrupted collection left in the output folder")
 
         # Task 14.2: Detect Windows version
         windows_version = self.version_detector.detect_version()
@@ -865,18 +912,23 @@ class ArtifactCollector:
 
                                         if validation_result.errors:
                                             for error in validation_result.errors:
-                                                errors.append(f"Validation error for {filename}: {error}")
+                                                errors.append(f"Validation error for {filename}: {_stored_words(error)}")
                                     except Exception as val_error:
                                         # Don't crash on validation errors
-                                        self.log(f"[WARNING] Validation error for {filename}: {val_error}")
-                                        errors.append(f"Validation error for {filename}: {str(val_error)}")
+                                        # Its words, never its file names
+                                        # (FIX2 rev 2 L-b).
+                                        val_words = _error_words(val_error)
+                                        self.log(f"[WARNING] Validation error for {filename}: {val_words}")
+                                        errors.append(f"Validation error for {filename}: {val_words}")
 
                                     problem = self._record_copy(source_path, dest_file_path, access_result,
                                                                 times_before, copy_sha256)
                                     if problem:
                                         errors.append(problem)
                                 else:
-                                    error_msg = access_result.error or "Unknown error"
+                                    # The rung's words behind the source,
+                                    # no other path (D152-FIX2 M1).
+                                    error_msg = _stored_words(access_result.error)
                                     errors.append(f"Failed to collect {source_path}: {error_msg}")
                                     if _custody is not None and _custody.active() is not None:
                                         _custody.active().add_failure(source_path, error_msg,
@@ -891,10 +943,12 @@ class ArtifactCollector:
                                     # Stop collecting this artifact
                                     break
                                 else:
-                                    errors.append(f"OS error collecting {source_path}: {str(e)}")
+                                    # The class and Windows' words, never the
+                                    # exception's file names (_error_words).
+                                    errors.append(f"OS error collecting {source_path}: {_error_words(e)}")
                             except Exception as file_error:
                                 # Catch any other file access errors
-                                error_msg = f"Unexpected error collecting {source_path}: {str(file_error)}"
+                                error_msg = f"Unexpected error collecting {source_path}: {_error_words(file_error)}"
                                 errors.append(error_msg)
                                 self.log(f"[ERROR] {error_msg}")
 
@@ -914,7 +968,7 @@ class ArtifactCollector:
                                         self.log(f"[ERROR] Directory error: {dir_error}")
                                 errors.extend(dir_errors)
                             except Exception as dir_error:
-                                error_msg = f"Error copying directory {source_path}: {str(dir_error)}"
+                                error_msg = f"Error copying directory {source_path}: {_error_words(dir_error)}"
                                 errors.append(error_msg)
                                 self.log(f"[ERROR] {error_msg}")
 
@@ -928,14 +982,14 @@ class ArtifactCollector:
                             # Don't add to errors list - this is expected for some artifact patterns
 
                     except Exception as e:
-                        error_msg = f"Error processing {source_path}: {str(e)}"
+                        error_msg = f"Error processing {source_path}: {_error_words(e)}"
                         errors.append(error_msg)
                         self.log(error_msg)
                         # Continue with next file instead of crashing
 
             except Exception as loop_error:
                 # Catch any errors in the entire collection loop
-                error_msg = f"Critical error in collection loop: {str(loop_error)}"
+                error_msg = f"Critical error in collection loop: {_error_words(loop_error)}"
                 errors.append(error_msg)
                 self.log(f"[ERROR] {error_msg}")
                 import traceback
@@ -958,7 +1012,7 @@ class ArtifactCollector:
                 result.status = CollectionStatus.SUCCESS
 
         except Exception as e:
-            error_msg = f"Critical error collecting {artifact.name}: {str(e)}"
+            error_msg = f"Critical error collecting {artifact.name}: {_error_words(e)}"
             result.status = CollectionStatus.FAILED
             result.errors.append(error_msg)
             self.log(error_msg)
@@ -1055,14 +1109,20 @@ class ArtifactCollector:
                             disk_full = True
                             break
                         res = None
-                        err = str(e)
+                        # The class and Windows' words: str(e) held the
+                        # evidence path and the examiner's copy path. The
+                        # "Failed to collect <src>: " prefix below stays
+                        # (Sentinel's agent parses it; the source is the
+                        # evidence the record is about).
+                        err = _error_words(e)
                     except Exception as e:
                         res = None
-                        err = str(e)
+                        err = _error_words(e)
                     # The strategies report a full disk in the result, not by
-                    # raising; stop rather than fail every remaining file.
-                    msg = (res.error or "").lower() if res is not None and not res.success else ""
-                    if "code 112" in msg or "disk full" in msg or "not enough space" in msg:
+                    # raising; stop rather than fail every remaining file -
+                    # whichever rung met it, as each words it "disk full
+                    # (code 112)" (D152-FIX2 M2).
+                    if res is not None and not res.success and _disk_full_words(res.error):
                         errors.append(f"[WARNING] DISK FULL: Collection stopped at {src}")
                         self.statistics.add_error(errors[-1])
                         disk_full = True
@@ -1089,14 +1149,15 @@ class ArtifactCollector:
                             errors.append(problem)
                     else:
                         failed += 1
+                        # The rung's words, no path (D152-FIX2 M1); the
+                        # source is named once, by the prefix (ruling 2).
+                        why = _stored_words(res.error if res is not None else err)
                         if _custody is not None and _custody.active() is not None:
                             _custody.active().add_failure(
-                                src, (res.error if res is not None else err) or "Unknown error",
-                                _method(res) if res is not None else None)
+                                src, why, _method(res) if res is not None else None)
                         # Keep the report readable: a profile is thousands of files.
                         if failed <= 50:
-                            errors.append(f"Failed to collect {src}: "
-                                          f"{(res.error if res is not None else err) or 'Unknown error'}")
+                            errors.append(f"Failed to collect {src}: {why}")
         if failed > 50:
             errors.append(f"... and {failed - 50} more file(s) could not be copied")
 
@@ -1329,7 +1390,7 @@ class ArtifactCollector:
             self.log(f"  - Summary: {summary_path}")
 
         except Exception as e:
-            error_msg = f"Error collecting partition information: {str(e)}"
+            error_msg = f"Error collecting partition information: {_error_words(e)}"
             result.status = CollectionStatus.FAILED
             result.errors.append(error_msg)
             self.log(error_msg)
@@ -1385,6 +1446,30 @@ class ArtifactCollector:
                 return dest
             n += 1
 
+    def _read_locked(self, source_path: str, dest_path: str):
+        """A locked file through the ladder's other rungs (the shadow copy,
+        the raw clusters), never the standard one: the live read through
+        source_read has just been refused (D152-FIX2 L8). The first success,
+        else the last failure; None when no other rung may read it here (one
+        that needs elevation, not elevated)."""
+        last = None
+        for rung in list(getattr(self.file_accessor, "strategies", []) or []):
+            if type(rung).__name__ == "StandardCopyStrategy":
+                continue
+            try:
+                if rung.requires_admin() and not self.is_admin:
+                    continue
+                if not rung.can_handle(source_path, "unknown"):
+                    continue
+                last = rung.access_file(source_path, dest_path)
+            except Exception as e:                      # a rung must not cost the walk
+                logger.warning("%s could not read a locked file: %s",
+                               type(rung).__name__, _error_words(e))
+                continue
+            if last is not None and last.success:
+                return last
+        return last
+
     def copy_file_safe(
         self, source_path: str, dest_dir: str, handle_locked: str = "skip"
     ) -> Tuple[bool, int, Optional[str]]:
@@ -1413,9 +1498,13 @@ class ArtifactCollector:
             dest_path = self._unique_destination(dest_dir, os.path.basename(source_path))
             times_before = self._times_before(source_path)
 
-            # Try to copy
+            # Copy through the shared reader (source_read.copy_source): the
+            # source is opened with its last-access time held, so copying the
+            # evidence does not stamp it (D152-FIX D1). shutil.copy2 read it
+            # through an ordinary handle. A copy that fails part way leaves
+            # no partial file, and an earlier copy is not spoilt.
             try:
-                shutil.copy2(source_path, dest_path)
+                _source_read.copy_source(source_path, dest_path)
                 self._record_copy(source_path, dest_path, None, times_before)
                 return True, file_size, None
             except PermissionError:
@@ -1425,16 +1514,30 @@ class ArtifactCollector:
                                                       "standard")
                     return False, 0, f"Permission denied (file locked): {source_path}"
                 elif handle_locked == "lock":
-                    # Try to read-only copy
-                    shutil.copyfile(source_path, dest_path)
-                    self._record_copy(source_path, dest_path, None, times_before)
-                    return True, file_size, None
+                    # The live read was just refused: reading the same file
+                    # through the same helper again is the same read
+                    # (D152-FIX2 L8; it was a second copy_source here). A
+                    # locked file is handed to the rungs that read it another
+                    # way - the shadow copy, the raw clusters - never to the
+                    # live read again.
+                    res = self._read_locked(source_path, dest_path)
+                    if res is not None and res.success:
+                        self._record_copy(source_path, dest_path, res, times_before)
+                        return True, res.file_size or file_size, None
+                    why = _stored_words(res.error) if res is not None else \
+                        "no other method can read it here"
+                    if _custody is not None and _custody.active() is not None:
+                        _custody.active().add_failure(
+                            source_path, "locked; %s" % why,
+                            _method(res) if res is not None else "standard")
+                    return False, 0, f"File locked, not copied: {source_path}: {why}"
                 else:
                     # Try with admin operations (would require elevation)
                     return False, 0, f"Requires admin privileges: {source_path}"
 
         except Exception as e:
-            error_msg = f"Error copying file {source_path}: {str(e)}"
+            # The class and Windows' words, never the exception's file names.
+            error_msg = f"Error copying file {source_path}: {_error_words(e)}"
             return False, 0, error_msg
 
     def copy_directory_safe(
@@ -1484,7 +1587,7 @@ class ArtifactCollector:
             return True, file_count, total_size, errors
 
         except Exception as e:
-            error_msg = f"Error copying directory {source_dir}: {str(e)}"
+            error_msg = f"Error copying directory {source_dir}: {_error_words(e)}"
             errors.append(error_msg)
             return False, file_count, total_size, errors
 

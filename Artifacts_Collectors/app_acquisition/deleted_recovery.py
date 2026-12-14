@@ -8,7 +8,7 @@ same way the MFT parser reads the $MFT itself (utils/ntfs_runs). That is what
 this module does, on any NTFS volume Crow-Eye can read raw: this machine's
 volume (administrator), a partition of a forensic image, or a shadow copy
 rebuilt by Crow-Eye's own VSS reader. One code path, shared by the desktop's
-File Browser and the Sentinel agent (Ghassan, 2026-11-01).
+File Browser and the Crow-Eye Sentinel agent.
 
 WHAT IS CHECKED BEFORE A BYTE IS COPIED
   * The record is still a deleted file: in use again means the record now

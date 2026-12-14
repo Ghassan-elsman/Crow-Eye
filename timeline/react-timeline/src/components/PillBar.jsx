@@ -2,8 +2,9 @@
  * PillBar — Artifact type toggle filter pills.
  */
 import { memo, useMemo } from 'react';
-import { ARTIFACT_CONFIG, formatCount, getForensicTimestamps, getArtifactSources } from '../utils/formatters';
+import { ARTIFACT_CONFIG, formatCount, getForensicTimestamps } from '../utils/formatters';
 import { heuristicFlatten } from '../utils/dataUtils';
+import { laneMarkCounts } from '../utils/laneSources';
 import { LaneIcon } from './Icons';
 
 function PillBar({ state, data }) {
@@ -14,8 +15,8 @@ function PillBar({ state, data }) {
     const c = {
       sessions: 0, srum_app: 0, srum_net: 0, mft_usn: 0,
       prefetch: 0, lnk: 0, bam: 0, registry: 0, amcache: 0,
-      shimcache: 0, recyclebin: 0, key_times: 0, event_logs: 0,
-      all_event_ids: 0, browser: 0, ai_agents: 0
+      shimcache: 0, recyclebin: 0, imported: 0, key_times: 0, event_logs: 0,
+      all_event_ids: 0, browser: 0, ai_agents: 0, processes: 0
     };
 
     const countDots = (arr) => {
@@ -34,40 +35,27 @@ function PillBar({ state, data }) {
     c.browser = countDots(data.browser);
     c.ai_agents = countDots(data.ai_agents);
 
-    // 2. Artifact Lane - Global Discovery Summation
-    const sources = getArtifactSources(data);
-    sources.forEach(src => {
-      const dots = countDots(src.items);
-      // Map back to high-level categories for PillBar display
-      if (src.type === 'prefetch') c.prefetch += dots;
-      else if (src.type === 'lnk') c.lnk += dots;
-      else if (src.type === 'bam' || src.type === 'dam') c.bam += dots;
-      else if (src.type === 'amcache') c.amcache += dots;
-      else if (src.type === 'shimcache') c.shimcache += dots;
-      else if (src.type === 'recyclebin') c.recyclebin += dots;
-      else if (src.type === 'keytime') c.key_times += dots;
-      // Browser is counted from its own lane above. Without this it
-      // falls through to the else and inflates the Registry pill.
-      else if (src.type === 'browser') { /* counted as a lane */ }
-      else {
-        // Anything else in registry is counted towards 'Registry'
-        c.registry += dots;
-      }
-    });
+    // 2. The artifacts lane: each pill counts exactly the marks the lane
+    // draws for it in the window on screen (laneMarkCounts: the lane's own
+    // sources, window test and dedupe key). This loop used
+    // getArtifactSources, which returns a flat list of rows, and read
+    // `src.type`/`src.items` off each row - undefined - so Prefetch, LNK,
+    // BAM, Registry, AmCache, ShimCache and Recycle Bin all counted 0. The
+    // lane's list also leaves out the registry copy of each BAM row, so BAM
+    // counts once; Key times, the event log and Live Processes come from the
+    // same list and count as they did.
+    const lane = laneMarkCounts(data, state.timeRange);
+    for (const pill of Object.keys(lane)) {
+      if (pill in c) c[pill] += lane[pill];
+    }
 
-    // Counted straight from the payload. The `src.type` branches above
-    // rely on getArtifactSources returning {type, items}, and the one
-    // imported here returns a flat item list - so they never match.
-    c.key_times = countDots(data.registry?.key_times);
-
-    // The event log arrives as its own top-level array, and the pill that
-    // widens it shows the same count - turning it on changes which rows the
-    // bridge returns, so both pills describe the one lane.
-    c.event_logs = countDots(data.event_logs);
+    // The pill that widens the event log shows the same count - turning it
+    // on changes which rows the bridge returns, so both pills describe the
+    // one lane.
     c.all_event_ids = c.event_logs;
 
     return c;
-  }, [data]);
+  }, [data, state.timeRange]);
 
   return (
     <div className="pillbar">

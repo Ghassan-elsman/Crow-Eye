@@ -116,7 +116,10 @@ covers (an event ID, a category).
    AmCache's user inventory as a fallback): SID, account name and profile folder.
 2. **Sessions.** `SessionBuilder` (`uba/engine/sessions.py`) pairs sign-ins
    (4624, logon types 2/10/11) with sign-outs (4634/4647) into interactive sessions.
-   Workstation unlocks (type 7) attach to the session they fall in. Each event is
+   Workstation unlocks (type 7) attach to the session they fall in. A sign-out
+   followed within 5 minutes by a sign-in of the same account is one session with
+   a pause, and a sign-out in the sign-in's own second closes it only when every
+   LogonId of it was logged off (`WORKDAY.md`, section 4). Each event is
    later labelled with the user signed in at its time (`session_user`). That label
    says who was signed in. It is never used as attribution.
 3. **Coverage.** `CoverageAnalyzer` (`uba/engine/coverage.py`) gives every rule a
@@ -191,8 +194,36 @@ resolves wins. If none resolves, the actor stays **empty** and the window shows
 4. **`from_path(path)`**: a path inside the Windows system area → `System`.
 5. Nothing resolved → empty.
 
+Where the owner comes from, per kind of evidence (audited on a live case, 2026-11-12):
+
+- **A per-user registry row** (file-type choices, FeatureUsage, MountPoints2,
+  OfficeDocuments, the Compatibility Assistant, CIDSizeMRU, the registry's typed
+  URLs) names the hive it was read from in `user_name`, through step 3. The
+  parsers' labels for the hives of the computer's own accounts
+  (`(LocalSystem)`, `(LocalService)`, `(NetworkService)`, `(.DEFAULT profile)`)
+  resolve to `System`.
+- **A browser row** carries the profile's SID. A row without one (a copy read
+  without its SOFTWARE hive) is bound through its profile folder by step 3, then
+  named as recorded with no SID. Its `app_name` is the browser's program
+  (`uba/engine/browser_programs.py`: "Edge" → `msedge`), so the browser's own
+  input record is the one read.
+- **Winlogon 7001 / 7002** carry the account's SID in their payload (TSId,
+  UserSid); a row whose payload was not kept stays unnamed.
+- **A file-journal record** names the profile its path is in (`Users\<folder>\`,
+  through the profile list): whose profile, never who used it. A file the
+  browser's download record names takes the browser as its program
+  (`details.writer_basis`), and that program's input record is the one read.
+  In the full edition, the system files Windows writes are listed as data in a
+  data file of that edition (folder + name patterns, each with
+  its reason): a match is the rule `windows_maintained_file` (class system, one
+  card per burst, driven by a program, the basis naming the reason) and never a
+  person's file event. A folder where a person's own files live never goes on
+  that list. The desktop does not list or run that rule (`uba/edition.py`
+  `FULL_ONLY_RULES`). The MFT's `security_id` cannot name an owner: Crow-Eye does not
+  parse `$Secure`.
+
 `actor_basis` always records which step answered, with the SID when there is one,
-for example: `the logon event SID S-1-5-21-…-1001 maps to profile 'Ghass'`. The
+for example: `the logon event SID S-1-5-21-…-1001 maps to profile 'analyst'`. The
 window and Eye show it beside the actor.
 
 ## 4. Severity, confidence and caveats
@@ -206,6 +237,23 @@ window and Eye show it beside the actor.
   - A per-user writable autostart path is `suspicious`.
 
   The rule file does not hold these thresholds; the extractor does.
+- **Known programs by path.** Some rules list programs whose records are Windows'
+  or an installed program's own work: `account_enumeration`'s `benign_callers`,
+  `explicit_credentials`' `vm_host_programs` and `sign_in_programs`, and Windows
+  Time's svchost for `time_changed`. Each entry is anchored to its real install
+  path on the case's system drive: `{system32}`, or `{sysdrive}\program files\...`.
+  A device path the case's volume map cannot place, and a path with a `.` or `..`
+  folder, never match. No entry names a folder a user can write to, such as a
+  profile's AppData or `Users\Public`: a program there falls back to the rule's
+  normal threshold, like any other.
+
+  Accepted risk: someone with administrator rights can plant a binary at one of
+  these install paths, such as a renamed tool saved as `bash.exe` under
+  `Program Files\Git`. Its records then read as the known program's own work. The
+  rules accept this because an administrator can also change the logs and the
+  audit policy, so a path check cannot stop them. Planting the binary leaves its
+  own traces, such as a new file in the MFT and USN journal, a changed AmCache
+  hash and a program-first-seen row, and the other rules report those.
 - **Confidence** is set in code, per event (`uba/engine/models.py`):
   - `corroborated`: an artifact matched by an event-log record within the rule's
     `log_join` delta, such as UserAssist or Prefetch with 4688 within 5 seconds.
@@ -227,7 +275,7 @@ their own "without exact time" strip. They are never given a time they do not ha
 Aggregate events (bursts, one per user per hour or per day) carry
 `aggregate_count`, and their evidence holds up to 50 rowids plus the full count.
 
-## 5. The nine places a new built-in rule touches
+## 5. The ten places a new built-in rule touches
 
 Missing any of the first four makes the rule silently do nothing. Missing the rest
 makes it invisible or mislabelled. There is no error in any case.
@@ -236,11 +284,12 @@ makes it invisible or mislabelled. There is no error in any case.
 |---|---|---|
 | 1 | `uba/engine/extractors/{logs,artifacts,files,browser}.py` | The extractor. Build events with the file's `_mk` helper, so the actor's SID and the rule's class, activity and severity are carried. Call `has_column` before selecting a column an older case may lack: otherwise the query throws inside `_rows`, which logs one line and returns nothing. |
 | 2 | `uba/engine/extractors/__init__.py` `EXTRACTORS` | Maps the rule's `extractor` name to the function. An unknown name is logged and the rule never runs. |
-| 3 | `uba/config/behavior_rules.json` | The rule. Its `requires` drives coverage; a wrong table name makes it `unavailable`, and then the extractor is never called. Sentinel's `verify-facts.js` re-derives the rule count from this file, so a new rule also updates `0x1Ca` in `sentinel-architecture-data.js`. |
+| 3 | `uba/config/behavior_rules.json` | The rule. Its `requires` drives coverage; a wrong table name makes it `unavailable`, and then the extractor is never called. |
 | 4 | `uba/tests/conftest.py` | A fixture row that makes the rule fire. **Without one, the rule's test passes by finding nothing.** The fixture is the only proof that the extractor reads the real schema. Several rules have lost every event to a misspelled column while their run stayed green. |
 | 5 | `uba/utils/db_access.py` `DB_CANDIDATES` | Only for a new logical database. Without it the database is never found and the rule is `unavailable`. |
 | 6 | `uba/utils/db_access.py` `KEY_TABLES` | Only for a new database. Without it the window's start screen says the case has no parsed data. |
 | 7 | `uba/react-uba/src/styles/tokens.js` `ACTIVITY_META` and `SOURCE_BY_TABLE` | For a new activity or table. Without it the card shows the raw activity name and the evidence shows the raw table name. |
+| 7a | `uba/react-uba/src/styles/tokens.js` `ACTION_GROUPS` | For a new activity. Every activity kind belongs to one action group (Sign-ins, Devices, Browser, Programs, Files, Network, AI agents, System): the filter bar's Actions row and Replay the day's "Next of this kind" read it. `react-uba/test/actiongroups.test.mjs` reads this rules file and fails for a kind no group names (`npm test` in `uba/react-uba`). See `REPLAY.md`. |
 | 8 | `uba/react-uba/src/components/icons.jsx` `ALIASES` | For a new activity. Without it the card falls back to a generic file icon. |
 | 9 | `uba/tests/test_e2e_real_case.py` `EXCLUDED` | Lists every populated table that the rules deliberately do not read. Without it, the real-case test reports the table as uncovered. |
 

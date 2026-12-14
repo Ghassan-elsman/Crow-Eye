@@ -152,6 +152,12 @@ class ArtifactDetector:
             'exact': ['ai_agent_steps', 'ai_agents'],
             'partial': ['ai_agent']
         },
+        # The live process snapshot (processes.db). Exact names only: a
+        # partial "process" would also claim ai_agent_processes.
+        'Processes': {
+            'exact': ['processes', 'process_modules', 'process_connections', 'process_snapshots'],
+            'partial': []
+        },
         'ShimCache': {
             'exact': ['shimcache', 'shimcache_entries', 'shim_cache'],
             'partial': ['shimcache', 'shim']
@@ -505,6 +511,9 @@ class ArtifactDetector:
             # was parsed (mft_claw_analysis.db), one row per finding with the
             # record, sequence and LSN it was judged on.
             'ntfs_integrity_findings',
+            # $Secure's owners: security_id -> owner SID, joined to
+            # mft_standard_info.security_id.
+            'ntfs_secure_owners',
 
             # Additional types
             'Registry', 'RecycleBin', 'BrowserHistory',
@@ -512,7 +521,11 @@ class ArtifactDetector:
             # AI agents (ai_agents.db): each step an agent took, the copies it
             # saved of files before changing them, the processes that ran it;
             # AIAgents is their category, as the AI Wings name it
-            'AIAgents', 'AIAgentSteps', 'AIAgentSessions', 'AIAgentFileVersions', 'AIAgentProcesses'
+            'AIAgents', 'AIAgentSteps', 'AIAgentSessions', 'AIAgentFileVersions', 'AIAgentProcesses',
+
+            # The live process snapshot (processes.db): each process, the
+            # images mapped into it, its TCP/UDP endpoints, and the snapshots.
+            'Processes', 'ProcessModules', 'ProcessConnections', 'ProcessSnapshots'
         ]
 
         # Combine and remove duplicates while preserving order

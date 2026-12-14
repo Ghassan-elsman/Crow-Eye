@@ -185,8 +185,10 @@ class ConfigManager:
         # Validate before saving
         self.validate_config(config_dict)
         
-        # Ensure config directory exists
-        self.config_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure the settings file's folder exists. That is the per-user folder
+        # by default; the shipped configs folder is only read, and making it
+        # could make a relative "configs" in the working folder.
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
         
         # Write configuration to file
         with open(self.config_path, 'w', encoding='utf-8') as f:

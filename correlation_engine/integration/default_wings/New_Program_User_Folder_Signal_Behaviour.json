@@ -1,0 +1,80 @@
+{
+  "config_name": "new_program_user_folder_signal",
+  "wing_name": "New Program in a Folder Anyone Can Write (Signal)",
+  "wing_id": "default_signal_first_seen_program_001",
+  "wing_category": "behaviour",
+  "host_scope": "same_host",
+  "description": "A Signal Wing (Signal over noise, step 2: first seen on this machine). UBA's signal rules program_first_seen and persistence_first_seen give each program a run or an auto-start names its age on this machine: the hours from its birth to the newest record in the case, counted only from times that mean a birth (the MFT $FN creation and the USN create record, the Prefetch file and its first kept run when the run count proves no older run, the service install, the task registration, a Run value's own write, the first SRUM hour off the window's edge; never the Compatibility Assistant, ShimCache, AmCache, UserAssist or a key's upper bound). This Wing raises the young ones (7 days or less) that ran from a folder anyone can write (Downloads, Desktop, Temp, AppData, ProgramData or the profile) and are not quiet rows (a Windows program's row with nothing to review). Severity: medium under 24 hours, low to 7 days; an application at its verified home is listed at info. Joined on subject_path, so each hit names one program; a hit resting on no account is not capped (the lead's ruling b) and is never critical. A person's item is kept and named. Nothing is new until the case holds 14 days of birth evidence.",
+  "proves": "A program never seen before on this machine ran from a user-writable folder",
+  "author": "Crow-Eye Team",
+  "created_date": "2026-12-10T00:00:00Z",
+  "last_modified": "2026-12-10T00:00:00Z",
+  "version": "1.0",
+  "feathers": [],
+  "steps": [
+    {
+      "label": "Program first seen on this machine",
+      "rule_id": [
+        "program_first_seen",
+        "persistence_first_seen"
+      ],
+      "actor": "any",
+      "conditions": [
+        {
+          "field_name": "details.age_hours",
+          "operator": "less_equal",
+          "value": 168
+        },
+        {
+          "field_name": "subject_area",
+          "operator": "regex",
+          "value": "^(downloads|desktop|temp|app_data|program_data|user)$"
+        },
+        {
+          "field_name": "quiet",
+          "operator": "equals",
+          "value": false
+        }
+      ]
+    }
+  ],
+  "ordered": false,
+  "within_minutes": 10080,
+  "join_on": [
+    "subject_path"
+  ],
+  "subject": {
+    "scope": "everyone",
+    "include_service_accounts": true
+  },
+  "alert": {
+    "severity": "medium",
+    "technique_id": [
+      "T1204.002",
+      "T1105"
+    ],
+    "tactic": [
+      "execution",
+      "command_and_control"
+    ],
+    "signal": {
+      "kind": "first_seen",
+      "subject": "program",
+      "decay_hours": [
+        24,
+        168,
+        720
+      ]
+    }
+  },
+  "semantic_rules": [],
+  "tags": [
+    "signal",
+    "first_seen",
+    "default"
+  ],
+  "case_types": [
+    "malware",
+    "intrusion"
+  ]
+}

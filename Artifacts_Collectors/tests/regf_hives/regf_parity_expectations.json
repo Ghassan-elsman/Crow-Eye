@@ -1,0 +1,960 @@
+{
+ "hives": {
+  "amcache-6e3b563b": {
+   "raw-inline-sz-4": {
+    "count": 3797,
+    "sha256": "1a1a20d548ccd56fbdeaabc032a265d1b81d42add79eb8eac8f4eec6b64620e4"
+   },
+   "value-name-default": {
+    "count": 1618,
+    "sha256": "f91574d88bb7a7e56799fabdf1854db641a16b1713d2d0e73808a2ae3948d3ef"
+   }
+  },
+  "amcache-84d946d3": {
+   "data-multisz-trailing-empty": {
+    "count": 90,
+    "sha256": "f00306ef34463fce59dc756b3ffda19b4a7d01b74a687efb3c8193e0dbec946c"
+   },
+   "raw-inline-sz-4": {
+    "count": 20,
+    "sha256": "d33f80ebe7bfe37db02705b20cac463a041276187c689f914f523fab8f8451ff"
+   }
+  },
+  "amcache-93ecbc1f": {
+   "raw-inline-sz-4": {
+    "count": 2397,
+    "sha256": "86d2d3125d9621f5410f6dab65780362509badf10efb9f3a4992262c4d879fc2"
+   }
+  },
+  "amcache-b210f8bd": {
+   "raw-inline-sz-4": {
+    "count": 4900,
+    "sha256": "37ce250b8eb6dfb93b4a0339c969fba8d08fc14d2f976c390dac6514d9abd520"
+   },
+   "value-name-default": {
+    "count": 1737,
+    "sha256": "36d315d4eb9618c0223fd70b0b4cb6be48491eed209b01b130a940ba14dc9b43"
+   }
+  },
+  "amcache-e84bcaa3": {
+   "raw-inline-sz-4": {
+    "count": 3037,
+    "sha256": "5aae4d83ca2393d37c7c34ec3d4bea956b65b37207b7d2224b4f17cbebd187ab"
+   },
+   "value-name-default": {
+    "count": 1373,
+    "sha256": "76f6e21617ca0319004a68139b8d635f73c5e6cb7acc0c77605f38ac590f2657"
+   }
+  },
+  "fixture:big.hve": {
+   "data-multisz-trailing-empty": {
+    "count": 1,
+    "examples": [
+     "Big : 5 multi_big"
+    ],
+    "sha256": "da18c4937959fa5371bf3ecc57dc52348f758c685785c11a6fc7038e895a58f5"
+   }
+  },
+  "fixture:big16.hve": {
+   "data-multisz-trailing-empty": {
+    "count": 1,
+    "examples": [
+     "Big : 5 multi_big"
+    ],
+    "sha256": "da18c4937959fa5371bf3ecc57dc52348f758c685785c11a6fc7038e895a58f5"
+   }
+  },
+  "fixture:dirty-after.hve": {},
+  "fixture:dirty/app.hve": {
+   "not-replayed": {
+    "count": 4,
+    "examples": [
+     "",
+     "After",
+     "Before",
+     "Gone"
+    ],
+    "sha256": "7202dc888df70f19371fef67430bcf3cd3b5b693f14fd0220fc75cfe0d03afc4"
+   }
+  },
+  "fixture:dirty/app.hve+replay": {},
+  "fixture:lists.hve": {
+   "data-follows-raw": {
+    "count": 1,
+    "examples": [
+     "Vals : 2 be"
+    ],
+    "sha256": "070e0e95a55ec3c3447512e43b5c4a3989897d75fa7398a0bfe7858de606b14c"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 1,
+    "examples": [
+     "Vals : 2 be"
+    ],
+    "sha256": "070e0e95a55ec3c3447512e43b5c4a3989897d75fa7398a0bfe7858de606b14c"
+   },
+   "value-name-default": {
+    "count": 1,
+    "examples": [
+     "Vals : 0 "
+    ],
+    "sha256": "1a9946f0b40defefd87692ec3467c3f4a2c0c7d1c68f65f64a3e334e3a3797c4"
+   }
+  },
+  "fixture:types.hve": {
+   "data-devprop-masked": {
+    "count": 2,
+    "examples": [
+     "Types : 28 unknown_type",
+     "Types : 30 devprop_type"
+    ],
+    "sha256": "e799cb84d33bace78f15e423f69eeaa062553a5c4d88894cb49421f8561d330b"
+   },
+   "data-filetime": {
+    "count": 1,
+    "examples": [
+     "Types : 31 filetime_type"
+    ],
+    "sha256": "1f9659f9aa2e9dc0b2b4bfcb91beb4d8ce7b0b6a5fc01e0f83115d06e668b9ed"
+   },
+   "data-follows-raw": {
+    "count": 8,
+    "examples": [
+     "Types : 11 dword_short",
+     "Types : 12 dword_long",
+     "Types : 13 dword_be",
+     "Types : 14 dword_be_short",
+     "Types : 16 qword_short"
+    ],
+    "sha256": "193d6844cc71bfec718d52d238c576ad1a28beb8e7ba06ea6f6eedc3212b5138"
+   },
+   "data-multisz-raises": {
+    "count": 1,
+    "examples": [
+     "Types : 8 multi_odd"
+    ],
+    "sha256": "a3c70599f95c6bb795fd95a3529e93466eb7e5b3f12e5f407d1add4b02df26d6"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 2,
+    "examples": [
+     "Types : 4 multi",
+     "Types : 6 multi_inner_empty"
+    ],
+    "sha256": "c24f23603b82dd42dd0740bfae88ced8589c21358112c745d49eef7c0b08cd28"
+   },
+   "data-sz-odd": {
+    "count": 1,
+    "examples": [
+     "Types : 33 sz_odd_long"
+    ],
+    "sha256": "c3787823a20ffbb2b27c632f4c9c729c9af57cb529c469bd838d2dcf325b19ef"
+   },
+   "name-cp1252": {
+    "count": 2,
+    "examples": [
+     "Names\\x\u0080y",
+     "Types : 41 ctl_\u0080"
+    ],
+    "sha256": "176efb6cd3e8ff0d13ae4284af2146d087c1dae2b5a25d9f67ddad731ba60302"
+   },
+   "name-cp1252-raises": {
+    "count": 2,
+    "examples": [
+     "Names\\z\u0081",
+     "Types : 42 ctl_\u0081"
+    ],
+    "sha256": "0797b9c9cc981f2a256b0142d215de79c7b8dbf993719334ead484d5d60af2d1"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "examples": [
+     "Types : 11 dword_short",
+     "Types : 12 dword_long"
+    ],
+    "sha256": "a03ba2b2e82824b7d254206e865a018297045ba511af46b876eaf1ce82130c35"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 3,
+    "examples": [
+     "Types : 13 dword_be",
+     "Types : 14 dword_be_short",
+     "Types : 16 qword_short"
+    ],
+    "sha256": "6f2269b8f33f515755696144ea02718eab5e7e6a4e8541ccd1aff43c0df251a7"
+   },
+   "raw-generic-inline-4": {
+    "count": 1,
+    "examples": [
+     "Types : 29 unknown_small"
+    ],
+    "sha256": "fe782c10a99d96bfd8f8a4e936182882bb42059814c1e90f19c46df4360222cf"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 1,
+    "examples": [
+     "Types : 5 multi_empty"
+    ],
+    "sha256": "0a54a4d759c5e837d2111b5ab5bb0d3e9ac8eae4e4c135af297ec3e2a0920ae1"
+   },
+   "raw-inline-sz-4": {
+    "count": 2,
+    "examples": [
+     "Types : 2 sz_empty",
+     "Types : 32 sz_odd"
+    ],
+    "sha256": "4a655dbf095ccfd0b0e84022e2a9332f047dd0982d9f9f0cb32cc6d867332b63"
+   },
+   "type-masked": {
+    "count": 2,
+    "examples": [
+     "Types : 28 unknown_type",
+     "Types : 30 devprop_type"
+    ],
+    "sha256": "e799cb84d33bace78f15e423f69eeaa062553a5c4d88894cb49421f8561d330b"
+   },
+   "value-name-default": {
+    "count": 2,
+    "examples": [
+     "Aliased : 0 ",
+     "Types : 0 "
+    ],
+    "sha256": "4515df247fb87f0b1792cf70349406ad0f65eee83500c88d7cf218a3868127a7"
+   }
+  },
+  "fixture:types16.hve": {
+   "data-devprop-masked": {
+    "count": 2,
+    "examples": [
+     "Types : 28 unknown_type",
+     "Types : 30 devprop_type"
+    ],
+    "sha256": "e799cb84d33bace78f15e423f69eeaa062553a5c4d88894cb49421f8561d330b"
+   },
+   "data-filetime": {
+    "count": 1,
+    "examples": [
+     "Types : 31 filetime_type"
+    ],
+    "sha256": "1f9659f9aa2e9dc0b2b4bfcb91beb4d8ce7b0b6a5fc01e0f83115d06e668b9ed"
+   },
+   "data-follows-raw": {
+    "count": 8,
+    "examples": [
+     "Types : 11 dword_short",
+     "Types : 12 dword_long",
+     "Types : 13 dword_be",
+     "Types : 14 dword_be_short",
+     "Types : 16 qword_short"
+    ],
+    "sha256": "193d6844cc71bfec718d52d238c576ad1a28beb8e7ba06ea6f6eedc3212b5138"
+   },
+   "data-multisz-raises": {
+    "count": 1,
+    "examples": [
+     "Types : 8 multi_odd"
+    ],
+    "sha256": "a3c70599f95c6bb795fd95a3529e93466eb7e5b3f12e5f407d1add4b02df26d6"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 2,
+    "examples": [
+     "Types : 4 multi",
+     "Types : 6 multi_inner_empty"
+    ],
+    "sha256": "c24f23603b82dd42dd0740bfae88ced8589c21358112c745d49eef7c0b08cd28"
+   },
+   "data-sz-odd": {
+    "count": 1,
+    "examples": [
+     "Types : 33 sz_odd_long"
+    ],
+    "sha256": "c3787823a20ffbb2b27c632f4c9c729c9af57cb529c469bd838d2dcf325b19ef"
+   },
+   "name-cp1252": {
+    "count": 2,
+    "examples": [
+     "Names\\x\u0080y",
+     "Types : 41 ctl_\u0080"
+    ],
+    "sha256": "176efb6cd3e8ff0d13ae4284af2146d087c1dae2b5a25d9f67ddad731ba60302"
+   },
+   "name-cp1252-raises": {
+    "count": 2,
+    "examples": [
+     "Names\\z\u0081",
+     "Types : 42 ctl_\u0081"
+    ],
+    "sha256": "0797b9c9cc981f2a256b0142d215de79c7b8dbf993719334ead484d5d60af2d1"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "examples": [
+     "Types : 11 dword_short",
+     "Types : 12 dword_long"
+    ],
+    "sha256": "a03ba2b2e82824b7d254206e865a018297045ba511af46b876eaf1ce82130c35"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 3,
+    "examples": [
+     "Types : 13 dword_be",
+     "Types : 14 dword_be_short",
+     "Types : 16 qword_short"
+    ],
+    "sha256": "6f2269b8f33f515755696144ea02718eab5e7e6a4e8541ccd1aff43c0df251a7"
+   },
+   "raw-generic-inline-4": {
+    "count": 1,
+    "examples": [
+     "Types : 29 unknown_small"
+    ],
+    "sha256": "fe782c10a99d96bfd8f8a4e936182882bb42059814c1e90f19c46df4360222cf"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 1,
+    "examples": [
+     "Types : 5 multi_empty"
+    ],
+    "sha256": "0a54a4d759c5e837d2111b5ab5bb0d3e9ac8eae4e4c135af297ec3e2a0920ae1"
+   },
+   "raw-inline-sz-4": {
+    "count": 2,
+    "examples": [
+     "Types : 2 sz_empty",
+     "Types : 32 sz_odd"
+    ],
+    "sha256": "4a655dbf095ccfd0b0e84022e2a9332f047dd0982d9f9f0cb32cc6d867332b63"
+   },
+   "type-masked": {
+    "count": 2,
+    "examples": [
+     "Types : 28 unknown_type",
+     "Types : 30 devprop_type"
+    ],
+    "sha256": "e799cb84d33bace78f15e423f69eeaa062553a5c4d88894cb49421f8561d330b"
+   },
+   "value-name-default": {
+    "count": 2,
+    "examples": [
+     "Aliased : 0 ",
+     "Types : 0 "
+    ],
+    "sha256": "4515df247fb87f0b1792cf70349406ad0f65eee83500c88d7cf218a3868127a7"
+   }
+  },
+  "fixture:v13.hve": {},
+  "ntuser-02150135": {
+   "data-follows-raw": {
+    "count": 6,
+    "sha256": "a4991188f27d881ecbeeca0e63457281ffa1edd618a25022fa171e73c6a35f02"
+   },
+   "data-multisz-raises": {
+    "count": 1,
+    "sha256": "ead7b514b6fdcd60c77d8e275bcd5addedf0c38ebd33b0fdfab0affa0c9cf27c"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 218,
+    "sha256": "3c6e2beac9b946c566c0fcb33ad36952659b685a1eadd783dd7aea32a28a882b"
+   },
+   "raw-dword-width": {
+    "count": 3,
+    "sha256": "f335eb049ae1d982d6ba64a2aeec7a51d8f8ded482e8576c4942966cbaf04bcd"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 4,
+    "sha256": "52ad4b63c3cd03641144016ca87c885b780f0b9f4ba8f66e6e783381b8cde750"
+   },
+   "raw-inline-sz-4": {
+    "count": 324,
+    "sha256": "62e189be55c748d47ddbdcabadb7d7f86601f285df0836bfd1d8aa4d41ac35e2"
+   },
+   "value-name-default": {
+    "count": 535,
+    "sha256": "43e3bba6ad9f7139bc9211001109cd8960864e53b0640763a0d44e7e6a1172e0"
+   }
+  },
+  "ntuser-44256adf": {
+   "data-multisz-trailing-empty": {
+    "count": 2,
+    "sha256": "bf3ba44f58ff35f921b872129227392fe31d7b96a6ceec33d821e12de2df7c8f"
+   },
+   "raw-inline-sz-4": {
+    "count": 17,
+    "sha256": "0830e9662f666b6e6d6da742d8aef41e1ef66a62c57d7a389ec001e039114077"
+   },
+   "value-name-default": {
+    "count": 181,
+    "sha256": "a8cd819a3257773a83313c27bff44555f7983168e27eba0e251414258c1663cf"
+   }
+  },
+  "ntuser-50af21c7": {
+   "data-follows-raw": {
+    "count": 6,
+    "sha256": "6ea73616fd1eef60dfcb3f4b1365611a0e27ed632141801532a1b207842702cb"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 216,
+    "sha256": "1a8de99a306c4a73fa94ef0c24434d1209ea4f184072db41ee3259ac6ddc9c9c"
+   },
+   "raw-dword-width": {
+    "count": 3,
+    "sha256": "d268be7528da466dcb419c209cf23449dea379e6b5bbf824025a8997a369a400"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 4,
+    "sha256": "2e3c863f3008c6e2f1a55cae303d0e212eda7bba240cf8818d4832b849594d9d"
+   },
+   "raw-inline-sz-4": {
+    "count": 227,
+    "sha256": "1ef46917ac229910d3d6d57a0ea80cee73dda351f376f202752f3d08f38db866"
+   },
+   "value-name-default": {
+    "count": 466,
+    "sha256": "482e1600217f231919b0424c70d0ccdf4303ea4bbcb2c41627c8775b70562722"
+   }
+  },
+  "ntuser-7cbe5246": {
+   "data-multisz-trailing-empty": {
+    "count": 2,
+    "sha256": "bf3ba44f58ff35f921b872129227392fe31d7b96a6ceec33d821e12de2df7c8f"
+   },
+   "raw-inline-sz-4": {
+    "count": 17,
+    "sha256": "c7da5ae2e0065fdca937be6de85eb6ec7fd440a52202373bb30162c8d73b05e7"
+   },
+   "value-name-default": {
+    "count": 181,
+    "sha256": "a8cd819a3257773a83313c27bff44555f7983168e27eba0e251414258c1663cf"
+   }
+  },
+  "ntuser-9ae912fb": {
+   "data-multisz-trailing-empty": {
+    "count": 1,
+    "sha256": "f970ddb4c052a6181f32c5c87ba05b601f4c8eb04cf00a92487f0b45d89986c3"
+   },
+   "raw-inline-sz-4": {
+    "count": 15,
+    "sha256": "440ba2879121aa9368def894f15a04e78cb7dfbdd1ed8624cb0e42bc672cc5a1"
+   },
+   "value-name-default": {
+    "count": 180,
+    "sha256": "9c4ca14b3e54d1e06862a27d35b5e9f95a2c57b0dbc1316f0ca2e4d099cf574c"
+   }
+  },
+  "ntuser-e46bc2eb": {
+   "data-multisz-trailing-empty": {
+    "count": 112,
+    "sha256": "52ca69e24a67efa8d775334cc9c93cb1d3e0687b9193fd6506735a2bb606ba8d"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 1,
+    "sha256": "4f9d8ef463d45bfc083a4f54055a4307d17b635eea8859669a5f92475e9ee993"
+   },
+   "raw-inline-sz-4": {
+    "count": 168,
+    "sha256": "2cd3689ab1ca98a94e6eeaed81631092b958daed20ba02222b918868e6628304"
+   },
+   "value-name-default": {
+    "count": 304,
+    "sha256": "13edea74910839f5e4a5b7c4ad115302813c6c0ae3e2c488c916902bef7916d7"
+   }
+  },
+  "ntuser-f8c3c835": {
+   "data-follows-raw": {
+    "count": 2,
+    "sha256": "5e5b6b8168d86590a6442e1947c5bd46fcc1b56ec5ee6da3eb47295d1c006b1d"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 53,
+    "sha256": "539c5dd8adfb95ddf223033f3fa95f0fbea52cc552c242500d9c58a8ed96f4f4"
+   },
+   "raw-dword-width": {
+    "count": 1,
+    "sha256": "27dce18c60bea9fc9ffed7fa89a84c8622c57b7d3d8d972ef1cefc5dc41d8255"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 1,
+    "sha256": "e709a50c6390fca54b82b0388adda9e971a882b572b12447657a1835db996089"
+   },
+   "raw-inline-sz-4": {
+    "count": 125,
+    "sha256": "c7feb10070fbebd23311cb3fcb2d1fc125d366fd31fbfe015fb03b719bc22199"
+   },
+   "value-name-default": {
+    "count": 293,
+    "sha256": "9960157a6107370962fd8526e949f0f40e5216562727c63550435a199e6f9948"
+   }
+  },
+  "sam-1f792f3c": {
+   "data-follows-raw": {
+    "count": 24,
+    "sha256": "80dfa8ba69e75db813ad0e6e21dcc82ce88c3922c2e90506b1f2e21c3cc2afaa"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "sha256": "9a8654a3cd066688b5262e562cdb5147c933b288add502e7d54b6db871738f4d"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 1,
+    "sha256": "fd2cc5c73dca442764305aa865c20b3af19dc18b8dfa4a368f6298984f740ab3"
+   },
+   "raw-generic-inline-4": {
+    "count": 21,
+    "sha256": "6c185d90529c93b4c2893a3ea588923312c72d5766b6a83f7dd681a241f61593"
+   },
+   "raw-inline-sz-4": {
+    "count": 4,
+    "sha256": "0e7a9f1ad48d3b8a6c53dc92172a05e574251f6b66f99222c67f1cbecae887a0"
+   },
+   "value-name-default": {
+    "count": 49,
+    "sha256": "5752de52d238ea42cc78b9be3df32cf728f093e7dc956c5fbb2c34220ab647fa"
+   }
+  },
+  "sam-b55fd50a": {
+   "data-follows-raw": {
+    "count": 27,
+    "sha256": "5fa277fdb78fd8c36de5e3e5af673c2ebb24443401282a696caffd71a6e69512"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "sha256": "9cd162fcb5136cef3154dda75b9c53e01044a25ee79003cfaa1dc2e3467fee23"
+   },
+   "raw-generic-inline-4": {
+    "count": 25,
+    "sha256": "c53f3c83f76cc51859941b277227b2e029101509101efa9c7f367c862479cf99"
+   },
+   "raw-inline-sz-4": {
+    "count": 2,
+    "sha256": "d454a19fbaf41239f069a9275da8ca7ee73baecf7228e0fc394c5a632a8e5cb9"
+   },
+   "value-name-default": {
+    "count": 50,
+    "sha256": "1891e6b47044e871b139842f0979e7d03f8d0c0a7bf8f19b03dbf239122c3511"
+   }
+  },
+  "sam-d77ecd01": {
+   "data-follows-raw": {
+    "count": 26,
+    "sha256": "c1923809bb5bc6199dc102a4977c1a0ebb925da594af1aa1ea687ed7288a656c"
+   },
+   "raw-dword-width": {
+    "count": 1,
+    "sha256": "adefff4200c845dc1c95c1ab73e87d2ba1a06aaf2c4db2a784ca3cf6a370b04d"
+   },
+   "raw-generic-inline-4": {
+    "count": 25,
+    "sha256": "a5ecfd5798bd947d5e1ecd69bd1ed53bec2f546f3f163986bbf2a425a7aabc17"
+   },
+   "raw-inline-sz-4": {
+    "count": 5,
+    "sha256": "01af5f7237ee785db614f6bcf997c2bc17c2bce3776df7a7e35598fb56a36f89"
+   },
+   "value-name-default": {
+    "count": 54,
+    "sha256": "460e34df6674c2c3a37ba247847ee07120834664f771c73ab537e1a807b56350"
+   }
+  },
+  "security-009614fe": {
+   "data-follows-raw": {
+    "count": 2,
+    "sha256": "0064a69ff42b4923bd55ce6b15d69086503c8a5ef1c872fccbb228dacb8e1b5c"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "sha256": "0064a69ff42b4923bd55ce6b15d69086503c8a5ef1c872fccbb228dacb8e1b5c"
+   },
+   "raw-inline-sz-4": {
+    "count": 1,
+    "sha256": "1ab422edd7dc5a949901cb1424dd7c2369c5bef15b9332e400b7862c4045fff7"
+   },
+   "value-name-default": {
+    "count": 90,
+    "sha256": "845f07d28100f8fadb45b5c967ceeeb426b9d88e79af7cff1501e1676f838ee7"
+   }
+  },
+  "security-51ac1505": {
+   "data-follows-raw": {
+    "count": 1,
+    "sha256": "448d1f66b386c3fef9075f403be7a5a84919499d0ef96e257ab3f55917cf9e5d"
+   },
+   "raw-dword-width": {
+    "count": 1,
+    "sha256": "448d1f66b386c3fef9075f403be7a5a84919499d0ef96e257ab3f55917cf9e5d"
+   },
+   "raw-inline-sz-4": {
+    "count": 1,
+    "sha256": "1ab422edd7dc5a949901cb1424dd7c2369c5bef15b9332e400b7862c4045fff7"
+   },
+   "value-name-default": {
+    "count": 100,
+    "sha256": "e6dbda6e5959aa41b0b353d8282e5a577486e936688acfcbdadf0c88610a9a9f"
+   }
+  },
+  "security-e817e0a7": {
+   "data-follows-raw": {
+    "count": 2,
+    "sha256": "341af58eece67aef1eee03fdbaa075ce3ebe286698ae4f27e3bbf5c396dd7cda"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "sha256": "341af58eece67aef1eee03fdbaa075ce3ebe286698ae4f27e3bbf5c396dd7cda"
+   },
+   "raw-inline-sz-4": {
+    "count": 1,
+    "sha256": "1ab422edd7dc5a949901cb1424dd7c2369c5bef15b9332e400b7862c4045fff7"
+   },
+   "value-name-default": {
+    "count": 91,
+    "sha256": "be0264cd30f83cfa19d9dc475421c7c6b4310fe75871b666d43481c9fd6d97d5"
+   }
+  },
+  "software-216df939": {
+   "data-follows-raw": {
+    "count": 9,
+    "sha256": "48413134b062f911a99dd2d98cd311f17eccf0e95e4becc033d87b08693c499e"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 2356,
+    "sha256": "c534c43febafff96cf07e92ef126792e916759b0d3cf5a7efa7b28d091e1c1fc"
+   },
+   "raw-dword-width": {
+    "count": 2,
+    "sha256": "6fdeb726eb41e1e4946160924779e2523f29ead21f500e6933baed2e483a3d2d"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 1,
+    "sha256": "3eaaf45af8e82b05d745b54ced2a495c530f3189aad6c48621953f6bc4acb0ca"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 12,
+    "sha256": "015713c27e8ffbae5f694e99f927a3e0cf4f2b0f9113161e00b6fb8dbb88acb4"
+   },
+   "raw-inline-sz-4": {
+    "count": 5483,
+    "sha256": "1bb3cf0bda1fc9ab137e806efc11ab8774a343cd6058db3b0ddc699402bf9986"
+   },
+   "value-name-default": {
+    "count": 148355,
+    "sha256": "d0adaae94978279fe96d20ba94ba5c41290893040adcfba2e070bf9c70556d1a"
+   }
+  },
+  "software-a55bef11": {
+   "data-follows-raw": {
+    "count": 10,
+    "sha256": "62b7efb41b4616d8194c2b4fbb0c4e1b1320af963c07b12f062f738e4de389cb"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 5667,
+    "sha256": "a58c44f823127868074c25b149af5c8efff850631f920ab206b8bf9b21073f16"
+   },
+   "raw-dword-width": {
+    "count": 1,
+    "sha256": "9f0557fb717af76d4bc348819edc94899513ec0eb2d838ea313a7d980e754fa0"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 19,
+    "sha256": "6e906d625f7ccb0d6c43b3bec345e26b2ffdea7f04deef525e6514f3949da6cb"
+   },
+   "raw-inline-sz-4": {
+    "count": 20508,
+    "sha256": "aa5f1bed6511996a79ce3ce0750ad9ff48ed4e5b199145f298e3f4fedb1347d2"
+   },
+   "value-name-default": {
+    "count": 213426,
+    "sha256": "e32267ac83cd3b118b0ca70ed6b37d32bb03e6c038a6db76a143af08d57c2598"
+   }
+  },
+  "software-b668baf0": {
+   "data-follows-raw": {
+    "count": 10,
+    "sha256": "10aeb402bed97fefe952bcdd534bd9bcd7cec21eb09775d983f7df6abdcd1cd5"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 7678,
+    "sha256": "9e45dda54404ce77ddc6e4e7a58ad342d72363b1a65028862ee0fdf7449a156f"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 20,
+    "sha256": "b5ab4a0e9b3c7a1385a5f0585e1457aff3ca9c6b82965aca792ca6dbfc3172d8"
+   },
+   "raw-inline-sz-4": {
+    "count": 21289,
+    "sha256": "8768462f6c61584f6e0695ee51bb2dd3c762db778d03f1e2d13bceebd51e7f65"
+   },
+   "value-name-default": {
+    "count": 216800,
+    "sha256": "9205cf2ed5880a2a716a874f20f354185315b21059b02b116d52fa83b713949b"
+   }
+  },
+  "software-da5896d1": {
+   "data-follows-raw": {
+    "count": 12,
+    "sha256": "69388f205052c3b60e8e47d23a144924ff5b4c7ba807c0a7011beb290ed488de"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 4879,
+    "sha256": "ebf9ec3399997cb9e7c16e3ed1bbede1f885f7c57c07f3986a5f3acfa6537634"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 24,
+    "sha256": "bb4443b4feb6de6c89ec7049c8ed911b1e0c764dcfda3e1b77c583fc7544bad0"
+   },
+   "raw-inline-sz-4": {
+    "count": 16411,
+    "sha256": "8b34fc982103397e7795b2db848f72b624937aab110081fb46199fdbb5f90f7a"
+   },
+   "type-masked": {
+    "count": 1,
+    "sha256": "f379187872fa9104069dc58bab48cd7b024b0aec6dd4ca248f3b617d32e07331"
+   },
+   "value-name-default": {
+    "count": 215318,
+    "sha256": "a9a1fda557e253b601a6e723bab43ea9691cdb028badd166b64e16b824b3a72b"
+   }
+  },
+  "system-428f1ca9": {
+   "data-devprop-masked": {
+    "count": 1344,
+    "sha256": "f6eadec16bc73bbef65d19048aa489a1f87be62c8d65940328e7986fe8c5a8c4"
+   },
+   "data-follows-raw": {
+    "count": 661,
+    "sha256": "9f148030b208937d358fd893eb8fe31df858764bbb5a1e55b1fe3d5897581ab1"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 1474,
+    "sha256": "a69dbdd889b644213a1b13a177aab8cb3c4404c11447b73f8f184b8e6d7ff550"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 5,
+    "sha256": "624e8b572f56b53103f8ce720997d318eb654e48e98de435f7364f47cd0d176b"
+   },
+   "raw-generic-inline-4": {
+    "count": 320,
+    "sha256": "26614df28f0ff06d1013fc69187fb834f5e68c454e2077c3f5d9e9f2ef8ddf0b"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 351,
+    "sha256": "d45b7888775c5fc03c619f304df4a913c10490d8f27563639e1eda665eff0b2d"
+   },
+   "raw-inline-sz-4": {
+    "count": 815,
+    "sha256": "513b55b5900439bd62944adceda1de90b5468b8b6670777070a6d2f6bac94e5f"
+   },
+   "type-masked": {
+    "count": 2017,
+    "sha256": "7598ed43693b10719b6e898c7626881e8d2c36bb7f1a0ee8e37ce9365bab08a9"
+   },
+   "value-name-default": {
+    "count": 2396,
+    "sha256": "1adea604344d2a2d13bb05ecf6fb828e98dfe944731e30bc85355431e5bc6c2b"
+   }
+  },
+  "system-4eb0e327": {
+   "data-devprop-masked": {
+    "count": 3304,
+    "sha256": "444f86a1e7530330bbd248856263e1a6601d0668b9c484de359c5f62140e43f2"
+   },
+   "data-follows-raw": {
+    "count": 1826,
+    "sha256": "7e37ce3c31fd3a41d482122a2ed2e1dc4c3753ccc9ca49db4bbb5c9107c91fbe"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 2291,
+    "sha256": "bc70fe1722f44d0f74235c1f7d44db0b2006316c0b951989e80e977598df96fb"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 11,
+    "sha256": "e9ff35c8b8a0b8c661d27aa82a7bd25341d75440a6e1c0710f6b781d286a8a53"
+   },
+   "raw-generic-inline-4": {
+    "count": 674,
+    "sha256": "df8aaba1e9f3f54f22ca0486adbc22dd4cf78e56098e1872660dc5a5d944a9dd"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 1174,
+    "sha256": "435685ead3e236a9bc9d3f4a2213da42f3ef5b5bd894f0a5e93fdbac9ff8ee8e"
+   },
+   "raw-inline-sz-4": {
+    "count": 1280,
+    "sha256": "0e49a904acfc5400cdf30bb58a9ae787149c3faee8ffd7c94def9b5ca0873dd4"
+   },
+   "type-masked": {
+    "count": 5339,
+    "sha256": "35674b5de0846abe419be19f39604c7cbd40121ef923b4d7c5538d80feecf917"
+   },
+   "value-name-default": {
+    "count": 5784,
+    "sha256": "0e215e1510f7235e5b2374e7ef9ceeba7ba208b0cb859f3fdd6ad177dc1cb32a"
+   }
+  },
+  "system-c0186029": {
+   "data-devprop-masked": {
+    "count": 8242,
+    "sha256": "6e3a30ba16aa43b639399c894629245e54b5f7982d5b4c2b9e048a3b1afe3c23"
+   },
+   "data-follows-raw": {
+    "count": 4839,
+    "sha256": "e7a9452b428f340cf0ac74d53ce0b58aceee386f9a0b6b1deeeeecb5bd9aecd5"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 5691,
+    "sha256": "8987893f50eba82aa1208e755c95f064f7e1925bd255961a0cc14cdfdd294a12"
+   },
+   "raw-dword-width": {
+    "count": 21,
+    "sha256": "3333b62ddb1ac849eed7f4a0504b0189ef6f0f765fe523417895ba04ff243ebc"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 262,
+    "sha256": "676956563c039040297a0a476fb29b3b20e611d2810604d241898408859cc5a0"
+   },
+   "raw-generic-inline-4": {
+    "count": 1608,
+    "sha256": "7d6baf20cbd1cea7166f4f53311b620373fc6df44635c1d166cead1d08d27842"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 3017,
+    "sha256": "e3839c15ae828036e023b71245b71136de6aa64a698b069dc715967cfe6723ca"
+   },
+   "raw-inline-sz-4": {
+    "count": 1250,
+    "sha256": "85ee9e4d414e26718e3561d64cea0651e7d3ebcee6925bbd00dc8a9fb3445d34"
+   },
+   "type-masked": {
+    "count": 14391,
+    "sha256": "c6d852d34f0d8c716a84e8a8bfbbdf6f485308f1eb7b106a5b88272cc48b0989"
+   },
+   "value-name-default": {
+    "count": 16088,
+    "sha256": "93823003b0e0ae908491549251ddce4c35412167fe510183da8b0a37b84e5bf7"
+   }
+  },
+  "system-fa83c0b4": {
+   "data-devprop-masked": {
+    "count": 4772,
+    "sha256": "3dd6669dae2bffccb44a1e5be3135e35022660b1b5dc2862c195df51a141edb6"
+   },
+   "data-follows-raw": {
+    "count": 3224,
+    "sha256": "7cddfdfc989aaf9dff7e9aaf22508dceb6eef29b107cb854727b8e81b01435a8"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 3426,
+    "sha256": "44e214ce7d054b79e6c2a106fc41712fe483262e5458d39596c51b939deb666d"
+   },
+   "data-sz-raises": {
+    "count": 1,
+    "sha256": "0aab6b5d7f2e1beef8fe1538932dc46f210abfee71f1a391f47ddac82a93638b"
+   },
+   "raw-dword-width": {
+    "count": 12,
+    "sha256": "956839e21d3c76a96d738ab3cb3191b388eea5567ca579c62306d37851961410"
+   },
+   "raw-fixed-width-through-offset": {
+    "count": 186,
+    "sha256": "509b1e64e48c18f73fa0acda5311aa0fd67f4d2f5e85e53508fe0cb4f1615dd6"
+   },
+   "raw-generic-inline-4": {
+    "count": 1236,
+    "sha256": "6ab58a7711c976772793543cbf78c42f6646ee90e3dde23f7bfba0c9ca575a7c"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 1827,
+    "sha256": "c7bfda53b83e976c2d99c9b263862ed98afeb85a2415b4769c5227e27eccf0eb"
+   },
+   "raw-inline-sz-4": {
+    "count": 763,
+    "sha256": "090aa296215f9ef1b5e0861d1afb1abb1064ea7c988050f6b74b5fe8abed89e9"
+   },
+   "type-masked": {
+    "count": 8494,
+    "sha256": "e41b430d7f07859232458746e31807dcf5e5590dd48ed88075cf63df6d3fdcd7"
+   },
+   "value-name-default": {
+    "count": 9417,
+    "sha256": "94caddb34f44111674b82aace7c677c23faeca482c849bb4ad9f365ce3a1be8c"
+   }
+  },
+  "usrclass-64818629": {
+   "data-multisz-trailing-empty": {
+    "count": 104,
+    "sha256": "945ccae119b9db46879b42121f1e80963c6b4922e9f1e2aba26a6e1445180bff"
+   },
+   "raw-inline-sz-4": {
+    "count": 236,
+    "sha256": "50026c113b75b8a65a71eda1ee9bf4575c479c65c9115cefbb52ad115f46064d"
+   },
+   "value-name-default": {
+    "count": 5083,
+    "sha256": "70b85ef3814bf3df53d3b0575272cbdc15cb198d6530cbb373dec77b9cf3ab15"
+   }
+  },
+  "usrclass-d8e1aca9": {
+   "data-multisz-trailing-empty": {
+    "count": 51,
+    "sha256": "5861e226d5a5bd58bd281f90612bf6ea89ea54247678a02f1b97fff43783e726"
+   },
+   "raw-inline-sz-4": {
+    "count": 1600,
+    "sha256": "0c2874668e318b8e51122e8879851a492530beb17ba24d6f71bcbc7fb58e5fbf"
+   },
+   "value-name-default": {
+    "count": 964,
+    "sha256": "68c236926e024033dcae78e2d1c3df38f0c8f7292971a7a35c750ebe2abd23ae"
+   }
+  },
+  "usrclass-fb7fef15": {
+   "data-follows-raw": {
+    "count": 3,
+    "sha256": "b2b235c033a7968f6e66cc93c4693601b508297f10a0506510decf3365f925e0"
+   },
+   "data-multisz-trailing-empty": {
+    "count": 95,
+    "sha256": "3545b1d68e78e8be7d52d8ef5e3287964953935ded74d42dccbf815baf2f7b6a"
+   },
+   "raw-inline-multisz-empty": {
+    "count": 3,
+    "sha256": "b2b235c033a7968f6e66cc93c4693601b508297f10a0506510decf3365f925e0"
+   },
+   "raw-inline-sz-4": {
+    "count": 1738,
+    "sha256": "1e7c9afc57e8d39a32db9c3b84007f4912b293f693429dd8e0e785495fcad8f9"
+   },
+   "value-name-default": {
+    "count": 2547,
+    "sha256": "d2768f491da277119b186dc41bead0d515a2da8d9fa2e3db0e384704bdc8d38f"
+   }
+  }
+ },
+ "rules": {
+  "class-empty": "a class-name offset with length 0: python-registry gives \"\", crow_regf gives None",
+  "data-big-endian": "python-registry's REG_DWORD_BIG_ENDIAN is read through the offset field (see raw-fixed-width-through-offset)",
+  "data-devprop-masked": "a type with high bits set (the device-property types, 0xFFFF00xx) is decoded by python-registry as its low 12 bits (0xFFFF0010 as a FILETIME, 0xFFFF0012 as an unknown type); crow_regf matches the full type, so it keeps the raw bytes",
+  "data-filetime": "python-registry decodes type 0x10 as a FILETIME datetime; crow_regf keeps the raw bytes",
+  "data-follows-raw": "the decoded data differs only because python-registry read the wrong raw data (the raw rule for the same value says why)",
+  "data-multisz-raises": "python-registry raises decoding a REG_MULTI_SZ of odd length",
+  "data-multisz-trailing-empty": "python-registry's REG_MULTI_SZ keeps the empty strings the terminator leaves (['a', 'b', '', '']); crow_regf gives winreg's list",
+  "data-settings-composite": "python-registry decodes settings.dat composite types (0x100-0x11F); crow_regf keeps the raw bytes",
+  "data-sz-nul": "a REG_SZ / REG_EXPAND_SZ holding text after its first NUL: python-registry's decode_utf16le keeps some of it; winreg and crow_regf stop at the first NUL",
+  "data-sz-odd": "a REG_SZ / REG_EXPAND_SZ of odd length: python-registry keeps the odd byte as a character",
+  "data-sz-raises": "python-registry raises decoding a REG_SZ / REG_EXPAND_SZ (invalid UTF-16)",
+  "data-unknown-int": "python-registry decodes a 4-byte-or-shorter value of a type it does not know as an integer; crow_regf keeps the raw bytes",
+  "data-unknown-raises": "python-registry raises UnknownTypeException for a type it does not know; crow_regf keeps the raw bytes",
+  "key-subkeys-raise": "python-registry raises listing the key's subkeys",
+  "key-values-raise": "python-registry raises listing the key's values",
+  "name-cp1252": "a compressed (one byte per character) name is Latin-1, as Windows writes it; python-registry decodes it as cp1252, so 0x80-0x9F come out as other characters (0x80 is the euro sign)",
+  "name-cp1252-raises": "a compressed name holding a byte cp1252 does not define (0x81, 0x8D, 0x8F, 0x90, 0x9D): python-registry raises UnicodeDecodeError for the name",
+  "not-replayed": "python-registry does not apply the transaction logs; crow_regf (replay=True) reads the hive as the logs leave it (compared against python-registry over the recovered copy)",
+  "raw-dword-width": "a REG_DWORD whose data is not 4 bytes: python-registry returns the 4 bytes of the offset field whatever the length",
+  "raw-fixed-width-through-offset": "an inline REG_QWORD / REG_DWORD_BIG_ENDIAN / type 0x10, or one whose data is not its width: python-registry reads a fixed 8 or 4 bytes through the offset field as if it were a cell",
+  "raw-generic-inline-4": "an inline value of a type python-registry does not know is returned as all 4 bytes of the offset field instead of its length",
+  "raw-inline-multisz-empty": "an inline REG_MULTI_SZ is returned by python-registry as b'' whatever it holds",
+  "raw-inline-sz-4": "an inline REG_SZ / REG_EXPAND_SZ (4 bytes or fewer) is returned by python-registry as all 4 bytes of the offset field instead of its length",
+  "raw-raises": "python-registry raises reading the value's raw data",
+  "type-masked": "python-registry's value_type() keeps only the low 12 bits (DEVPROP_MASK_TYPE); crow_regf keeps the full 32-bit type (0xFFFF0012 stays 0xFFFF0012)",
+  "value-name-default": "python-registry names the default value \"(default)\"; crow_regf names it \"\" (winreg), with \"(default)\" accepted by Key.value() as an alias"
+ }
+}

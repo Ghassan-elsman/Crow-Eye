@@ -423,7 +423,14 @@ export async function getNarrativeMap(): Promise<string | null> {
   const b = getBridge() as any;
   if (!b || typeof b.getNarrativeMap !== 'function') return null;
   try {
-    return await b.getNarrativeMap();
+    // Off Crow-Eye's GUI thread when the bridge can (the read may wait for the
+    // case lock); the plain call otherwise.
+    const raw = await callSlotAsync(b, 'getNarrativeMap', [], MAP_ANSWER_TIMEOUT_MS);
+    if (typeof raw === 'string' && raw.includes('"__asyncError"')) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.__asyncError) throw new Error(parsed.__asyncError);
+    }
+    return raw;
   } catch (error) {
     console.error('Error getting narrative map:', error);
     return null;
@@ -432,17 +439,32 @@ export async function getNarrativeMap(): Promise<string | null> {
 
 /**
  * Commit one Narrative Map mutation through the backend (validates GEP + seals).
- * Returns the parsed result { ok, seal_hash, ... } or null in standalone mode.
+ * Returns the parsed result { ok, seal_hash, audit, change } or { ok: false, error }
+ * when the backend refused it. When the backend could not be reached the result is
+ * { ok: false, transport: true, error }, and null in standalone mode (no bridge):
+ * the caller treats both as "not saved".
  */
+// How long the map window waits for Crow-Eye's answer: longer than a commit's
+// wait for the case lock (15 s), so a slow answer is never taken for a lost one.
+export const MAP_ANSWER_TIMEOUT_MS = 25000;
+
 export async function commitMapEdit(eventJson: string): Promise<any | null> {
   const b = getBridge() as any;
   if (!b || typeof b.commitMapEdit !== 'function') return null;
   try {
-    const res = await b.commitMapEdit(eventJson);
-    return typeof res === 'string' ? JSON.parse(res) : res;
+    // Off Crow-Eye's GUI thread when the bridge can: a commit may wait for the
+    // case lock, and the window must not wait with it.
+    const res = await callSlotAsync(b, 'commitMapEdit', [eventJson], MAP_ANSWER_TIMEOUT_MS);
+    const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+    if (parsed && typeof parsed === 'object' && parsed.__asyncError) {
+      return { ok: false, transport: true, error: String(parsed.__asyncError) };
+    }
+    return parsed && typeof parsed === 'object'
+      ? parsed
+      : { ok: false, transport: true, error: 'no answer from Crow-Eye' };
   } catch (error) {
     console.error('Error committing map edit:', error);
-    return null;
+    return { ok: false, transport: true, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -495,7 +517,8 @@ interface AsyncCapableBridge {
   asyncResult?: { connect: (cb: (requestId: string, payload: string) => void) => void };
   [slot: string]: unknown;
 }
-export function callSlotAsync(bridge: AsyncCapableBridge, method: string, args: unknown[]): Promise<string> {
+export function callSlotAsync(bridge: AsyncCapableBridge, method: string, args: unknown[],
+                              timeoutMs?: number): Promise<string> {
   if (!bridge || typeof bridge.callAsync !== 'function' || !bridge.asyncResult
       || typeof bridge.asyncResult.connect !== 'function') {
     return Promise.resolve((bridge[method] as (...a: unknown[]) => string | Promise<string>)(...args));
@@ -510,7 +533,20 @@ export function callSlotAsync(bridge: AsyncCapableBridge, method: string, args: 
   asyncSeq += 1;
   const id = `eye-${asyncPage}-${asyncSeq}`;
   return new Promise<string>((resolve) => {
-    asyncPending.set(id, resolve);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    asyncPending.set(id, (payload: string) => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(payload);
+    });
+    // An answer that never comes (Crow-Eye closed the call, or hung) ends as a
+    // failed answer after timeoutMs, in words; a late answer is then ignored.
+    if (timeoutMs && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!asyncPending.has(id)) return;
+        asyncPending.delete(id);
+        resolve(JSON.stringify({ __asyncError: `Crow-Eye did not answer within ${Math.round(timeoutMs / 1000)} s` }));
+      }, timeoutMs);
+    }
     bridge.callAsync!(method, id, JSON.stringify(args));
   });
 }

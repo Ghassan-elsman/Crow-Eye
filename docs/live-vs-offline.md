@@ -2,7 +2,7 @@
 
 Crow-Eye parses the registry two ways. `Artifacts_Collectors/Regclaw.py` reads the running machine
 through `winreg`; `Artifacts_Collectors/offline_parsers/offline_RegClaw.py` reads collected hive
-files through `python-registry`. They write the same 108 tables into the same `registry_data.db`.
+files through `crow_regf`, Crow-Eye's own hive reader. They write the same 108 tables into the same `registry_data.db`.
 
 They do **not** produce identical output, and they never can. Some of the difference is the evidence
 itself — a hive file cannot contain a key Windows builds in memory at boot — and some is a decision
@@ -114,8 +114,8 @@ The canonical form is `MACHINE\username`, defined by `user_identity.display_owne
   invents an account that was never on the evidence. Offline derives the owner from the hive itself
   and the SAM that came with it.
 
-Both parsers previously carried a second, ad-hoc path that produced a bare `Ghass` where the other
-produced `CROW-PC\Ghass` — the same user under two labels in one table. Both now go through
+Both parsers previously carried a second, ad-hoc path that produced a bare `analyst` where the other
+produced `WORKSTATION-01\analyst` — the same user under two labels in one table. Both now go through
 `display_owner`.
 
 ### ControlSets

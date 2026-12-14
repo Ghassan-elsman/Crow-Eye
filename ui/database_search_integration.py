@@ -47,6 +47,7 @@ class DatabaseSearchIntegration:
             'mft_standard_info': ('MFT Standard Info', 'MFT_standard_info_table', 'mft_loader', 'id', ['record_number', 'creation_time']),
             'mft_data_attributes': ('MFT Data Attributes', 'MFT_data_attributes_table', 'mft_loader', 'id', ['record_number', 'attribute_type']),
             'ntfs_integrity_findings': ('MFT Integrity Findings', 'MFT_integrity_findings_table', 'mft_loader', 'id', ['finding_id', 'record_number']),
+            'ntfs_secure_owners': ('MFT File Owners', 'MFT_secure_owners_table', 'mft_loader', 'id', ['security_id', 'owner_sid']),
             
             # USN tables - under MFT_USN_tab_widget -> USN Journal tab
             'journal_events': ('USN Journal', 'USN_table', 'usn_loader', 'id', ['usn', 'filename', 'timestamp', 'file_name']),
@@ -177,6 +178,9 @@ class DatabaseSearchIntegration:
             'ai_agent_file_versions': ('AI Agents', 'AIAgents_file_versions_table', None, 'id', ['file_path', 'sha1']),
             'ai_agent_processes': ('AI Agents', 'AIAgents_processes_table', None, 'id', ['pid', 'session_id']),
             'ai_agent_settings': ('AI Agents', 'AIAgents_settings_table', None, 'id', ['setting', 'value']),
+            'ai_agent_memory': ('AI Agents', 'AIAgents_memory_table', None, 'id', ['path', 'name', 'content']),
+            'ai_agent_automations': ('AI Agents', 'AIAgents_automations_table', None, 'id',
+                                     ['name', 'action', 'path']),
         }
     
     def show_search_dialog(self, case_directory: str):
@@ -411,7 +415,8 @@ class DatabaseSearchIntegration:
                 return None
             
             # Query the database
-            conn = sqlite3.connect(db_path)
+            from utils import evidence_db   # read-only: viewing never writes (D152-PERF2)
+            conn = evidence_db.connect(db_path)
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             

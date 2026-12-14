@@ -53,6 +53,9 @@ export default function ItemDetailPanel({ detail, loading, onClose }) {
               <div className="mace-row"><span className="mace-k">FAT accessed</span><span>{fmtWhen(t.accessed)}</span><span></span></div>
             </>}
             <div className={'mace-row' + (detail.macMismatch ? ' diff' : '')}><span className="mace-k">{isBag ? 'Recorded by Explorer (dates this item)' : 'Key last write'}</span><span>{fmtWhen(t.lastWritten || t.keyLastWrite)}</span><span></span></div>
+            {isBag && t.viewWritten
+              ? <div className="mace-row"><span className="mace-k">View configured (displayed)</span><span>{fmtWhen(t.viewWritten)}</span><span></span></div>
+              : null}
           </div>
           {detail.macMismatch
             ? <div className="flag-line">Embedded folder time and the registry write time fall on different days &mdash; the bag may predate this hive, or a time was altered.</div>
@@ -63,6 +66,8 @@ export default function ItemDetailPanel({ detail, loading, onClose }) {
           <div className="detail-card">
             <div className="detail-card-title">Shellbag record</div>
             <div className="mace">
+              <div className="mace-row"><span className="mace-k">Explored</span><span>{detail.explored === true ? 'Yes — the shell rendered this folder’s view' : detail.explored === false ? 'No — only traversed on the way to a deeper folder' : '—'}</span><span></span></div>
+              {detail.archiveFormat ? <div className="mace-row"><span className="mace-k">Archive</span><span>Browsed as a folder &middot; {detail.archiveFormat}</span><span></span></div> : null}
               <div className="mace-row"><span className="mace-k">MFT record</span><span>{detail.mftRecord || '—'}</span><span></span></div>
               <div className="mace-row"><span className="mace-k">Size</span><span>{detail.size ? fmtBytes(detail.size) : '—'}</span><span></span></div>
               <div className="mace-row"><span className="mace-k">Registry path</span><span style={{ gridColumn: 'span 2', fontFamily: 'var(--mono)', whiteSpace: 'normal', wordBreak: 'break-all' }}>{detail.registryPath || '—'}</span></div>

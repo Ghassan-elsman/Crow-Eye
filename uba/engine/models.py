@@ -5,6 +5,11 @@ import json
 from dataclasses import dataclass, field, asdict
 from typing import List, Optional
 
+# json.dumps(..., default=str, sort_keys=True), made once: dumps builds a new
+# encoder on every call with arguments, twice per event (D152-PERF2). The
+# same encoder, so the same text and the same event ids.
+_ID_JSON = json.JSONEncoder(default=str, sort_keys=True).encode
+
 # Behavior classes (who/what layer of the master matrix)
 CLASS_USER = "user"
 CLASS_APPLICATION = "application"
@@ -29,6 +34,43 @@ ACTOR_USER = "User"
 ACTOR_APPLICATION = "Application"
 ACTOR_SYSTEM = "System"
 ACTOR_EMPTY = ""
+
+
+# The characters of the Unicode White_Space property, spelled out: U+0009-000D,
+# 0020, 0085, 00A0, 1680, 2000-200A, 2028, 2029, 202F, 205F, 3000. str.strip()
+# with no argument also takes U+001C-001F, which are not White_Space (round
+# UBA-R2, revision 13, L4).
+WHITE_SPACE = ("\u0009\u000a\u000b\u000c\u000d\x20\u0085\u00a0\u1680"
+               "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+               "\u2028\u2029\u202f\u205f\u3000")
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def is_user_type(actor_type) -> bool:
+    """Whether a stored actor_type names a User: the value trimmed of exactly
+    the Unicode White_Space characters (WHITE_SPACE) at both ends, then its
+    ASCII letters lower-cased (no other letter changes, so 'u' + U+017F +
+    'er' and U+0130 + 'user' are no user), equal to 'user'. None is no User.
+    Any other value is read as its str(). The one meaning
+    every engine comparison reads, the same as the full edition's is_user_type and
+    the desktop page's tokens.isUserType (round UBA-R2, revision 13, L4)."""
+    return actor_type_key(actor_type) == ACTOR_USER
+
+
+_ACTOR_TYPE_KEYS = {"user": ACTOR_USER, "system": ACTOR_SYSTEM, "application": ACTOR_APPLICATION}
+
+
+def actor_type_key(actor_type):
+    """The one normaliser of a stored actor_type (round UBA-R2, revision 14,
+    F8): 'User', 'System' or 'Application' when the value, trimmed of
+    exactly the Unicode White_Space characters (WHITE_SPACE) at both ends and
+    with its ASCII letters lower-cased, is 'user', 'system' or 'application';
+    None for anything else (None, '', 'Service', 'system' + U+001C, ...).
+    Every actor_type compare reads it, the same as the full edition's actor_type_key
+    and the desktop page's tokens.actorTypeKey."""
+    if actor_type is None:
+        return None
+    return _ACTOR_TYPE_KEYS.get(str(actor_type).strip(WHITE_SPACE).translate(_ASCII_LOWER))
 
 
 @dataclass
@@ -85,14 +127,14 @@ class BehaviorEvent:
     details: dict = field(default_factory=dict)   # small extras for the card
     evidence: List[EvidenceRef] = field(default_factory=list)
     event_id: str = ""            # stable hash, filled in __post_init__
-    # Who drove it (who_drove.py, after every rule): person | remote_person |
+    # Who drove it (the full edition, after every rule): person | remote_person |
     # program | automation | unknown, the kind of automation (script |
     # ai_agent) and the facts behind it. Not part of event_id.
     operator: str = ""
     operator_kind: str = ""
     operator_basis: str = ""
     # Whether the program a program activity names was the window in front
-    # (foreground) or running behind (background) then, and why (who_drove.py).
+    # (foreground) or running behind (background) then, and why (time in front).
     app_state: str = ""
     app_state_basis: str = ""
 
@@ -103,12 +145,12 @@ class BehaviorEvent:
             # Behaviour Wing or the Eye pointed at (2026-11-03). The facts the
             # sentence is built from (details) stay in, so two events from the
             # same rows that say different things still differ.
-            basis = json.dumps([
+            basis = _ID_JSON([
                 self.rule_id, self.ts_start, self.ts_end, self.activity,
                 self.actor_name, self.actor_sid, self.app_name,
-                json.dumps(self.details, default=str, sort_keys=True),
+                _ID_JSON(self.details),
                 [(e.db, e.table, e.rowids[:5], e.rowid_range) for e in self.evidence],
-            ], default=str, sort_keys=True)
+            ])
             self.event_id = hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
     def to_row(self) -> dict:

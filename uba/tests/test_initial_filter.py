@@ -28,7 +28,7 @@ from uba.uba_bridge import UBABridge, normalise_initial_filter  # noqa: E402
 SID = "S-1-5-21-1837504242-3964489493-3378464631-1001"
 HIT_FILTER = {"actor_sids": [SID], "actors": [], "start": "2026-02-15 17:33:17",
               "end": "2026-02-15 17:53:24",
-              "label": "Behaviour Results: Ghass, Mass File Deletion Burst (Behaviour)"}
+              "label": "Behaviour Results: analyst, Mass File Deletion Burst (Behaviour)"}
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +61,7 @@ def test_the_slot_round_trips(qapp, tmp_path):
 
     seen = []
     bridge.initialFilterChanged.connect(seen.append)
-    second = {"actor_sids": [SID], "label": "Behaviour Results: Ghass"}
+    second = {"actor_sids": [SID], "label": "Behaviour Results: analyst"}
     answer = bridge.set_initial_filter(second)
     assert answer["seq"] == 2
     assert len(seen) == 1 and json.loads(seen[0]) == answer

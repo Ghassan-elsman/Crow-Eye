@@ -4,7 +4,7 @@ import { MEASURE_COLOR } from '../styles/tokens.js'
 // The numbers an investigator meets again and again - data sent and received,
 // keyboard, mouse and focus time, commands, files, requests, runs - each as a
 // small card with its own icon, so the kind of number is seen before it is
-// read (Ghassan, 2026-11-03). One neutral "measure" colour (tokens
+// read. One neutral "measure" colour (tokens
 // MEASURE_COLOR): a measurement is not an actor or a severity; sent and
 // received are told apart by the arrow, not by colour.
 
@@ -22,7 +22,9 @@ function seconds(s) {
 }
 const count = (n) => Math.round(n).toLocaleString()
 
-// key in details -> how it reads. The first key present of each row wins.
+// key in details -> how it reads. The first key present of each row wins. An
+// AI session's day line shows its day's counts (day_*), the ones its
+// sentence gives, never the whole session's (round UBA-R4, revision 11, R11-4).
 const FACTS = [
   { keys: ['bytes_sent'], icon: 'arrowUp', label: 'sent', fmt: bytes, raw: 'bytes', flow: 'up' },
   { keys: ['bytes_received'], icon: 'arrowDown', label: 'received', fmt: bytes, raw: 'bytes', flow: 'down' },
@@ -30,10 +32,10 @@ const FACTS = [
   { keys: ['mouse_s'], icon: 'mouse', label: 'mouse', fmt: seconds, raw: 'seconds' },
   { keys: ['focus_s'], icon: 'appWindow', label: 'in front', fmt: seconds, raw: 'seconds' },
   { keys: ['watch_seconds'], icon: 'play', label: 'watched', fmt: seconds, raw: 'seconds' },
-  { keys: ['prompts'], icon: 'message', label: 'requests', fmt: count },
-  { keys: ['command_count', 'commands'], icon: 'terminal', label: 'commands', fmt: count },
-  { keys: ['file_count', 'file_changes'], icon: 'file', label: 'files changed', fmt: count },
-  { keys: ['sub_agents'], icon: 'run', label: 'sub-agents', fmt: count },
+  { keys: ['day_prompts', 'prompts'], icon: 'message', label: 'requests', fmt: count },
+  { keys: ['day_commands', 'command_count', 'commands'], icon: 'terminal', label: 'commands', fmt: count },
+  { keys: ['day_file_changes', 'file_count', 'file_changes'], icon: 'file', label: 'files changed', fmt: count },
+  { keys: ['day_sub_agents', 'sub_agents'], icon: 'run', label: 'sub-agents', fmt: count },
   { keys: ['run_count'], icon: 'run', label: 'runs', fmt: count },
 ]
 

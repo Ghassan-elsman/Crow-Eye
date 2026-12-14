@@ -278,9 +278,9 @@ class TestFindingNarratives(unittest.TestCase):
         self.assertEqual(n["meta"]["created_from"], "Any persistence?")
 
     def test_idempotent_by_created_from(self):
-        a = self.svc.upsert_finding_narrative("Finding A", "r", "Q?",
-                                              evidence=[{"kicker": "x", "data": "d", "ref": "x:1"}])
-        b = self.svc.upsert_finding_narrative("Finding A (updated)", "r2", "Q?")
+        # An open finding (round DM, round 3: a PROVEN claim never changes its text).
+        a = self.svc.upsert_finding_narrative("Finding A", "r", "Q?", evidence=[], state="open")
+        b = self.svc.upsert_finding_narrative("Finding A (updated)", "r2", "Q?", evidence=[], state="open")
         self.assertEqual(a, b)  # same originating question → same narrative, updated
         self.assertEqual(len(self.svc.load_graph()["narratives"]), 1)
         self.assertEqual(self.svc.load_graph()["narratives"][0]["title"], "Finding A (updated)")
@@ -406,7 +406,12 @@ class TestPhase1GlobalsAndVerdictState(unittest.TestCase):
     def test_set_verdict_state_proven_then_unproven(self):
         self.svc.set_verdict_state("proven", reason="All narratives proven.")
         self.assertEqual(self.svc.load_graph()["verdict"]["state"], "proven")
+        # Round DM, round 5: once proven, the Eye never changes the verdict's state;
+        # only the investigator does.
         self.svc.set_verdict_state("unproven", reason="Evidence contradicts.")
+        self.assertEqual(self.svc.load_graph()["verdict"]["state"], "proven")
+        self.svc.commit({"action": "STATE_CHANGE", "actor": "investigator", "kind": "verdict",
+                         "id": "verdict", "state": "unproven", "reason": "Evidence contradicts."})
         self.assertEqual(self.svc.load_graph()["verdict"]["state"], "unproven")
 
     def test_invalid_verdict_state_rejected(self):

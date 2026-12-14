@@ -32,7 +32,8 @@ import struct
 logger = logging.getLogger(__name__)
 
 try:
-    from Registry import Registry
+    # Crow-Eye's own hive reader, python-registry's shapes.
+    from Artifacts_Collectors.crow_regf import Registry
     try:
         from Artifacts_Collectors.registry_hive_cache import open_hive as _open_hive
     except ImportError:
@@ -109,10 +110,11 @@ def _key(reg, path):
 def _default_value(key):
     """The key's default value, or None.
 
-    python-registry reports a default value as the literal name "(default)",
-    lowercase, where winreg gives an empty name. Every SECURITY policy value is
-    stored as the default of its own key, so matching the wrong spelling here
-    would return nothing at all from a hive that is perfectly readable.
+    crow_regf names the default value "" as winreg does; the reader before it
+    reported the literal name "(default)", lowercase. Every SECURITY policy
+    value is stored as the default of its own key, so matching the wrong
+    spelling here would return nothing at all from a hive that is perfectly
+    readable - both are accepted.
     """
     if key is None:
         return None

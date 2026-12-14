@@ -75,15 +75,20 @@ class CaseConfigurationManager:
     switching, comparison, copying, and export/import capabilities.
     """
     
-    def __init__(self, cases_directory: str = "cases"):
+    def __init__(self, cases_directory: Optional[str] = None):
         """
         Initialize case configuration manager.
-        
+
         Args:
-            cases_directory: Directory for case configurations
+            cases_directory: Directory for case configurations. The default
+                is the configs folder's cases/ (config_manager
+                .resolve_cases_directory): per-user in the installed app,
+                never the working folder.
         """
-        self.cases_dir = Path(cases_directory)
-        
+        from .config_manager import resolve_cases_directory
+        self.cases_dir = resolve_cases_directory(cases_directory)
+        cases_directory = str(self.cases_dir)
+
         # Initialize sub-managers
         self.case_manager = CaseSpecificConfigurationManager(cases_directory)
         self.file_manager = CaseConfigurationFileManager(cases_directory)

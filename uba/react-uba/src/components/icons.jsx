@@ -4,7 +4,8 @@
  * names are resolved through ALIASES; unknown names fall back to a file.
  */
 
-import { ACTIVITY_ICONS } from './activityIcons.js'
+import { activityIconMarkup } from './activityIcons.js'
+import { groupOf } from '../styles/tokens.js'
 
 const P = {
   login: <><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><polyline points="10 17 15 12 10 7" /><line x1="15" y1="12" x2="3" y2="12" /></>,
@@ -58,7 +59,8 @@ const ALIASES = {
   credential_storage: 'shield', anti_forensics: 'alert',
   web_search: 'search', site_visit: 'globe', file_upload: 'upload',
   communication_app: 'users', crypto_wallet: 'chip', open_tabs: 'appWindow',
-  media_playback: 'play',
+  media_playback: 'play', bookmark: 'globe', system_upkeep: 'settings',
+  typed_address: 'search', top_sites: 'globe', reading_list: 'file', capability_use: 'chip',
   printer_added: 'chip', remote_desktop_out: 'appWindow', cloud_sync: 'refresh',
   usb_copy: 'usb', files_collected: 'folder',
   input: 'appWindow',
@@ -76,6 +78,7 @@ const ALIASES = {
   log_cleared: 'shieldOff', privileged_logon: 'shield', runas: 'shield',
   account_enumeration: 'users', account_management: 'userCog',
   windows_update: 'refresh',
+  program_first_seen: 'run', persistence_first_seen: 'zap',
 }
 
 export function Icon({ name, size = 18, color = 'currentColor', strokeWidth = 2, style }) {
@@ -89,12 +92,13 @@ export function Icon({ name, size = 18, color = 'currentColor', strokeWidth = 2,
   )
 }
 
-// Full-colour Windows-look drawing for a behaviour activity. The colours are
+// The drawing for a behaviour activity (2026-11-12): its bold white shape
+// says what happened, its tile the action group's colour. The colours are
 // the drawing's own, so no tint is applied; who acted is shown by the card's
-// dot and actor pill. An analyst-created rule shows the user_rule drawing.
+// dot and actor pill. An analyst-created rule shows the rule glyph on its
+// activity's group tile; a kind with no drawing its group's tile and a pulse.
 export function ActivityIcon({ activity, userRule = false, size = 20, style }) {
-  const markup = ACTIVITY_ICONS[userRule ? 'user_rule' : activity]
-    || ACTIVITY_ICONS.file_opened
+  const markup = activityIconMarkup(activity, groupOf(activity), userRule)
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
       style={style} aria-hidden="true"

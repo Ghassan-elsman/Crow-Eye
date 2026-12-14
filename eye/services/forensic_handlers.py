@@ -569,6 +569,7 @@ class ForensicHandlers:
         rows: List[Dict[str, Any]] = []
         searched, skipped, total = [], [], 0
         not_applied: List[str] = []         # tables whose row filter the source could not run
+        lists_not_split: List[str] = []     # JSON-list time columns the source could not read
 
         for artifact, entries in amap.TIMESTAMP_MAPPINGS.items():
             if wanted and artifact not in wanted:
@@ -593,7 +594,8 @@ class ForensicHandlers:
                     continue
                 got, n = self._timeline_rows(
                     db_service, db_name, artifact, table, column, entry,
-                    bounded, start, end, limit, routine_ids, not_applied)
+                    bounded, start, end, limit, routine_ids, not_applied,
+                    lists_not_split)
                 total += n
                 rows.extend(got)
 
@@ -619,6 +621,10 @@ class ForensicHandlers:
             note += (" The row filter of %s could not be run by this data source, so "
                      "those tables are shown without it (more rows than on the desktop)."
                      % ", ".join(sorted(not_applied)))
+        if lists_not_split:
+            note += (" The times held as a list in %s could not be taken apart by this data "
+                     "source, so those events are missing here (each row's last run is "
+                     "still shown)." % ", ".join(sorted(lists_not_split)))
         out = {
             "success": True,
             "window": {"start": start, "end": end},
@@ -630,6 +636,8 @@ class ForensicHandlers:
         }
         if not_applied:
             out["row_filters_not_applied"] = sorted(not_applied)
+        if lists_not_split:
+            out["list_times_not_split"] = sorted(lists_not_split)
         return out
 
     # ------------------------------------------------------------------ #
@@ -780,6 +788,10 @@ class ForensicHandlers:
                          "events_in_case": engine.stats.get("total_events"),
                          "elapsed_seconds": engine.stats.get("elapsed_seconds")},
             "summary": {
+                # the rows by lane (round UA, round 7): the lanes the analysis
+                # stored (the slim edition's two: 'ai' and 'other')
+                "by_lane": [{"lane": r.get("actor") or "undecided", "events": r.get("events"),
+                             "records": r.get("records")} for r in summary.get("by_lane") or []],
                 "by_activity": summary["by_activity"][:25],
                 "by_actor": summary["by_actor"][:15],
                 "by_severity": summary["by_severity"],
@@ -829,9 +841,20 @@ class ForensicHandlers:
                     path = None
                 _files[logical] = os.path.relpath(path, engine.artifacts_dir) if path else logical
             return _files[logical]
+        # The slim edition (uba/edition.py) has two lanes, the AI agent's own
+        # records and the others, and no verdict of who did it
+        from uba import edition as _edition
+        slim = _edition.is_slim()
         events = []
         for e in page["events"]:
+            lane = (_edition.lane_of(e) if slim else (e.get("actor") or "undecided"))
             events.append({
+                "event_id": e.get("event_id"),
+                # who it was (round UA, round 7): the row's one lane, its label
+                # and what that label rests on (the full edition's)
+                "lane": lane,
+                **({} if slim else {"own_kind": e.get("own_kind") or "", "own_basis": e.get("own_basis") or ""}),
+                **({"person_activity": True} if lane == "person" and not slim else {}),
                 "time": e.get("ts_start"), "end": e.get("ts_end"),
                 "what": e.get("description"), "activity": e.get("activity"),
                 "rule": e.get("rule_id"), "class": e.get("behavior_class"),
@@ -842,11 +865,11 @@ class ForensicHandlers:
                 "app": e.get("app_name"), "severity": e.get("severity"),
                 "confidence": e.get("confidence"), "caveat": e.get("caveat"),
                 "occurrences": e.get("aggregate_count"),
-                # Who drove it (uba/engine/who_drove.py), with the facts behind it.
+                # Who drove it (the full edition's), with the facts behind it.
                 **({"driven_by": e.get("operator"),
                     "driven_by_kind": e.get("operator_kind") or None,
                     "driven_by_basis": e.get("operator_basis") or None}
-                   if e.get("operator") and e.get("operator") != "unknown" else {}),
+                   if e.get("operator") and e.get("operator") != "unknown" and not slim else {}),
                 # Was the program the window in front, or running behind, then.
                 **({"program_state": e.get("app_state"),
                     "program_state_basis": e.get("app_state_basis") or None}
@@ -867,14 +890,27 @@ class ForensicHandlers:
         if page["total"] > len(events):
             note = ("Showing %d of %d matching events (oldest first). Narrow with day, users, "
                     "activities or severities for the rest." % (len(events), page["total"]))
-        note += (" Each event is an interpretation of artifact rows: confirm a claim against its "
+        if slim:
+            note += (" 'lane' is 'ai' for an AI agent's own session records (what the agent ran, "
+                     "asked and changed) and 'other' for every other activity.")
+            note += (" Each event is an interpretation of artifact rows: confirm a claim against its "
+                     "evidence rows with query_database before stating it as fact; 'actor' is the "
+                     "account the record names, 'actor_basis' how that account was read, and "
+                     "'signed_in_user' only who was signed in.")
+            out["note"] = note.strip()
+            return out
+        # The full edition's lanes and its driver, in its own words where the
+        # copy holds them (eye_overlay.py); else, or when the overlay cannot
+        # be read, a plain note on the fields
+        plain = (" 'lane' is the row's lane as the analysis stored it; an account name is not a lane."
+                 " Each event is an interpretation of artifact rows: confirm a claim against its "
                  "evidence rows with query_database before stating it as fact; 'actor_basis' says "
-                 "how the person was attributed, and 'signed_in_user' is only who was signed in. "
-                 "'driven_by' says whether a person at the keyboard, a person remotely, a program "
-                 "by itself or automation (a script or other program acting as the user) drove it, and "
-                 "'driven_by_basis' gives the facts; keyboard and mouse input counts input sent "
-                 "by software too, so quote the basis rather than claiming a hand was on the "
-                 "keyboard.")
+                 "how the account was read, and 'signed_in_user' is only who was signed in.")
+        try:
+            from eye.services import eye_overlay
+            note += eye_overlay.note("query_user_behavior_lanes", plain)
+        except Exception:
+            note += plain
         out["note"] = note.strip()
         return out
 
@@ -921,7 +957,8 @@ class ForensicHandlers:
         return str(start), str(end), None
 
     def _timeline_rows(self, ds, db_name, artifact, table, column, entry,
-                       bounded, start, end, limit, routine_ids=None, not_applied=None):
+                       bounded, start, end, limit, routine_ids=None, not_applied=None,
+                       lists_not_split=None):
         """Rows from one (table, column), and how many there were in total.
 
         The count is taken separately from the rows so `total_in_window` is
@@ -978,9 +1015,29 @@ class ForensicHandlers:
                 row_filter = None
             else:
                 row_filter = translated
-        fetched, total = ds.time_window(
-            db_name, table, column, start, end, columns=columns, name_from=name_from,
-            event_ids=event_ids, row_filter=row_filter, text_time=ai_steps, limit=limit)
+        try:
+            from timeline.data import artifact_map as _am
+            is_list, same_as = _am.list_time_column(table, column)
+        except Exception:
+            is_list, same_as = False, None
+        if is_list:
+            # A JSON list of times (a .pf's `run_times`, B17): each entry is
+            # its own event at its own time, and an entry repeating
+            # `same_as` (the last run) is the event that column already
+            # gives. A source that cannot take the list apart says so; its
+            # datetime() of the list would silently match nothing.
+            if not hasattr(ds, "list_time_window"):
+                named = "%s.%s" % (table, column)
+                if lists_not_split is not None and named not in lists_not_split:
+                    lists_not_split.append(named)
+                return [], 0
+            fetched, total = ds.list_time_window(
+                db_name, table, column, start, end, columns=columns,
+                name_from=name_from, same_as=same_as, limit=limit)
+        else:
+            fetched, total = ds.time_window(
+                db_name, table, column, start, end, columns=columns, name_from=name_from,
+                event_ids=event_ids, row_filter=row_filter, text_time=ai_steps, limit=limit)
         if ai_steps:
             for r in fetched:
                 r["step_kind"] = r.pop("kind", None)
@@ -1019,11 +1076,12 @@ class ForensicHandlers:
             if is_log:
                 # An event log row has no name column; what it IS is its ID.
                 # `4688` tells a reader nothing, so the same table of meanings
-                # the timeline labels its markers from is used here.
+                # the timeline labels its markers from is used here, keyed on
+                # (provider, ID): Winlogon's 7001 is not Service Control
+                # Manager's "Service dependency failed".
                 try:
                     from timeline.data import artifact_map as _am
-                    meaning = _am.SIGNIFICANT_EVENT_IDS.get(
-                        int(r.get("EventID") or 0))
+                    meaning = _am.event_meaning(r.get("EventID"), r.get("Source"))
                 except Exception:
                     meaning = None
                 row["what"] = (meaning[1] if meaning

@@ -134,12 +134,81 @@ class TheHandlerAnswers(unittest.TestCase):
         self.assertTrue(ref["rules_fired"])
         self.assertTrue(ref["evidence_pointers"])
 
+    # A stored analysis is keyed on the evidence databases' SIZES (dd9a077,
+    # persisted_store._file_sig): a real re-parse only adds rows
+    # (dedupe_insert), so it grows a database, while a loader that merely
+    # opens the case churns the mtime and the -wal file. So a re-parse is
+    # simulated by adding rows, never by moving the mtime, and on a copy of the
+    # case so the class's own case and stored analysis stay as they were.
+
+    def _copy(self):
+        import shutil
+        import tempfile
+        from eye.services.forensic_handlers import ForensicHandlers
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="eye_uba_reparse_"))
+        shutil.copytree(os.path.join(self.case, "Target_Artifacts"), str(tmp / "Target_Artifacts"))
+        cm = _Cm(str(tmp))
+        h = ForensicHandlers(cm)
+
+        def done():
+            engine = (getattr(cm, "_uba_cache", None) or {}).get("engine")
+            if engine is not None:
+                engine.close()
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.addCleanup(done)
+        # the first call builds (or loads) the copy's analysis
+        self.assertTrue(h.handle_query_user_behavior({"summary_only": True})["success"])
+        return tmp, h
+
+    @staticmethod
+    def _evidence_db(tmp):
+        art = pathlib.Path(tmp, "Target_Artifacts")
+        reg = art / "registry_data.db"
+        return reg if reg.exists() else sorted(art.glob("*.db"))[0]
+
+    @staticmethod
+    def _add_rows(db):
+        """Append rows to a table, as a re-parse does, until the file grows."""
+        import sqlite3
+        conn = sqlite3.connect(str(db))
+        try:
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            target = None
+            for t in tables:
+                unique = [r for r in conn.execute("PRAGMA index_list(\"%s\")" % t) if r[2]]
+                if not unique and conn.execute("SELECT COUNT(*) FROM \"%s\"" % t).fetchone()[0]:
+                    target = t
+                    break
+            assert target, "no table without a unique index to append to"
+            before = os.path.getsize(str(db))
+            for _ in range(64):
+                conn.executemany("INSERT INTO \"%s\" SELECT * FROM \"%s\" LIMIT 1" % (target, target),
+                                 [()] * 200)
+                conn.commit()
+                if os.path.getsize(str(db)) > before:
+                    break
+        finally:
+            conn.close()
+
     def test_a_reparse_reruns_the_analysis(self):
-        db = next(pathlib.Path(self.case, "Target_Artifacts").glob("*.db"))
+        tmp, h = self._copy()
+        self.assertFalse(h.handle_query_user_behavior({"summary_only": True})["analysis"]["ran_now"],
+                         "nothing changed, yet the analysis ran again")
+        db = self._evidence_db(tmp)
+        before = db.stat().st_size
+        self._add_rows(db)
+        self.assertGreater(db.stat().st_size, before, "the re-parse did not grow the database")
+        self.assertTrue(h.handle_query_user_behavior({"summary_only": True})["analysis"]["ran_now"])
+
+    def test_negative_a_touch_that_only_moves_the_mtime_does_not_rerun(self):
+        tmp, h = self._copy()
+        db = self._evidence_db(tmp)
         st = db.stat()
-        os.utime(db, (st.st_atime, st.st_mtime + 10))
-        r = self.h.handle_query_user_behavior({"summary_only": True})
-        self.assertTrue(r["analysis"]["ran_now"])
+        os.utime(str(db), (st.st_atime, st.st_mtime + 10))
+        self.assertEqual(st.st_size, db.stat().st_size)
+        self.assertFalse(h.handle_query_user_behavior({"summary_only": True})["analysis"]["ran_now"],
+                         "an mtime-only touch (a loader opening the case) rebuilt the analysis")
 
     def test_each_call_closes_its_thread_connections(self):
         out = {}

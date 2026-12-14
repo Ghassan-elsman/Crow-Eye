@@ -3,7 +3,7 @@ import React from 'react'
 // Data moving in or out of the machine - network bytes sent and received, a
 // file downloaded - shown as the badge the User Behavior window uses for the
 // same numbers (uba/react-uba FactBadges.jsx and its `.fact` rules), so it reads
-// the same in every dashboard (Ghassan, 2026-11-04).
+// the same in every dashboard.
 //
 // - An arrow in a rounded square: up = sent / upload, down = received / download.
 // - The value in white and a short faint label ("sent" / "received").

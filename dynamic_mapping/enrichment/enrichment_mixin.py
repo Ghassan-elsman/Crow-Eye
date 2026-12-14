@@ -156,14 +156,14 @@ class EnrichmentMixin:
             Formatted string with inline enrichment
             
         Examples:
-            >>> format_enriched_value("S-1-5-21-1001", "Admin_Ghassan")
-            'S-1-5-21-1001 [Admin_Ghassan]'
+            >>> format_enriched_value("S-1-5-21-1001", "Admin_Example")
+            'S-1-5-21-1001 [Admin_Example]'
             
             >>> format_enriched_value("00:1A:2B:3C:4D:5E", None)
             '00:1A:2B:3C:4D:5E'
             
-            >>> format_enriched_value("S-1-5-21-1001", "Admin_Ghassan,LocalAdmin")
-            'S-1-5-21-1001 [Admin_Ghassan,LocalAdmin]'
+            >>> format_enriched_value("S-1-5-21-1001", "Admin_Example,LocalAdmin")
+            'S-1-5-21-1001 [Admin_Example,LocalAdmin]'
         """
         # Handle None value
         if value is None:

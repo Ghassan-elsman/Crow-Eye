@@ -16,6 +16,8 @@ import difflib
 import logging
 import re
 import sqlite3
+
+from utils.evidence_db import uri as _evidence_uri   # read-only opens (D152-PERF2)
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -188,7 +190,7 @@ class SqliteCaseDataSource:
         if path is None:
             raise FileNotFoundError(f"Database not found: {database_name}")
         conn = sqlite3.connect(
-            f"file:{path.as_posix()}?mode=ro", uri=True,
+            _evidence_uri(str(path)), uri=True,
             check_same_thread=False, timeout=30.0,
         )
         conn.row_factory = sqlite3.Row
@@ -928,7 +930,8 @@ class SqliteCaseDataSource:
     def _tables_at_path(self, db_path: Path) -> List[str]:
         """List user tables of a SQLite file by absolute path (read-only)."""
         try:
-            conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=10.0)
+            from utils.evidence_db import connect as _evidence_connect   # a short read (N3)
+            conn = _evidence_connect(str(db_path), timeout=10.0)
         except Exception:
             return []
         try:
@@ -1085,6 +1088,55 @@ class SqliteCaseDataSource:
                                  (start, end)).fetchone()[0]
             cur = conn.execute("SELECT %s FROM %s %s ORDER BY %s LIMIT %d"
                                % (", ".join(select), q(table), where, q(time_column), int(limit)),
+                               (start, end))
+            return [dict(r) for r in cur.fetchall()], total
+        except sqlite3.Error:
+            return [], 0
+        finally:
+            conn.close()
+
+    def list_time_window(self, database: str, table: str, list_column: str, start: str,
+                         end: str, columns=(), name_from=(), same_as: Optional[str] = None,
+                         limit: int = 100):
+        """The times held in a JSON-list column (a .pf's ``run_times``) that
+        fall in [start, end], each as its own row, oldest first: _rowid (the
+        row holding it), _when (the entry), _name and ``columns``, as
+        ``time_window`` returns them; and the count in the window.
+
+        ``same_as``: the column of the same row whose time the list repeats
+        (``last_executed``). An entry equal to it is the same event, which
+        ``time_window`` on that column already returns, so it is left out
+        here: one run, one event (B17)."""
+        def q(name):
+            return '"%s"' % str(name).replace('"', '""')
+        have = set(self.table_columns(database, table))
+        if list_column not in have:
+            return [], 0
+        lc = "p.%s" % q(list_column)
+        select = ["p.rowid as _rowid", "j.value as _when"]
+        names = [c for c in name_from if c in have]
+        if len(names) > 1:
+            select.append("COALESCE(%s) as _name"
+                          % ", ".join("NULLIF(p.%s, '')" % q(c) for c in names))
+        elif names:
+            select.append("p.%s as _name" % q(names[0]))
+        select += ["p.%s as %s" % (q(c), q(c)) for c in columns if c in have]
+        source = ("%s AS p, json_each(CASE WHEN json_valid(%s) THEN %s ELSE '[]' END) AS j"
+                  % (q(table), lc, lc))
+        where = ("WHERE j.type = 'text' AND datetime(j.value) BETWEEN datetime(?) "
+                 "AND datetime(?)")
+        if same_as and same_as in have:
+            where += (" AND (p.{s} IS NULL OR datetime(p.{s}) IS NULL OR "
+                      "datetime(j.value) != datetime(p.{s}))").format(s=q(same_as))
+        try:
+            conn = self._open_ro(database)
+        except Exception:
+            return [], 0
+        try:
+            total = conn.execute("SELECT count(*) FROM %s %s" % (source, where),
+                                 (start, end)).fetchone()[0]
+            cur = conn.execute("SELECT %s FROM %s %s ORDER BY datetime(j.value) LIMIT %d"
+                               % (", ".join(select), source, where, int(limit)),
                                (start, end))
             return [dict(r) for r in cur.fetchall()], total
         except sqlite3.Error:

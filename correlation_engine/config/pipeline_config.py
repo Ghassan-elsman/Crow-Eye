@@ -225,7 +225,7 @@ class PipelineConfig:
         """Point feather paths that no longer exist at this case's own copies.
 
         A pipeline stores absolute paths. A case folder that was moved, copied
-        or synced (the 16-2-2026 pipeline points at a OneDrive folder that no
+        or synced (one example case's pipeline points at a OneDrive folder that no
         longer holds it) kept the old ones, every feather then failed to
         resolve, and every Wing reported "this case has no ...". A path that
         still exists is never touched; one that does not is replaced only by a

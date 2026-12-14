@@ -1,11 +1,8 @@
 import { ActivityIcon } from './icons.jsx'
+import { useTime } from '../timeContext.js'
 import {
   END_BASIS_STYLE, END_BASIS_NOTE, logonTypeLabel, durationLabel,
 } from '../styles/tokens.js'
-
-function timeOf(ts) {
-  return ts ? ts.replace(' ', ' · ') : '—'
-}
 
 /**
  * Sign-in / sign-out as its own view.
@@ -17,6 +14,10 @@ function timeOf(ts) {
  * the log as if it were measured.
  */
 export default function SignInsView({ report, onFocusWindow }) {
+  const time = useTime()
+  // The zone's name without an offset: a list spans dates on both sides of a
+  // daylight-saving change, so each time names its own offset on hover.
+  const zoneName = time.words().split(',')[0]
   if (!report) return <p className="empty-hint">Loading…</p>
   const sessions = report.sessions || []
   const accounts = report.accounts || []
@@ -52,8 +53,8 @@ export default function SignInsView({ report, onFocusWindow }) {
                 <tr>
                   <th>Person</th>
                   <th>How they signed in</th>
-                  <th>Signed in</th>
-                  <th>Signed out</th>
+                  <th title={'Times in ' + zoneName + '; each time names its offset when you point at it'}>Signed in ({zoneName})</th>
+                  <th title={'Times in ' + zoneName + '; each time names its offset when you point at it'}>Signed out ({zoneName})</th>
                   <th className="num">For</th>
                   <th>How it ended</th>
                   <th className="num">Unlocks</th>
@@ -105,6 +106,8 @@ function SessionTiles({ sessions }) {
 }
 
 function SessionRow({ session: s, onFocusWindow }) {
+  const time = useTime()
+  const timeOf = (ts) => (ts ? time.dateTime(ts, { seconds: true }).replace(' ', ' · ') : '—')
   const end = END_BASIS_STYLE[s.end_basis] || END_BASIS_STYLE.open
   const windowEnd = s.end_ts || s.context_end_ts
   return (
@@ -112,10 +115,12 @@ function SessionRow({ session: s, onFocusWindow }) {
       <td>
         <span className="si-user"><ActivityIcon activity="logon" size={16} /> {s.username}</span>
       </td>
-      <td className="si-dim">{logonTypeLabel(s.logon_type)}</td>
-      <td className="si-mono">{timeOf(s.start_ts)}</td>
+      <td className="si-dim" title={s.source === 'winlogon' ? s.logon_type_label : undefined}>
+        {s.source === 'winlogon' ? 'Windows sign-in record' : logonTypeLabel(s.logon_type)}
+      </td>
+      <td className="si-mono" title={time.words(s.start_ts)}>{timeOf(s.start_ts)}</td>
       <td className="si-mono">
-        {s.end_ts ? timeOf(s.end_ts) : <span className="si-unknown">not recorded</span>}
+        {s.end_ts ? <span title={time.words(s.end_ts)}>{timeOf(s.end_ts)}</span> : <span className="si-unknown">not recorded</span>}
       </td>
       <td className="num si-mono">
         {s.duration_seconds === null
@@ -163,7 +168,7 @@ function AccountsSection({ accounts }) {
       ) : (
         <>
           <p className="si-dim">
-            Read from the computer's own account database. This survives a
+            Read from this computer's account database. This survives a
             Security log that has already rolled over, so it is often the only
             record that an account ever signed in at all.
           </p>
@@ -210,6 +215,7 @@ function AccountsSection({ accounts }) {
 }
 
 function UptimeSection({ uptime }) {
+  const time = useTime()
   if (uptime.length === 0) {
     return (
       <div className="si-section">
@@ -233,10 +239,10 @@ function UptimeSection({ uptime }) {
         {shown.map((w, i) => (
           <div className="si-up-row" key={i}>
             <ActivityIcon activity="boot_shutdown" size={15} />
-            <span className="si-mono">{w.start_ts}</span>
+            <span className="si-mono">{time.dateTime(w.start_ts)}</span>
             <span className="si-arrow">→</span>
             <span className="si-mono">
-              {w.end_ts || <span className="si-unknown">no shutdown recorded</span>}
+              {w.end_ts ? time.dateTime(w.end_ts) : <span className="si-unknown">no shutdown recorded</span>}
             </span>
           </div>
         ))}
@@ -257,7 +263,7 @@ function AuditingSection({ auditing, sessionCount }) {
       {auditing.audit_policy_available && auditing.entries.length > 0 ? (
         <>
           <p className="si-dim">
-            The computer's own audit policy, so a short list of sessions can be
+            This computer's audit policy, so a short list of sessions can be
             read as "auditing was limited" rather than "nobody signed in".
           </p>
           <div className="si-audit">

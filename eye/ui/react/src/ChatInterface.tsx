@@ -42,7 +42,9 @@ import {
 } from './bridge';
 import type { GroupedBackendResponse, BackendStatus } from './bridge';
 import { IconTrash, IconClipboardList, IconChartBar, IconSettings, IconLayers, IconBrain, IconDatabase } from './Icons';
-import eyeIcon from './assets/eye_icon.png';
+// The Eye's mark on its own 464 px canvas, anti-aliased (from the site's eye-mark@2x.webp; the
+// mark in eye_icon.png is a third of a 1024 px canvas with hard 1-bit edges, ~19 px in the tile).
+import eyeMark from './assets/eye_icon_mark.png';
 import './ChatInterface.css';
 
 const ChatInterface: React.FC = () => {
@@ -846,7 +848,7 @@ const ChatInterface: React.FC = () => {
             aria-label="Eye status"
             title={(isLoading || !bridgeReady) ? 'Click to see loading status' : 'Eye Forensic Assistant'}
           >
-            <img src={eyeIcon} alt="Eye" className="hdr-logo-img" />
+            <img src={eyeMark} alt="Eye" className="hdr-logo-img" draggable={false} />
           </button>
 
           <div className="hdr-brand-text">

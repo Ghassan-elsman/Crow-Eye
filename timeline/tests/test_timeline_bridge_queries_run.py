@@ -114,34 +114,23 @@ def _populated_time_columns(conn, table, db_name=""):
 
 
 def _find_case_dir():
-    """Newest directory holding a `registry_data.db`.
+    """The folder of the newest `registry_data.db` in the case CROW_EYE_CASE_ROOT names - and
+    None when it names none, so the case checks SKIP.
 
-    CROW_EYE_CASE_ROOT is authoritative when set - not merely tried first. It
-    used to be one root among several with the newest match winning, so a
-    fixture written minutes later anywhere under TEMP could silently override
-    the case the caller pointed at.
-    """
-    explicit = os.environ.get("CROW_EYE_CASE_ROOT")
-    roots = [explicit] if explicit else [os.path.join(REPO, "cases"),
-                                         os.environ.get("TEMP", "")]
+    It used to fall back to the newest registry_data.db under the repo's cases folder and
+    %TEMP%, and on a shared machine that was any session's stray fixture (D152 follow-up, test
+    author)."""
+    root = os.environ.get("CROW_EYE_CASE_ROOT")
+    if not root or not os.path.isdir(root):
+        return None
     found = []
-    for base in roots:
-        if not base or not os.path.isdir(base):
-            continue
-        for dirpath, _dirs, files in os.walk(base):
-            # pytest's own tmp dirs hold deliberately-broken fixtures, and a
-            # synthetic case marks itself: one left behind by a failed cleanup
-            # is NEWER than any real case, so it wins the `max()` below.
-            if "pytest-of-" in dirpath:
-                continue
-            if "NOT_A_REAL_CASE" in files:
-                continue
-            if "registry_data.db" in files:
-                p = os.path.join(dirpath, "registry_data.db")
-                try:
-                    found.append((os.path.getmtime(p), dirpath))
-                except OSError:
-                    pass
+    for dirpath, _dirs, files in os.walk(root):
+        if "registry_data.db" in files:
+            p = os.path.join(dirpath, "registry_data.db")
+            try:
+                found.append((os.path.getmtime(p), dirpath))
+            except OSError:
+                pass
     return max(found)[1] if found else None
 
 
@@ -190,7 +179,7 @@ def _stale_case_reason():
 
 STALE = _stale_case_reason()
 SKIP_CASE_CHECKS = CASE is None or bool(STALE)
-SKIP_WHY = ("no parsed case found; set CROW_EYE_CASE_ROOT to run these"
+SKIP_WHY = ("no case named: set CROW_EYE_CASE_ROOT to a parsed case folder to run these"
             if CASE is None else STALE)
 
 

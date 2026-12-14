@@ -35,13 +35,13 @@ def test_anthropic_reply_carries_usage():
     resp = NS(stop_reason="end_turn", model="claude-haiku-5-5",
               usage=NS(input_tokens=12, output_tokens=7, cache_read_input_tokens=3000,
                        cache_creation_input_tokens=50),
-              content=[NS(type="text", text="CROW-PC")])
+              content=[NS(type="text", text="WORKSTATION-01")])
     raw = mock.MagicMock()
     raw.parse.return_value = resp
     raw.headers = {}
     be._client = mock.MagicMock()
     be._client.messages.with_raw_response.create.return_value = raw
     out = be.generate("system", "computer name?")
-    assert out["content"] == "CROW-PC"
+    assert out["content"] == "WORKSTATION-01"
     assert out["usage"]["cache_read_input_tokens"] == 3000 and out["usage"]["output_tokens"] == 7
     assert be.session_usage["calls"] == 1

@@ -1,0 +1,4127 @@
+{
+ "capture_version": 1,
+ "sources": {
+  "machine": {
+   "amcache": {
+    "basis": "simulated",
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheCarvedValues": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "rows": [
+       "{\"acquisition_route\": \"file:collected\", \"entries_applied\": \"0\", \"highest_sequence\": null, \"hive_name\": \"Amcache.hve\", \"hive_path\": \"<case>\\\\live_acquisition\\\\amcache\\\\Amcache.hve\", \"id\": \"Amcache.hve\", \"log_format\": \"\", \"logs_found\": \"\", \"pages_applied\": \"0\", \"reason\": \"hive was closed cleanly; nothing to replay\", \"reorganized_at\": \"\", \"replayed\": \"0\", \"sequence_1\": \"1\", \"sequence_2\": \"1\", \"source_sha256\": \"cc553cecd09e8378a7f194158e06532659a0fb9a28e98213fdf4ff783eb3e234\", \"was_dirty\": \"0\"}"
+      ],
+      "sha256": "cf49961a4e7e7bb4677d2e763bab92552fadbdd205f75a522520d32743f29cb4"
+     },
+     "DeviceCensus": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 1,
+      "rows": [
+       "{\"bundle_manifest_path\": null, \"default_value\": null, \"hidden_arp\": null, \"id\": \"0000fixture0000\", \"inbox_modern_app\": null, \"install_date\": \"01/15/2024 10:00:00\", \"install_date_utc\": \"2024-01-15 10:00:00\", \"key_last_write\": \"2026-11-27 22:16:29\", \"language\": null, \"manifest_path\": null, \"msi_install_date\": null, \"msi_install_date_utc\": null, \"msi_package_code\": null, \"msi_product_code\": null, \"name\": \"Fixture App\", \"package_full_name\": null, \"program_id\": null, \"program_instance_id\": null, \"publisher\": \"Fixture Ltd\", \"registry_key_path\": null, \"root_dir_path\": \"C:\\\\Program Files\\\\Fixture\", \"source\": \"AddRemoveProgram\", \"store_app_type\": null, \"uninstall_string\": null, \"user_sid\": null, \"version\": \"1.2.3\"}"
+      ],
+      "sha256": "91d9e644aa0ebfb523ff49c052396406305d7bc2a4ac16d0f062733c0ce3a9f5"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 1,
+      "rows": [
+       "{\"appx_package_full_name\": null, \"appx_package_relative_id\": null, \"bin_file_version\": \"1.2.3.0\", \"bin_product_version\": null, \"binary_type\": null, \"file_id\": \"0000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"file_id_is_partial\": \"0\", \"file_id_verified\": null, \"id\": \"fixture.exe|0123456789abcdef\", \"is_os_component\": \"0\", \"key_last_write\": \"2026-11-27 22:16:29\", \"language\": null, \"link_date\": \"01/15/2024 10:00:00\", \"link_date_utc\": \"2024-01-15 10:00:00\", \"lower_case_long_path\": \"c:\\\\program files\\\\fixture\\\\fixture.exe\", \"name\": \"fixture.exe\", \"original_file_name\": null, \"product_name\": null, \"product_version\": null, \"program_association\": \"unassociated\", \"program_id\": \"0000fixture0000\", \"publisher\": \"fixture ltd\", \"size\": \"123456\", \"usn\": null, \"version\": \"1.2.3.0\"}"
+      ],
+      "sha256": "83de1d88d6b36a7ba5978bb7cb2b2608e121a9673579bcaa458c873bbb02aa23"
+     },
+     "InventoryApplicationFramework": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceContainer": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceInterface": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDriverBinary": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDriverPackage": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneous": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MareBackupApps": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "UnknownSubkeys": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "_result": {
+      "count": 1,
+      "rows": [
+       "{\"records\": 2, \"success\": true}"
+      ],
+      "sha256": "da39519f2217ec5a101010d9e27fe81dd62167dd566d454032ec7d0ee1e79884"
+     }
+    }
+   },
+   "devprop_time": {
+    "args": [
+     [
+      "Enum\\USB",
+      "VID_1234&PID_5678",
+      "0123456789ABCDEF",
+      "0064"
+     ],
+     [
+      "Enum\\USB",
+      "VID_1234&PID_5678",
+      "0123456789ABCDEF",
+      "0065"
+     ],
+     [
+      "Enum\\USB",
+      "VID_1234&PID_5678",
+      "0123456789ABCDEF",
+      "0066"
+     ],
+     [
+      "Enum\\USB",
+      "VID_1234&PID_5678",
+      "0123456789ABCDEF",
+      "0067"
+     ],
+     [
+      "Enum\\USBSTOR",
+      "Disk&Ven_Fixture&Prod_Stick&Rev_1.00",
+      "0123456789ABCDEF&0",
+      "0064"
+     ],
+     [
+      "Enum\\USBSTOR",
+      "Disk&Ven_Fixture&Prod_Stick&Rev_1.00",
+      "0123456789ABCDEF&0",
+      "0065"
+     ],
+     [
+      "Enum\\USBSTOR",
+      "Disk&Ven_Fixture&Prod_Stick&Rev_1.00",
+      "0123456789ABCDEF&0",
+      "0066"
+     ],
+     [
+      "Enum\\USBSTOR",
+      "Disk&Ven_Fixture&Prod_Stick&Rev_1.00",
+      "0123456789ABCDEF&0",
+      "0067"
+     ]
+    ],
+    "args_sha256": "8e642e5608639bf44966693eeb37e710e7ed2b1dc69561d76d80f4c9b0efaf77",
+    "basis": "simulated",
+    "tables": {
+     "devprop_time": {
+      "count": 8,
+      "rows": [
+       "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0064\", \"time\": \"2024-01-19 21:12:15\"}",
+       "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0065\", \"time\": \"2024-01-19 21:12:15\"}",
+       "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0066\", \"time\": \"2024-03-02 08:42:28\"}",
+       "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0067\", \"time\": \"2024-03-02 08:42:28\"}",
+       "{\"device\": \"VID_1234&PID_5678\", \"enum\": \"Enum\\\\USB\", \"instance\": \"0123456789ABCDEF\", \"pid\": \"0064\", \"time\": \"2024-01-19 21:12:15\"}",
+       "{\"device\": \"VID_1234&PID_5678\", \"enum\": \"Enum\\\\USB\", \"instance\": \"0123456789ABCDEF\", \"pid\": \"0065\", \"time\": \"2024-01-19 21:12:15\"}",
+       "{\"device\": \"VID_1234&PID_5678\", \"enum\": \"Enum\\\\USB\", \"instance\": \"0123456789ABCDEF\", \"pid\": \"0066\", \"time\": \"2024-03-02 08:42:28\"}",
+       "{\"device\": \"VID_1234&PID_5678\", \"enum\": \"Enum\\\\USB\", \"instance\": \"0123456789ABCDEF\", \"pid\": \"0067\", \"time\": \"\"}"
+      ],
+      "sha256": "b5fff3d9f2d01d7b1e96830124a5a4aed659163bfc131969caf948a6bc9f6f8e"
+     }
+    }
+   },
+   "image_view": {
+    "basis": "simulated",
+    "tables": {
+     "image_view": {
+      "count": 11,
+      "rows": [
+       "{\"exists\": false, \"hive\": \"SOFTWARE\", \"last_written\": null, \"path\": \"Nope\\\\Nothing\", \"subkeys\": [], \"values\": {}}",
+       "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u0080\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"short\": \"a\", \"x\\u0081y\": \"C:\\\\Fixture\\\\undefined.exe\"}}",
+       "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"microsoft\\\\windows\\\\currentversion\\\\RUN\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u0080\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"short\": \"a\", \"x\\u0081y\": \"C:\\\\Fixture\\\\undefined.exe\"}}",
+       "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\", \"subkeys\": [], \"values\": {\"Shell\": \"explorer.exe\", \"Userinit\": \"C:\\\\Windows\\\\system32\\\\userinit.exe,\", \"User\\u0131nit\": \"C:\\\\Fixture\\\\decoy.exe,\"}}",
+       "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [\"Caf\\u0080App\", \"FixtureApp\"], \"values\": {}}",
+       "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.383739\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\App Paths\", \"subkeys\": [\"fixture.exe\"], \"values\": {}}",
+       "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402899\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\TypedPaths\", \"subkeys\": [], \"values\": {\"url1\": \"C:\\\\Fixture\", \"url2\": \"a\"}}",
+       "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402899\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\u.exe\", \"UserApp\": \"C:\\\\Users\\\\fixtureuser\\\\app.exe\"}}",
+       "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.404416\", \"path\": \"Environment\", \"subkeys\": [], \"values\": {\"TEMP\": \"%USERPROFILE%\\\\AppData\\\\Local\\\\Temp\"}}",
+       "{\"export\": {\"hive\": \"HKLM\\\\SOFTWARE\", \"key\": {\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [{\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Caf\\u0080App\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Cafe App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}, {\"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\FixtureApp\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Fixture App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}], \"values\": {}}, \"keys_exported\": 3}}",
+       "{\"unavailable\": {}}"
+      ],
+      "sha256": "6025c218266647db64c982a1a0025e140bfc9a69cdf143834fdabedeba7f6d53"
+     }
+    }
+   },
+   "regclaw": {
+    "basis": "simulated",
+    "tables": {
+     "ApplicationArtifacts": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AutoStartPrograms": {
+      "count": 10,
+      "rows": [
+       "{\"command\": \"C:\\\\Fixture\\\\default.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Fixture\\\\euro.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"Caf\\u0080\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Fixture\\\\once.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\RunOnce\", \"last_written\": null, \"location\": \"HKLM RunOnce\", \"program_name\": \"Once\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Fixture\\\\undefined.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"x\\u0081y\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"FixtureApp\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Users\\\\fixtureuser\\\\app.exe\", \"disabled_at\": null, \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKCU Run\", \"program_name\": \"UserApp\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\Windows\\\\system32\\\\userinit.exe,\", \"disabled_at\": null, \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\", \"last_written\": null, \"location\": \"HKLM Winlogon\", \"program_name\": \"Userinit\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"C:\\\\u.exe\", \"disabled_at\": null, \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKCU Run\", \"program_name\": \"\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"a\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"short\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+       "{\"command\": \"explorer.exe\", \"disabled_at\": null, \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\", \"last_written\": null, \"location\": \"HKLM Winlogon\", \"program_name\": \"Shell\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}"
+      ],
+      "sha256": "19f10bce8ee2b14bd2fccd72bebbd0da85027d8f73252f5b21387de972df581c"
+     },
+     "BAM": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "BrowserHistory": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "CompatibilityAssistant": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "ComputerNameInfo": {
+      "count": 1,
+      "rows": [
+       "{\"computer_name\": \"FIXTURE-HOST\", \"installation_date\": \"2024-01-15 10:00:00\", \"product_id\": \"\", \"registered_organization\": \"\", \"registered_owner\": \"fixture owner\"}"
+      ],
+      "sha256": "70d0b3e4d0df31af7d68e2bf68149c019d701471d55fb1c6824e95aad5a8464c"
+     },
+     "ConnectedDevices": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DAM": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DefenderExclusions": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FeatureUsage": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FirewallRules": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InstalledSoftware": {
+      "count": 2,
+      "rows": [
+       "{\"display_name\": \"Cafe App\", \"display_version\": \"1.2.3\", \"install_date\": \"2024-01-15 00:00:00\", \"install_location\": \"C:\\\\Program Files\\\\Fixture\", \"publisher\": \"Fixture Ltd\", \"uninstall_string\": \"\"}",
+       "{\"display_name\": \"Fixture App\", \"display_version\": \"1.2.3\", \"install_date\": \"2024-01-15 00:00:00\", \"install_location\": \"C:\\\\Program Files\\\\Fixture\", \"publisher\": \"Fixture Ltd\", \"uninstall_string\": \"\"}"
+      ],
+      "sha256": "8847ef5f172feca1980d7911a7aa1b8d4447dbcb15314da08528383ebc793eb9"
+     },
+     "LastSaveMRU": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MUICache": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MountPoints2": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "NetworkInterfacesInfo": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "NetworkProfiles": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "NetworkShares": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Network_list": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "OfficeDocuments": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "OpenSaveMRU": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RDPClientMRU": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentApps": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentDocs": {
+      "count": 1,
+      "rows": [
+       "{\"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 0, \"name\": \"0\", \"row_data\": \"fixture.txt\", \"subkey\": \"main\", \"type\": \"REG_BINARY\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+      ],
+      "sha256": "5154c6336b049e0cf9b375ed1a1237c67ddbb3ef943b1a252a8d0d0a7c555a7c"
+     },
+     "RunMRU": {
+      "count": 2,
+      "rows": [
+       "{\"access_date\": null, \"command\": \"cmd\", \"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 1, \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}",
+       "{\"access_date\": null, \"command\": \"notepad\", \"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 0, \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+      ],
+      "sha256": "fccb1b01cb0407df9a21cd711671d2f9ef3fd078cad30426c4992fe743002d54"
+     },
+     "ScheduledTasks": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "SecurityPosture": {
+      "count": 29,
+      "rows": [
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"ControlSet001\\\\Control\\\\SecurityProviders\\\\WDigest\", \"last_written\": null, \"meaning\": \"credentials not cached in plaintext\", \"setting\": \"UseLogonCredential\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\\\\SystemRestore\", \"last_written\": null, \"meaning\": \"system restore not disabled\", \"setting\": \"DisableSR\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Policies\\\\System\", \"last_written\": null, \"meaning\": \"remote local-account admin restricted\", \"setting\": \"LocalAccountTokenFilterPolicy\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"Policies\\\\Microsoft\\\\Windows Defender\", \"last_written\": null, \"meaning\": \"Defender not disabled by policy\", \"setting\": \"DisableAntiSpyware\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"Policies\\\\Microsoft\\\\Windows Defender\\\\Real-Time Protection\", \"last_written\": null, \"meaning\": \"real-time protection not disabled\", \"setting\": \"DisableRealtimeMonitoring\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"SYSTEM\\\\CurrentControlSet\\\\Control\\\\DeviceGuard\", \"last_written\": null, \"meaning\": \"LSA not running protected\", \"setting\": \"LsaCfgFlags\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"SYSTEM\\\\CurrentControlSet\\\\Control\\\\DeviceGuard\", \"last_written\": null, \"meaning\": \"virtualisation-based security not enabled\", \"setting\": \"EnableVirtualizationBasedSecurity\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"0 / absent\", \"key_path\": \"SYSTEM\\\\CurrentControlSet\\\\Services\\\\LanmanWorkstation\\\\Parameters\", \"last_written\": null, \"meaning\": \"insecure guest logons refused\", \"setting\": \"AllowInsecureGuestAuth\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"1 / absent\", \"key_path\": \"SYSTEM\\\\CurrentControlSet\\\\Control\\\\Session Manager\\\\Power\", \"last_written\": null, \"meaning\": \"fast startup on - a shutdown is not a full shutdown\", \"setting\": \"HiberbootEnabled\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"1 / absent\", \"key_path\": \"SYSTEM\\\\CurrentControlSet\\\\Services\\\\LanmanWorkstation\\\\Parameters\", \"last_written\": null, \"meaning\": \"SMB signing required\", \"setting\": \"RequireSecuritySignature\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"1 / absent\", \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Policies\\\\Attachments\", \"last_written\": null, \"meaning\": \"downloads keep their Mark of the Web\", \"setting\": \"SaveZoneInformation\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"1\", \"key_path\": \"ControlSet001\\\\Control\\\\Terminal Server\", \"last_written\": null, \"meaning\": \"RDP disabled\", \"setting\": \"fDenyTSConnections\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"1\", \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Policies\\\\System\", \"last_written\": null, \"meaning\": \"UAC enabled\", \"setting\": \"EnableLUA\", \"time_basis\": null, \"value_decoded\": \"absent (Windows default)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"absent (off by default)\", \"key_path\": \"Policies\\\\Microsoft\\\\Windows\\\\PowerShell\\\\ModuleLogging\", \"last_written\": null, \"meaning\": \"PowerShell logging is off unless enabled - absence limits what evidence exists, it is not tampering\", \"setting\": \"EnableModuleLogging\", \"time_basis\": null, \"value_decoded\": \"not enabled\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"absent (off by default)\", \"key_path\": \"Policies\\\\Microsoft\\\\Windows\\\\PowerShell\\\\ScriptBlockLogging\", \"last_written\": null, \"meaning\": \"PowerShell logging is off unless enabled - absence limits what evidence exists, it is not tampering\", \"setting\": \"EnableScriptBlockLogging\", \"time_basis\": null, \"value_decoded\": \"not enabled\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"default\", \"default_value\": \"absent or 0\", \"key_path\": \"ControlSet001\\\\Control\\\\Lsa\", \"last_written\": null, \"meaning\": \"LSASS run as a protected process resists credential dumping\", \"setting\": \"RunAsPPL\", \"time_basis\": null, \"value_decoded\": \"absent\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"0x80000002 (system-managed, enabled)\", \"key_path\": \"ControlSet001\\\\Control\\\\FileSystem\", \"last_written\": null, \"meaning\": \"decides whether file last-access times are maintained\", \"setting\": \"NtfsDisableLastAccessUpdate\", \"time_basis\": null, \"value_decoded\": \"absent\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies by Windows build\", \"key_path\": \"ControlSet001\\\\Control\\\\SafeBoot\\\\Minimal\", \"last_written\": null, \"meaning\": \"services and drivers that still start in safe mode\", \"setting\": \"SafeBoot\\\\Minimal\", \"time_basis\": null, \"value_decoded\": \"0 entries\", \"value_raw\": \"0\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies by Windows build\", \"key_path\": \"ControlSet001\\\\Control\\\\SafeBoot\\\\Network\", \"last_written\": null, \"meaning\": \"services and drivers that still start in safe mode\", \"setting\": \"SafeBoot\\\\Network\", \"time_basis\": null, \"value_decoded\": \"0 entries\", \"value_raw\": \"0\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"ControlSet001\\\\Control\\\\CrashControl\", \"last_written\": null, \"meaning\": \"0 none, 1 complete, 2 kernel, 3 small, 7 automatic\", \"setting\": \"CrashDumpEnabled\", \"time_basis\": null, \"value_decoded\": \"(absent)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"ControlSet001\\\\Control\\\\CrashControl\", \"last_written\": null, \"meaning\": \"where a crash dump would be written\", \"setting\": \"DumpFile\", \"time_basis\": null, \"value_decoded\": \"(absent)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\", \"last_written\": null, \"meaning\": \"22000+ means Windows 11\", \"setting\": \"CurrentBuild\", \"time_basis\": null, \"value_decoded\": \"19045\", \"value_raw\": \"19045\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\", \"last_written\": null, \"meaning\": \"OS install time, Unix epoch\", \"setting\": \"InstallDate\", \"time_basis\": null, \"value_decoded\": \"1705312800\", \"value_raw\": \"1705312800\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\", \"last_written\": null, \"meaning\": \"SKU\", \"setting\": \"EditionID\", \"time_basis\": null, \"value_decoded\": \"Professional\", \"value_raw\": \"Professional\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\", \"last_written\": null, \"meaning\": \"feature update level\", \"setting\": \"DisplayVersion\", \"time_basis\": null, \"value_decoded\": \"22H2\", \"value_raw\": \"22H2\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Microsoft\\\\Windows NT\\\\CurrentVersion\", \"last_written\": null, \"meaning\": \"frozen at 'Windows 10' on Win11 - trust the build\", \"setting\": \"ProductName\", \"time_basis\": null, \"value_decoded\": \"Windows 10 Pro\", \"value_raw\": \"Windows 10 Pro\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Internet Settings\", \"last_written\": null, \"meaning\": \"1 means the proxy above is in use\", \"setting\": \"ProxyEnable\", \"time_basis\": null, \"value_decoded\": \"(absent)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"informational\", \"default_value\": \"varies\", \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Internet Settings\", \"last_written\": null, \"meaning\": \"traffic routed through a proxy\", \"setting\": \"ProxyServer\", \"time_basis\": null, \"value_decoded\": \"(absent)\", \"value_raw\": \"(absent)\"}",
+       "{\"assessment\": \"weakened\", \"default_value\": \"3\", \"key_path\": \"SYSTEM\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Memory Management\\\\PrefetchParameters\", \"last_written\": null, \"meaning\": \"0 off, 1 app, 2 boot, 3 both (default)\", \"setting\": \"EnablePrefetcher\", \"time_basis\": null, \"value_decoded\": \"0\", \"value_raw\": \"0\"}"
+      ],
+      "sha256": "5950b8fffe59a1f9b98f1af15d9e132cc9332ea0d952af1f42d779ee08d0787c"
+     },
+     "Shellbags": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "ShutdownInfo": {
+      "count": 1,
+      "rows": [
+       "{\"clean_shutdown\": null, \"shutdown_count\": null, \"shutdown_time\": \"\", \"shutdown_type\": \"\"}"
+      ],
+      "sha256": "091b6feed4317ef4fe26e1472342e7cb349bc91e8047c0e52a3c44b37c1c7852"
+     },
+     "SystemServices": {
+      "count": 3,
+      "rows": [
+       "{\"description\": \"\", \"display_name\": \"\", \"error_control\": 0, \"image_path\": \"%SystemRoot%\\\\System32\\\\svchost.exe -k LocalServiceNoNetwork\", \"service_dll\": \"\", \"service_name\": \"DPS\", \"service_type\": 32, \"start_type\": 4, \"status\": \"Disabled\"}",
+       "{\"description\": \"\", \"display_name\": \"\", \"error_control\": 0, \"image_path\": \"C:\\\\Fixture\\\\second.exe\", \"service_dll\": \"\", \"service_name\": \"Session2Svc\", \"service_type\": 16, \"start_type\": 3, \"status\": \"Manual\"}",
+       "{\"description\": \"a\", \"display_name\": \"Fixture Service\", \"error_control\": 0, \"image_path\": \"C:\\\\Program Files\\\\Fixture\\\\svc.exe\", \"service_dll\": \"\", \"service_name\": \"FixtureSvc\", \"service_type\": 16, \"start_type\": 2, \"status\": \"Auto Start\"}"
+      ],
+      "sha256": "30b3305bfce5429d223f140b21a074b9a7de2f354386499b9048f850fa84a9cf"
+     },
+     "TimeZoneInfo": {
+      "count": 1,
+      "rows": [
+       "{\"active_time_bias\": 0, \"agrees_with_tzi\": \"\", \"bias\": -60, \"daylight_bias\": -60, \"daylight_name\": \"@tzres.dll,-111\", \"daylight_name_raw\": \"@tzres.dll,-111\", \"daylight_start_rule\": \"unrecognised transition rule\", \"display_name\": \"\", \"dynamic_dst_disabled\": \"disabled - seasonal changes apply\", \"standard_name\": \"@tzres.dll,-322\", \"standard_name_raw\": \"@tzres.dll,-322\", \"standard_start_rule\": \"unrecognised transition rule\", \"time_zone_name\": \"W. Europe Standard Time\", \"utc_offset\": \"+01:00\"}"
+      ],
+      "sha256": "8b7ba1bedd27d1d7cc35010be854741648ac20549b77ce948d7c5a76f23b182b"
+     },
+     "TypedPaths": {
+      "count": 2,
+      "rows": [
+       "{\"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 0, \"name\": \"url1\", \"row_data\": \"C:\\\\Fixture\", \"type\": \"REG_SZ\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}",
+       "{\"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 1, \"name\": \"url2\", \"row_data\": \"a\", \"type\": \"REG_SZ\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+      ],
+      "sha256": "953a2be4bac3bafb41851924a33db5cfe826e28f0968a87d9feeb74702c52bf4"
+     },
+     "USBDevices": {
+      "count": 1,
+      "rows": [
+       "{\"description\": \"\", \"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"friendly_name\": \"Fixture Stick USB Device\", \"last_connected\": \"2024-03-02 08:42:28\", \"manufacturer\": \"\"}"
+      ],
+      "sha256": "8ab6aeb3dd0ed0df24a1ddc67b5a6899474966fc54af5f2b99a4188d00ae02f3"
+     },
+     "USBInstances": {
+      "count": 1,
+      "rows": [
+       "{\"device_id\": \"VID_1234&PID_5678\", \"instance_id\": \"0123456789ABCDEF\", \"parent_id\": \"\", \"service\": \"disk\", \"status\": \"\"}"
+      ],
+      "sha256": "9373fb0d97ac61cffe565b0890de7065a0e35941f63c753ad9528ac0abd7dfb7"
+     },
+     "USBProperties": {
+      "count": 4,
+      "rows": [
+       "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"Class\", \"property_type\": \"REG_SZ\", \"property_value\": \"DiskDrive\"}",
+       "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"FriendlyName\", \"property_type\": \"REG_SZ\", \"property_value\": \"Fixture Stick USB Device\"}",
+       "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"HardwareID\", \"property_type\": \"REG_MULTI_SZ\", \"property_value\": \"['USBSTOR\\\\\\\\DiskFixture_Stick', 'GenDisk', '', '']\"}",
+       "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"Service\", \"property_type\": \"REG_SZ\", \"property_value\": \"disk\"}"
+      ],
+      "sha256": "3e60923a76fb6676b5f1b0be687e9377923cdbf5efdd1d42f807280c99c4d9f2"
+     },
+     "USBStorageDevices": {
+      "count": 1,
+      "rows": [
+       "{\"device_id\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\", \"first_connected\": \"2024-01-19 21:12:15\", \"friendly_name\": \"Fixture Stick USB Device\", \"last_connected\": \"2024-03-02 08:42:28\", \"last_removed\": \"2024-03-02 08:42:28\", \"product_id\": \"Stick\", \"revision\": \"1.00\", \"serial_number\": \"0123456789ABCDEF&0\", \"vendor_id\": \"Fixture\"}"
+      ],
+      "sha256": "8dd265ae717a67c26aec3e2850e9259211562e5888acea0d8eff787c5e0ba7c3"
+     },
+     "USBStorageVolumes": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "UserAccounts": {
+      "count": 2,
+      "rows": [
+       "{\"account_created\": \"\", \"account_enabled\": null, \"account_expires\": \"\", \"account_flags\": \"\", \"account_type\": \"local\", \"bad_password_count\": 0, \"comment\": \"\", \"display_name\": \"FIXTURE-HOST\\\\fixtureuser\", \"full_name\": \"\", \"last_incorrect_password\": \"\", \"last_logon\": \"\", \"login_count\": 0, \"password_last_set\": \"\", \"profile_loaded\": 1, \"profile_path\": \"C:\\\\Users\\\\fixtureuser\", \"rid\": 1001, \"source\": \"ProfileList\", \"user_sid\": \"S-1-5-21-1111111111-2222222222-3333333333-1001\", \"username\": \"fixtureuser\", \"well_known\": \"\"}",
+       "{\"account_created\": \"\", \"account_enabled\": null, \"account_expires\": \"\", \"account_flags\": \"\", \"account_type\": \"service\", \"bad_password_count\": 0, \"comment\": \"\", \"display_name\": \"NT AUTHORITY\\\\SYSTEM\", \"full_name\": \"\", \"last_incorrect_password\": \"\", \"last_logon\": \"\", \"login_count\": 0, \"password_last_set\": \"\", \"profile_loaded\": 1, \"profile_path\": \"%systemroot%\\\\system32\\\\config\\\\systemprofile\", \"rid\": 18, \"source\": \"ProfileList\", \"user_sid\": \"S-1-5-18\", \"username\": \"SYSTEM\", \"well_known\": \"Local System\"}"
+      ],
+      "sha256": "7425f19ad22b10a1903a09e0baa86c71d7f237db7264c6bccf671981922135e6"
+     },
+     "UserAssist": {
+      "count": 1,
+      "rows": [
+       "{\"focus_count\": 0, \"focus_time\": 7, \"last_execution\": \"2024-01-19 21:12:15\", \"program_path\": \"C:\\\\Fixture\\\\app.exe\", \"run_count\": 5, \"user_sid\": \"S-1-5-21-1111111111-2222222222-3333333333-1001 (FIXTURE-HOST\\\\fixtureuser)\"}"
+      ],
+      "sha256": "a0be5052ca5de1bef2bb31a2b32cb27efb0426878bdb0db2d7ce79fb94481816"
+     },
+     "UserProfiles": {
+      "count": 2,
+      "rows": [
+       "{\"profile_image_path\": \"%systemroot%\\\\system32\\\\config\\\\systemprofile\", \"profile_load_time\": \"\", \"profile_loaded\": 1, \"profile_path\": \"%systemroot%\\\\system32\\\\config\\\\systemprofile\", \"profile_unload_time\": \"\", \"user_sid\": \"S-1-5-18\", \"username\": \"systemprofile\"}",
+       "{\"profile_image_path\": \"C:\\\\Users\\\\fixtureuser\", \"profile_load_time\": \"\", \"profile_loaded\": 1, \"profile_path\": \"C:\\\\Users\\\\fixtureuser\", \"profile_unload_time\": \"\", \"user_sid\": \"S-1-5-21-1111111111-2222222222-3333333333-1001\", \"username\": \"fixtureuser\"}"
+      ],
+      "sha256": "1e1da7eb2d952c3fdd8e6c772226b662752f5e19e601f1ba661e7901a880b5f6"
+     },
+     "WindowsUpdateInfo": {
+      "count": 1,
+      "rows": [
+       "{\"au_options\": 0, \"last_check_time\": \"\", \"last_install_time\": \"\", \"scheduled_install_day\": 0, \"scheduled_install_time\": 0}"
+      ],
+      "sha256": "bed7af385d85b26c640d7d117d46e9d9ab1f639ec9569b962d86843f9cec3e7a"
+     },
+     "Windows_lastupdate": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Windows_lastupdate_subkeys": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "WordWheelQuery": {
+      "count": 1,
+      "rows": [
+       "{\"access_date\": null, \"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 0, \"search_term\": \"fixture\", \"search_type\": \"General\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+      ],
+      "sha256": "544abdfafeed934e14ea1603e33676539c51c94bca8f8039e2401e055f958540"
+     },
+     "active_computer_name": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_setup": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "amsi_providers": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "app_paths": {
+      "count": 1,
+      "rows": [
+       "{\"app_dir\": \"C:\\\\Program Files\\\\Fixture\", \"app_name\": \"fixture.exe\", \"executable_path\": \"C:\\\\Program Files\\\\Fixture\\\\fixture.exe\", \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\App Paths\\\\fixture.exe\", \"last_written\": null, \"time_basis\": null}"
+      ],
+      "sha256": "6e333411276dba64ee0b549f2338951c99d90cd2a20af906fa69de836d4687e3"
+     },
+     "app_permissions": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appcert_dlls": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appinit_dlls": {
+      "count": 2,
+      "rows": [
+       "{\"data\": \"\", \"data_decoded\": \"\", \"hive\": \"HKLM\", \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Windows\", \"name\": \"AppInit_DLLs\", \"type\": \"REG_SZ\", \"user_name\": \"(machine-wide)\"}",
+       "{\"data\": \"0\", \"data_decoded\": \"disabled\", \"hive\": \"HKLM\", \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Windows\", \"name\": \"LoadAppInit_DLLs\", \"type\": \"REG_DWORD\", \"user_name\": \"(machine-wide)\"}"
+      ],
+      "sha256": "50c753aafa1d2863b1ba35183aabea50782c1922997b09313224a72d6281e604"
+     },
+     "audit_policy": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "boot_execute": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "browser_helper_objects": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "cached_domain_logons": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "cid_size_mru": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "clsid_inprocserver32": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "command_processor": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "computer_Name": {
+      "count": 1,
+      "rows": [
+       "{\"name\": \"ComputerName\", \"row_data\": \"FIXTURE-HOST\", \"type\": \"REG_SZ\"}"
+      ],
+      "sha256": "112fc3583dc05dcaa966c777b3d9c548a35407d2a44c661f57bbe50d1410dcaf"
+     },
+     "credential_providers": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "device_classes": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "dnscache_parameters": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "drivers32": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "explorer_advanced": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "file_exts": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "files_not_to_snapshot": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "group_policy_history": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "hid_devices": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "hivelist": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "image_file_execution_options": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "lsa_packages": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "lsa_policy": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "lsa_secrets": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "machine_guid": {
+      "count": 1,
+      "rows": [
+       "{\"key_path\": \"SOFTWARE\\\\Microsoft\\\\Cryptography\", \"last_written\": null, \"name\": \"MachineGuid\", \"time_basis\": null, \"value\": \"00000000-1111-2222-3333-444444444444\"}"
+      ],
+      "sha256": "e22475bb6fd0a13c60c0c3e80a3981a96e7cab2b0f198b445819a7b0102da73c"
+     },
+     "machine_run": {
+      "count": 5,
+      "rows": [
+       "{\"name\": \"\", \"row_data\": \"C:\\\\Fixture\\\\default.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+       "{\"name\": \"Caf\\u0080\", \"row_data\": \"C:\\\\Fixture\\\\euro.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+       "{\"name\": \"FixtureApp\", \"row_data\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+       "{\"name\": \"short\", \"row_data\": \"a\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+       "{\"name\": \"x\\u0081y\", \"row_data\": \"C:\\\\Fixture\\\\undefined.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}"
+      ],
+      "sha256": "111579f5090aef97938cb366463b1d2327a008079ff64bfd4b574140e010683a"
+     },
+     "machine_run_once": {
+      "count": 1,
+      "rows": [
+       "{\"name\": \"Once\", \"row_data\": \"C:\\\\Fixture\\\\once.exe\", \"type\": \"REG_SZ\"}"
+      ],
+      "sha256": "946512872320e4f973d789be3020f1eae02f482abec47aca7be1e474513efb42"
+     },
+     "netsh_helper_dlls": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "network_adapters": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "network_cards": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "network_interfaces": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "network_providers": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "os_install_history": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "policies_explorer_run": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "print_monitors": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "print_processors": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "printer_connections": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "product_options": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "programs_cache": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "rdp_tcp": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "regedit_lastkey": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_carved_keys": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_carved_values": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_class_names": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_hive_state": {
+      "count": 3,
+      "rows": [
+       "{\"acquisition_route\": \"file:collected\", \"entries_applied\": 0, \"highest_sequence\": null, \"hive_name\": \"NTUSER.DAT\", \"hive_path\": \"<case>\\\\live_acquisition\\\\Registry_Hives\\\\NTUSER.DAT\", \"log_format\": \"\", \"logs_found\": \"\", \"pages_applied\": 0, \"reason\": \"hive was closed cleanly; nothing to replay\", \"reorganized_at\": \"\", \"replayed\": 0, \"sequence_1\": 1, \"sequence_2\": 1, \"source_sha256\": \"72bac82ae422b36c5af101aa43c9895b3eea9b94e280c39dbde916bdefc563dd\", \"was_dirty\": 0}",
+       "{\"acquisition_route\": \"file:collected\", \"entries_applied\": 0, \"highest_sequence\": null, \"hive_name\": \"SOFTWARE\", \"hive_path\": \"<case>\\\\live_acquisition\\\\Registry_Hives\\\\SOFTWARE\", \"log_format\": \"\", \"logs_found\": \"\", \"pages_applied\": 0, \"reason\": \"hive was closed cleanly; nothing to replay\", \"reorganized_at\": \"\", \"replayed\": 0, \"sequence_1\": 1, \"sequence_2\": 1, \"source_sha256\": \"b3c0c4bacb4de78ebcaddf9f3c1d3ad8950d07372485f4af241e13f0ced64691\", \"was_dirty\": 0}",
+       "{\"acquisition_route\": \"file:collected\", \"entries_applied\": 2, \"highest_sequence\": 6, \"hive_name\": \"SYSTEM\", \"hive_path\": \"<case>\\\\live_acquisition\\\\Registry_Hives\\\\SYSTEM\", \"log_format\": \"new\", \"logs_found\": \"SYSTEM.LOG1; SYSTEM.LOG2\", \"pages_applied\": 2, \"reason\": \"replayed 2 entries from 1 log file(s)\", \"reorganized_at\": \"2026-11-27 22:16:29\", \"replayed\": 1, \"sequence_1\": 6, \"sequence_2\": 5, \"source_sha256\": \"4a9ee0ede431db81cabebb31282cbd715c691b79b7396d3f293547e6a47b4f3b\", \"was_dirty\": 1}"
+      ],
+      "sha256": "0c2a1310d5647e7567d0b48abf291ce9dd5431666842565ec9e6008fe754604a"
+     },
+     "registry_key_times": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_security_descriptors": {
+      "count": 3,
+      "rows": [
+       "{\"dacl_ace_count\": 3, \"descriptor_hash\": \"d2f8ba53d99b736b1a42561c24f420a97180ad3e51013beb36b51013f53fb9e4\", \"descriptor_size\": 396, \"group_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"hive_name\": \"NTUSER.DAT\", \"owner_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"reference_count\": 17, \"sacl_ace_count\": 1, \"sample_key_path\": \"{1eba9b96-493d-286f-15d7-cb81239eef79}\", \"sk_offset\": 4252}",
+       "{\"dacl_ace_count\": 3, \"descriptor_hash\": \"d2f8ba53d99b736b1a42561c24f420a97180ad3e51013beb36b51013f53fb9e4\", \"descriptor_size\": 396, \"group_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"hive_name\": \"SOFTWARE\", \"owner_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"reference_count\": 19, \"sacl_ace_count\": 1, \"sample_key_path\": \"{ffb0894e-48ce-83e3-652d-73d81cfd68d3}\", \"sk_offset\": 4252}",
+       "{\"dacl_ace_count\": 3, \"descriptor_hash\": \"d2f8ba53d99b736b1a42561c24f420a97180ad3e51013beb36b51013f53fb9e4\", \"descriptor_size\": 396, \"group_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"hive_name\": \"SYSTEM\", \"owner_sid\": \"S-1-5-21-1837504242-3964489493-3378464631-1001\", \"reference_count\": 35, \"sacl_ace_count\": 1, \"sample_key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\", \"sk_offset\": 4252}"
+      ],
+      "sha256": "a42e1e47eae0531e57fabfea53696b945ce4f1578ed6da34e54bae919018ddb7"
+     },
+     "registry_value_changes": {
+      "count": 63,
+      "rows": [
+       "{\"cell_offset\": 10024, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"0A\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\", \"transaction_sequence\": 3, \"value_before\": \"disk\", \"value_name\": \"Service\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 10064, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 05\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\", \"transaction_sequence\": 3, \"value_before\": \"DiskDrive\", \"value_name\": \"Class\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 10464, \"change_kind\": \"modified\", \"changed_after\": \"00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"F0 FF FF FF 54 4F 3E 2D 1C 4B DA 01 30 30 36 34 E8 FF FF FF 76 6B\", \"changed_bytes\": 22, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0065\", \"transaction_sequence\": 3, \"value_before\": \"\\u4f54\\u2d3e\\u4b1c\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 10488, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"08\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0064\", \"transaction_sequence\": 3, \"value_before\": \"\\u4f51\\u2d3e\\u4b1c\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 10608, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E8 FF FF FF 76 6B\", \"changed_bytes\": 6, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0066\", \"transaction_sequence\": 3, \"value_before\": \"\\ua0b7\\u8e9f\\u6c7d\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 10952, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0E\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\AppCompatCache\", \"transaction_sequence\": 3, \"value_before\": \"4 ...\", \"value_name\": \"AppCompatCache\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 11184, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0E\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\MountedDevices\", \"transaction_sequence\": 3, \"value_before\": \"\\u3f5f\\u5f3f\\u5355\\u5342\\u4f54\\u2352\\u6944\\u6b73\\u5626\\u6e65\\u465f\\u7869\\u7574\\u6572\", \"value_name\": \"\\\\DosDevices\\\\E:\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 11280, \"change_kind\": \"modified\", \"changed_after\": \"C8 FF FF FF 57\", \"changed_at\": \"\", \"changed_before\": \"F0 03 00 00 00\", \"changed_bytes\": 5, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\MountedDevices\", \"transaction_sequence\": 5, \"value_before\": \"\\u3f5f\\u5f3f\\u5355\\u5342\\u4f54\\u2352\\u6944\\u6b73\\u5626\\u6e65\\u465f\\u7869\\u7574\\u6572\", \"value_name\": \"\\\\DosDevices\\\\E:\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 11280, \"change_kind\": \"modified\", \"changed_after\": \"C8 FF FF FF 57\", \"changed_at\": \"\", \"changed_before\": \"F0 03 00 00 00\", \"changed_bytes\": 5, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\MountedDevices\", \"transaction_sequence\": 6, \"value_before\": \"\\u3f5f\\u5f3f\\u5355\\u5342\\u4f54\\u2352\\u6944\\u6b73\\u5626\\u6e65\\u465f\\u7869\\u7574\\u6572\", \"value_name\": \"\\\\DosDevices\\\\E:\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 11432, \"change_kind\": \"created\", \"changed_after\": \"D8 FF FF FF 76 6B 09\", \"changed_at\": \"\", \"changed_before\": \"00 00 00 00 00 00 00\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"\", \"key_path\": \"\", \"transaction_sequence\": 6, \"value_before\": \"\", \"value_name\": \"ImagePath\", \"value_type\": \"REG_EXPAND_SZ\"}",
+       "{\"cell_offset\": 11520, \"change_kind\": \"created\", \"changed_after\": \"E0 FF FF FF 76 6B 05\", \"changed_at\": \"\", \"changed_before\": \"00 00 00 00 00 00 00\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"\", \"key_path\": \"\", \"transaction_sequence\": 6, \"value_before\": \"\", \"value_name\": \"Start\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 11552, \"change_kind\": \"created\", \"changed_after\": \"E0 FF FF FF 76 6B 04\", \"changed_at\": \"\", \"changed_before\": \"00 00 00 00 00 00 00\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"\", \"key_path\": \"\", \"transaction_sequence\": 6, \"value_before\": \"\", \"value_name\": \"Type\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 4808, \"change_kind\": \"modified\", \"changed_after\": \"08 00 00 00 A8 02\", \"changed_at\": \"\", \"changed_before\": \"F8 FF FF FF 00 05\", \"changed_bytes\": 6, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\Select\", \"transaction_sequence\": 2, \"value_before\": \"01 00 00 00\", \"value_name\": \"Current\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 4852, \"change_kind\": \"modified\", \"changed_after\": \"A8 02 00\", \"changed_at\": \"\", \"changed_before\": \"6C 66 01\", \"changed_bytes\": 3, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\Select\", \"transaction_sequence\": 2, \"value_before\": \"01 00 00 00\", \"value_name\": \"Default\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 4904, \"change_kind\": \"deleted\", \"changed_after\": \"D8 0C 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 06\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\Select\", \"transaction_sequence\": 2, \"value_before\": \"00 00 00 00\", \"value_name\": \"Failed\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5384, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"1A\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\ComputerName\\\\ComputerName\", \"transaction_sequence\": 2, \"value_before\": \"FIXTURE-HOST\", \"value_name\": \"ComputerName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5456, \"change_kind\": \"modified\", \"changed_after\": \"$N`\", \"changed_at\": \"\", \"changed_before\": \"F3 63 5D\", \"changed_bytes\": 3, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\ComputerName\\\\ComputerName\", \"transaction_sequence\": 5, \"value_before\": \"FIXTURE-HOST\", \"value_name\": \"ComputerName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5456, \"change_kind\": \"modified\", \"changed_after\": \"$N`\", \"changed_at\": \"\", \"changed_before\": \"F3 63 5D\", \"changed_bytes\": 3, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\ComputerName\\\\ComputerName\", \"transaction_sequence\": 6, \"value_before\": \"FIXTURE-HOST\", \"value_name\": \"ComputerName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5576, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 04\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 00 00\", \"value_name\": \"Bias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5588, \"change_kind\": \"modified\", \"changed_after\": \"C4 FF FF FF\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"00 00 00 00\", \"changed_bytes\": 4, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 5, \"value_before\": \"00 00 00 00\", \"value_name\": \"Bias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5588, \"change_kind\": \"modified\", \"changed_after\": \"C4 FF FF FF\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"00 00 00 00\", \"changed_bytes\": 4, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 6, \"value_before\": \"00 00 00 00\", \"value_name\": \"Bias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5608, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0C\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 00 00\", \"value_name\": \"StandardBias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5664, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0C\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"C4 FF FF FF\", \"value_name\": \"DaylightBias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 5704, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0C\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"@tzres.dll,-112\", \"value_name\": \"StandardName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5772, \"change_kind\": \"modified\", \"changed_after\": \"3\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"1\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 5, \"value_before\": \"@tzres.dll,-112\", \"value_name\": \"StandardName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5772, \"change_kind\": \"modified\", \"changed_after\": \"3\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"1\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 6, \"value_before\": \"@tzres.dll,-112\", \"value_name\": \"StandardName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5784, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E8 FF FF FF\", \"changed_bytes\": 4, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 03 00 00 00 05 00 01 00 00 00 00 00 00 00\", \"value_name\": \"DaylightStart\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 5808, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0C\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"@tzres.dll,-111\", \"value_name\": \"DaylightName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 5888, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0D\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 0A 00 00 00 05 00 02 00 00 00 00 00 00 00\", \"value_name\": \"StandardStart\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 5952, \"change_kind\": \"modified\", \"changed_after\": \"E8\", \"changed_at\": \"\", \"changed_before\": \"F8\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 3, \"value_before\": \"00 00 0A 00 00 00 05 00 02 00 00 00 00 00 00 00\", \"value_name\": \"StandardStart\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 5960, \"change_kind\": \"modified\", \"changed_after\": \"F0 FF FF FF A8 1C 00 00 00 1D\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"10 00 00 00 45 6E 76 69 F0 08\", \"changed_bytes\": 10, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 6, \"value_before\": \"00 00 0A 00 00 00 05 00 02 00 00 00 00 00 00 00\", \"value_name\": \"StandardStart\", \"value_type\": \"REG_BINARY\"}",
+       "{\"cell_offset\": 6024, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0F\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"GMT Standard Time\", \"value_name\": \"TimeZoneKeyName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 6032, \"change_kind\": \"modified\", \"changed_after\": \"0\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"$\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 5, \"value_before\": \"GMT Standard Time\", \"value_name\": \"TimeZoneKeyName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 6032, \"change_kind\": \"modified\", \"changed_after\": \"0\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"$\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 6, \"value_before\": \"GMT Standard Time\", \"value_name\": \"TimeZoneKeyName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 6144, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"C8 FF FF FF 76 6B 1B\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 00 00\", \"value_name\": \"DynamicDaylightTimeDisabled\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 6200, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0E\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\TimeZoneInformation\", \"transaction_sequence\": 2, \"value_before\": \"00 00 00 00\", \"value_name\": \"ActiveTimeBias\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 6592, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 10\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Memory Management\\\\PrefetchParameters\", \"transaction_sequence\": 2, \"value_before\": \"03 00 00 00\", \"value_name\": \"EnablePrefetcher\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 6604, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"03\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Memory Management\\\\PrefetchParameters\", \"transaction_sequence\": 6, \"value_before\": \"03 00 00 00\", \"value_name\": \"EnablePrefetcher\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 6728, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 04\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment\", \"transaction_sequence\": 2, \"value_before\": \"%SystemRoot%\\\\system32;%S ...\", \"value_name\": \"Path\", \"value_type\": \"REG_EXPAND_SZ\"}",
+       "{\"cell_offset\": 6840, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 02\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment\", \"transaction_sequence\": 2, \"value_before\": \"Windows_NT\", \"value_name\": \"OS\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 6912, \"change_kind\": \"modified\", \"changed_after\": \"$N`\", \"changed_at\": \"\", \"changed_before\": \"pw]\", \"changed_bytes\": 3, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment\", \"transaction_sequence\": 6, \"value_before\": \"Windows_NT\", \"value_name\": \"OS\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 7104, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 05\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\DPS\", \"transaction_sequence\": 2, \"value_before\": \"02 00 00 00\", \"value_name\": \"Start\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 7116, \"change_kind\": \"modified\", \"changed_after\": \"04\", \"changed_at\": \"2026-11-27 22:16:29\", \"changed_before\": \"02\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\DPS\", \"transaction_sequence\": 6, \"value_before\": \"02 00 00 00\", \"value_name\": \"Start\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 7136, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 04\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\DPS\", \"transaction_sequence\": 2, \"value_before\": \"20 00 00 00\", \"value_name\": \"Type\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 7184, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 09\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\DPS\", \"transaction_sequence\": 2, \"value_before\": \"%SystemRoot%\\\\System32\\\\sv ...\", \"value_name\": \"ImagePath\", \"value_type\": \"REG_EXPAND_SZ\"}",
+       "{\"cell_offset\": 7480, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"B\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"C:\\\\Program Files\\\\Fixture ...\", \"value_name\": \"ImagePath\", \"value_type\": \"REG_EXPAND_SZ\"}",
+       "{\"cell_offset\": 7584, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 05\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"02 00 00 00\", \"value_name\": \"Start\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 7616, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 04\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"10 00 00 00\", \"value_name\": \"Type\", \"value_type\": \"REG_DWORD\"}",
+       "{\"cell_offset\": 7648, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0B\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"Fixture Service\", \"value_name\": \"DisplayName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 7728, \"change_kind\": \"modified\", \"changed_after\": \"18 00 00 00 30 0D 00\", \"changed_at\": \"\", \"changed_before\": \"F0 FF FF FF 6C 66 01\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 3, \"value_before\": \"Fixture Service\", \"value_name\": \"DisplayName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 7752, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0F\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"RpcSsTcpip\", \"value_name\": \"DependOnService\", \"value_type\": \"REG_MULTI_SZ\"}",
+       "{\"cell_offset\": 7832, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0A\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"LocalSystem\", \"value_name\": \"ObjectName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 7936, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0B\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 2, \"value_before\": \"61 00 62\", \"value_name\": \"Description\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 7984, \"change_kind\": \"modified\", \"changed_after\": \"FE 8A 5D\", \"changed_at\": \"\", \"changed_before\": \"F3 00 5E\", \"changed_bytes\": 3, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Services\\\\FixtureSvc\", \"transaction_sequence\": 3, \"value_before\": \"61 00 62\", \"value_name\": \"Description\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 8448, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0C\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\", \"transaction_sequence\": 3, \"value_before\": \"Fixture Stick USB Device ...\", \"value_name\": \"FriendlyName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 8544, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0A\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\", \"transaction_sequence\": 3, \"value_before\": \"USBSTOR\\\\DiskFixture_Stic ...\", \"value_name\": \"HardwareID\", \"value_type\": \"REG_MULTI_SZ\"}",
+       "{\"cell_offset\": 8664, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 07\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\", \"transaction_sequence\": 3, \"value_before\": \"disk\", \"value_name\": \"Service\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 8712, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E0 FF FF FF 76 6B 05\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\", \"transaction_sequence\": 3, \"value_before\": \"DiskDrive\", \"value_name\": \"Class\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 9112, \"change_kind\": \"modified\", \"changed_after\": \"00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"F0 FF FF FF 54 4F 3E 2D 1C 4B DA 01 30 30 36 34 E8 FF FF FF 76 6B\", \"changed_bytes\": 22, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0065\", \"transaction_sequence\": 3, \"value_before\": \"\\u4f54\\u2d3e\\u4b1c\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 9136, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"08\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0064\", \"transaction_sequence\": 3, \"value_before\": \"\\u4f51\\u2d3e\\u4b1c\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 9256, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"E8 FF FF FF 76 6B\", \"changed_bytes\": 6, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_Fixture&Prod_Stick&Rev_1.00\\\\0123456789ABCDEF&0\\\\Properties\\\\{83da6326-97a6-4088-9453-a1923f573b29}\\\\0066\", \"transaction_sequence\": 3, \"value_before\": \"\\ua0b7\\u8e9f\\u6c7d\\u01da\", \"value_name\": \"(Default)\", \"value_type\": \"UNKNOWN\"}",
+       "{\"cell_offset\": 9784, \"change_kind\": \"modified\", \"changed_after\": \"00\", \"changed_at\": \"\", \"changed_before\": \"2\", \"changed_bytes\": 1, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\", \"transaction_sequence\": 3, \"value_before\": \"Fixture Stick USB Device ...\", \"value_name\": \"FriendlyName\", \"value_type\": \"REG_SZ\"}",
+       "{\"cell_offset\": 9880, \"change_kind\": \"deleted\", \"changed_after\": \"00 00 00 00 00 00 00\", \"changed_at\": \"\", \"changed_before\": \"D8 FF FF FF 76 6B 0A\", \"changed_bytes\": 7, \"hive_name\": \"SYSTEM\", \"key_last_write\": \"2026-11-27 22:16:29\", \"key_path\": \"{718a9616-5776-8d0b-1c82-f98beafc3f48}\\\\ControlSet001\\\\Enum\\\\USB\\\\VID_1234&PID_5678\\\\0123456789ABCDEF\", \"transaction_sequence\": 3, \"value_before\": \"USBSTOR\\\\DiskFixture_Stic ...\", \"value_name\": \"HardwareID\", \"value_type\": \"REG_MULTI_SZ\"}"
+      ],
+      "sha256": "e9391c8474bfaae6ef050208504051677c46447202f457ffd4c92e4d4b67f2b6"
+     },
+     "run_services": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services_once": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "safe_boot_services": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "security_providers": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shared_dlls": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shared_task_scheduler": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_icon_overlay_identifiers": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_open_command": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_service_object_delay_load": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shutdown_information": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "startup_approved": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "system_configuration": {
+      "count": 1,
+      "rows": [
+       "{\"area\": \"shell folders\", \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\Shell Folders\", \"last_written\": null, \"meaning\": \"\", \"setting\": \"Desktop\", \"time_basis\": null, \"value_decoded\": \"\", \"value_raw\": \"C:\\\\Users\\\\fixtureuser\\\\Desktop\"}"
+      ],
+      "sha256": "848ec78a6247f0fddc52ff8ccdd7960b04fcee8395c21c412fd3b688e029d7c8"
+     },
+     "system_environment": {
+      "count": 2,
+      "rows": [
+       "{\"key_path\": \"SYSTEM\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment\", \"last_written\": null, \"name\": \"OS\", \"time_basis\": null, \"value\": \"Windows_NT\", \"value_decoded\": \"\"}",
+       "{\"key_path\": \"SYSTEM\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment\", \"last_written\": null, \"name\": \"Path\", \"time_basis\": null, \"value\": \"%SystemRoot%\\\\system32;%SystemRoot%\", \"value_decoded\": \"\"}"
+      ],
+      "sha256": "4d6b202532fab2cf6067f9cc2cec24d030a4cc96a4ffd655ddcbdd7021f14ec0"
+     },
+     "time_zone": {
+      "count": 10,
+      "rows": [
+       "{\"decoded\": \"\", \"name\": \"DaylightName\", \"row_data\": \"@tzres.dll,-111\", \"type\": \"REG_SZ\"}",
+       "{\"decoded\": \"\", \"name\": \"StandardName\", \"row_data\": \"@tzres.dll,-322\", \"type\": \"REG_SZ\"}",
+       "{\"decoded\": \"\", \"name\": \"TimeZoneKeyName\", \"row_data\": \"W. Europe Standard Time\", \"type\": \"REG_SZ\"}",
+       "{\"decoded\": \"-60 minutes  (UTC+01:00)\", \"name\": \"Bias\", \"row_data\": \"4294967236\", \"type\": \"REG_DWORD\"}",
+       "{\"decoded\": \"-60 minutes  -  clocks move forward 1:00 while this season is in force\", \"name\": \"DaylightBias\", \"row_data\": \"4294967236\", \"type\": \"REG_DWORD\"}",
+       "{\"decoded\": \"0 minutes  (UTC+00:00)\", \"name\": \"ActiveTimeBias\", \"row_data\": \"0\", \"type\": \"REG_DWORD\"}",
+       "{\"decoded\": \"0 minutes  -  no additional shift\", \"name\": \"StandardBias\", \"row_data\": \"0\", \"type\": \"REG_DWORD\"}",
+       "{\"decoded\": \"disabled - seasonal changes apply\", \"name\": \"DynamicDaylightTimeDisabled\", \"row_data\": \"0\", \"type\": \"REG_DWORD\"}",
+       "{\"decoded\": \"unrecognised transition rule\", \"name\": \"DaylightStart\", \"row_data\": \"b'\\\\x00\\\\x00\\\\x03\\\\x00\\\\x00\\\\x00\\\\x05\\\\x00\\\\x01\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00'\", \"type\": \"REG_BINARY\"}",
+       "{\"decoded\": \"unrecognised transition rule\", \"name\": \"StandardStart\", \"row_data\": \"b'\\\\x00\\\\x00\\\\n\\\\x00\\\\x00\\\\x00\\\\x05\\\\x00\\\\x02\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00'\", \"type\": \"REG_BINARY\"}"
+      ],
+      "sha256": "a64ccb3572643560ac9b40a891bf1f58527c1c8ad3cc2d4d2e9625fc190835a4"
+     },
+     "usbstor_start": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "user_run": {
+      "count": 2,
+      "rows": [
+       "{\"name\": \"\", \"row_data\": \"C:\\\\u.exe\", \"type\": \"REG_SZ\"}",
+       "{\"name\": \"UserApp\", \"row_data\": \"C:\\\\Users\\\\fixtureuser\\\\app.exe\", \"type\": \"REG_SZ\"}"
+      ],
+      "sha256": "64116a716b7b2313e9548707b6f33a45fba019b765d9b3678724049fe571c2c9"
+     },
+     "user_run_once": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "user_shell_folders": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "volume_info_cache": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_load_run": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_script_host": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "winevt_channels": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "winlogon": {
+      "count": 2,
+      "rows": [
+       "{\"data\": \"C:\\\\Windows\\\\system32\\\\userinit.exe,\", \"data_decoded\": \"\", \"hive\": \"HKLM\", \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\", \"name\": \"Userinit\", \"type\": \"REG_SZ\", \"user_name\": \"(machine-wide)\"}",
+       "{\"data\": \"explorer.exe\", \"data_decoded\": \"\", \"hive\": \"HKLM\", \"key_path\": \"SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\", \"name\": \"Shell\", \"type\": \"REG_SZ\", \"user_name\": \"(machine-wide)\"}"
+      ],
+      "sha256": "a068430f97be9b8f0e1e8cd7ff67009eb34483af90def3db7088c8e82d50f1a7"
+     },
+     "wmi_autorecover_mofs": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "wpdbusenum": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "zone_map": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     }
+    }
+   },
+   "shimcache": {
+    "basis": "simulated",
+    "tables": {
+     "shimcache_entries": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "sqlite_sequence": {
+      "count": 0,
+      "rows": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     }
+    }
+   },
+   "srum_sids": {
+    "basis": "simulated",
+    "tables": {
+     "registry_sid_map": {
+      "count": 2,
+      "rows": [
+       "{\"sid\": \"S-1-5-18\", \"user\": \"systemprofile\"}",
+       "{\"sid\": \"S-1-5-21-1111111111-2222222222-3333333333-1001\", \"user\": \"fixtureuser\"}"
+      ],
+      "sha256": "ce3cf472efb1fc563a4689537fb6c3d7335a17606e6b35d5e6f740e630857947"
+     }
+    }
+   },
+   "system_values": {
+    "basis": "simulated",
+    "tables": {
+     "system_values": {
+      "count": 2,
+      "rows": [
+       "{\"name\": \"enable_prefetcher\", \"value\": 0}",
+       "{\"name\": \"srum_start\", \"value\": 4}"
+      ],
+      "sha256": "883278342601d0961cbba66687b20f59b014839d87f603cbce9057d52ec98cb8"
+     }
+    }
+   },
+   "validates": {
+    "basis": "simulated",
+    "tables": {
+     "validates": {
+      "count": 15,
+      "rows": [
+       "{\"components\": [\"ControlSet001\", \"Control\"], \"hive\": \"SYSTEM\", \"valid\": true}",
+       "{\"components\": [\"Microsoft\"], \"hive\": \"SOFTWARE\", \"valid\": true}",
+       "{\"components\": [\"Nope\"], \"hive\": \"NTUSER.DAT\", \"valid\": false}",
+       "{\"components\": [\"Nope\"], \"hive\": \"SOFTWARE\", \"valid\": false}",
+       "{\"components\": [\"Nope\"], \"hive\": \"SYSTEM\", \"valid\": false}",
+       "{\"components\": [\"SOFTWARE\", \"microsoft\"], \"hive\": \"NTUSER.DAT\", \"valid\": true}",
+       "{\"components\": [\"Select\", \"Nope\"], \"hive\": \"SYSTEM\", \"valid\": false}",
+       "{\"components\": [\"Select\"], \"hive\": \"SYSTEM\", \"valid\": true}",
+       "{\"components\": [\"Software\"], \"hive\": \"NTUSER.DAT\", \"valid\": true}",
+       "{\"components\": [\"controlset001\", \"CONTROL\", \"timezoneinformation\"], \"hive\": \"SYSTEM\", \"valid\": true}",
+       "{\"components\": [\"microsoft\", \"windows nt\", \"currentversion\"], \"hive\": \"SOFTWARE\", \"valid\": true}",
+       "{\"components\": [], \"hive\": \"NTUSER.DAT\", \"valid\": true}",
+       "{\"components\": [], \"hive\": \"SOFTWARE\", \"valid\": true}",
+       "{\"components\": [], \"hive\": \"SYSTEM\", \"valid\": true}",
+       "{\"components\": [], \"hive\": \"not-a-hive.bin\", \"valid\": false}"
+      ],
+      "sha256": "a06c9fb79f5fd8a8a7e66461e3b151107634ef266223af92d6c8c34ee23ad994"
+     }
+    }
+   },
+   "zone": {
+    "basis": "simulated",
+    "tables": {
+     "zone": {
+      "count": 4,
+      "rows": [
+       "{\"basis\": \"local time converted by the image's time zone (W. Europe Standard Time, its current rules)\", \"converter\": true}",
+       "{\"local\": \"2023-10-29T01:30:00\", \"utc\": \"2023-10-29T00:30:00+00:00\"}",
+       "{\"local\": \"2024-01-15T12:00:00\", \"utc\": \"2024-01-15T11:00:00+00:00\"}",
+       "{\"local\": \"2024-07-15T12:00:00\", \"utc\": \"2024-07-15T11:00:00+00:00\"}"
+      ],
+      "sha256": "8e32f0f0d7dd593a28c96e7da4183600faf74e653678af9f516db5b1a10a52c0"
+     }
+    }
+   }
+  },
+  "set-009614fe": {
+   "amcache": {
+    "basis": "simulated",
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 3,
+      "sha256": "801dcfa133067b23e0d38d77de1d49df380b52334446c00cf8b78cafc75343c1"
+     },
+     "AmcacheCarvedValues": {
+      "count": 20,
+      "sha256": "5dc30e62fdc4730232937f8ddc576812972ae65edcc42f72600a07d23e2cdbd6"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "sha256": "85e0a971cfcccdd137554509ae27d5def4565e3f2ba6d6391da9c3def7c1712c"
+     },
+     "DeviceCensus": {
+      "count": 190,
+      "sha256": "7b5369a6a0c80d983335614a67e611c7ac2b4d4f6b428afc4b5cfcf0bb147317"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 90,
+      "sha256": "0f436f2c7ae1314e626683a0dfe51bd48551be6a5f5e29a351d920bae80ae5b9"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 290,
+      "sha256": "322a23b34fcfc8c8e41ff17ff9a424beaefe758eb139578f0423e1474bc0423a"
+     },
+     "InventoryApplicationFramework": {
+      "count": 7,
+      "sha256": "f2d99de9ea6fedb5e821f6731f51e4204cb81a8535739811c38963a1ba0f2c51"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 97,
+      "sha256": "18116c1781579f6b3368cd5b740e4e041e8f92b757cd055a14f62c3bc2d37ca3"
+     },
+     "InventoryDeviceContainer": {
+      "count": 11,
+      "sha256": "3a264e82ac73160b040718947665e7266c45032de770dd3ace7d1bd81314126b"
+     },
+     "InventoryDeviceInterface": {
+      "count": 1,
+      "sha256": "5566ef0d44ca986bf2596d9ceebc8ef044cc23e202c0c5a3e7ba7971eaf42daf"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 1,
+      "sha256": "2c7dfc5b0ff13d253dde1817ae6115c6ac64bc338543529c6f53365f959a3b8a"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 127,
+      "sha256": "a1db0eddaca393e5f6f8ed750fba2f3ac5dee553151de9d7849f33c694c7fb71"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 1,
+      "sha256": "1b6cf468bfa4c069720d3da8aa14407a7bb90f5d3e7a18c8560b223a2ed832ff"
+     },
+     "InventoryDriverBinary": {
+      "count": 351,
+      "sha256": "2eceadeba6383b301d9fd71577f4248c6ad3cee9a73841bb60f735886e91cc6c"
+     },
+     "InventoryDriverPackage": {
+      "count": 9,
+      "sha256": "d979a9b7c2594427a6714735cac13e6f4f64d8059ff88dab69404b6e197ca52d"
+     },
+     "InventoryMiscellaneous": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MareBackupApps": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "UnknownSubkeys": {
+      "count": 18,
+      "sha256": "414941bfe11a211fbecdda89f366d6e655742b739dcc830e8afe296f23a1e6da"
+     },
+     "_result": {
+      "count": 1,
+      "sha256": "379760235ed35b4366cc103b9c1e1b6fb45baef1a37c1a20babe7258b85ca370"
+     }
+    }
+   },
+   "devprop_time": {
+    "args_sha256": "6d56414c9eeb06ac877293779f2dae13c532c80488dc96dff1ca3cf3af9e2115",
+    "basis": "simulated",
+    "tables": {
+     "devprop_time": {
+      "count": 48,
+      "sha256": "3fec87f23743c9c26ffc0e5af351f291207920a6efe551c2559876d8e8065ab9"
+     }
+    }
+   },
+   "image_view": {
+    "basis": "simulated",
+    "tables": {
+     "image_view": {
+      "count": 11,
+      "sha256": "c57a7cf7ddb0577db41d122e91a14b3c8ab870e57bc17164eef8c673d984329a"
+     }
+    }
+   },
+   "regclaw": {
+    "basis": "simulated",
+    "tables": {
+     "ApplicationArtifacts": {
+      "count": 2,
+      "sha256": "086fb4da0bc39c32d50aca6e5b81b1428bf61495f2fae18c34cb60843dcb708b"
+     },
+     "AutoStartPrograms": {
+      "count": 313,
+      "sha256": "4a3dec90a20345ff735129cc30795389560aaa34b22deb869d50282ddb548d6e"
+     },
+     "BAM": {
+      "count": 36,
+      "sha256": "8d7c29c7358eefddcc555d1faf9b25a242a25ff8bcf62b2d0ad83075c286c93a"
+     },
+     "BrowserHistory": {
+      "count": 2,
+      "sha256": "df12ef21194bd42658e514e472a75477c99e5231c3a3f885a00cf7b86807f0a3"
+     },
+     "CompatibilityAssistant": {
+      "count": 26,
+      "sha256": "f1d14bec35f84816fdeeaed95f6d3c3dcb80798fab90aead231022e84fcacaa3"
+     },
+     "ComputerNameInfo": {
+      "count": 1,
+      "sha256": "bdfb9a57dc40437819426d1311454f8e90f43fea9c7db348c76c0aa1c828afdd"
+     },
+     "ConnectedDevices": {
+      "count": 8,
+      "sha256": "cb2cfe520dae1f23874dee67fcac5284f0d1f14bb1338123d88c206cd7fc4b0a"
+     },
+     "DAM": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DefenderExclusions": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FeatureUsage": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FirewallRules": {
+      "count": 443,
+      "sha256": "8c3c389bc656ac27831d8a4186921580ab8a9937974d2dda5d3c333bc00200cc"
+     },
+     "InstalledSoftware": {
+      "count": 36,
+      "sha256": "427c8e23d014139b4f9c0b1e9746ddcfdaa4807a670108f40076013ad8306e3b"
+     },
+     "LastSaveMRU": {
+      "count": 5,
+      "sha256": "84f4adc269f56e5bf9e55e74c5d5debfe7bb61ea9eb2b1a4284acfdd40a36a7d"
+     },
+     "MUICache": {
+      "count": 15,
+      "sha256": "c71062e2a70814d6841ef88b554a5030369db29c9007564abcf984fabc22e68a"
+     },
+     "MountPoints2": {
+      "count": 5,
+      "sha256": "caaa2e550fc373662694febea3993080f178b98213b95984f64d2916c23888a6"
+     },
+     "NetworkInterfacesInfo": {
+      "count": 6,
+      "sha256": "bc6400630ad76eda03f636a57dc02b7eb2dcfb708ff8a224fdb9cb1ea69b93ed"
+     },
+     "NetworkProfiles": {
+      "count": 1,
+      "sha256": "a681413e22f1918389b370ab1aa0015363f35669f5c872350f69ae68547fb6be"
+     },
+     "NetworkShares": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Network_list": {
+      "count": 13,
+      "sha256": "e8f7ead5fab0fdde6fcf1af0f163ff92663234fdb9b35f8aa17b80d67a6427b3"
+     },
+     "OfficeDocuments": {
+      "count": 5,
+      "sha256": "ec514496d535ff2c177ddbcbf54184e19dbfaf2219d8c4046fc20b7b322e6dde"
+     },
+     "OpenSaveMRU": {
+      "count": 43,
+      "sha256": "edc0b031c0e3621066829ad2a3f1e2ab6e66ea13d5846e5eebaf93380a04318e"
+     },
+     "RDPClientMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentApps": {
+      "count": 21,
+      "sha256": "a7fcd6c92596160595c2a681d96f89fbebdf6078a6ea16af425ac6226cefbd4d"
+     },
+     "RecentDocs": {
+      "count": 70,
+      "sha256": "b972b5d7e7b0f243449b845ffb375ee609ba8badd49e7d6cefb4a4bbc4117f68"
+     },
+     "RunMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "ScheduledTasks": {
+      "count": 174,
+      "sha256": "a11f182eb4b352cff426ceae63cd9d99c79b4c5aff14bd2819ba294749515686"
+     },
+     "SecurityPosture": {
+      "count": 32,
+      "sha256": "c4040365146050aa853c1c1c69753a4c309c17ed063669182d2530d8fea4d975"
+     },
+     "Shellbags": {
+      "count": 31,
+      "sha256": "eacd32dfe32b2af00b668a2a5630a3aaf3233a1bf9e8d150cf416ee2b9db1f3c"
+     },
+     "ShutdownInfo": {
+      "count": 1,
+      "sha256": "732e1d9bbf9ed84ff133b643cc108f6f5f98c8d82c0779c74d4a0ca4d741fa28"
+     },
+     "SystemServices": {
+      "count": 655,
+      "sha256": "0fa738fe3689ed18ad8ccc99ab0475cdba54ee3d723b8a49d621411c214f7e9a"
+     },
+     "TimeZoneInfo": {
+      "count": 1,
+      "sha256": "1a53f58c14a6d3c9c10fda00861f2bdd205c6488ee1decf24443746c947a3b89"
+     },
+     "TypedPaths": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "USBDevices": {
+      "count": 10,
+      "sha256": "565a5d16d4fc6468289f83a456c01e2053c7fe5114adbfe3d9bd12b9f5443745"
+     },
+     "USBInstances": {
+      "count": 10,
+      "sha256": "4568d5d0376300943007e54ec3c35c1c9602502fd3a40803ed07c1a52248ca0a"
+     },
+     "USBProperties": {
+      "count": 122,
+      "sha256": "63ad6ede54e50cac44de458354b42a3c7edd94a1811263a727d19fca0f0716ff"
+     },
+     "USBStorageDevices": {
+      "count": 2,
+      "sha256": "a51ded5c5170a7aa59da99cf025241736204086fd89c7da19ac5f0d687f098db"
+     },
+     "USBStorageVolumes": {
+      "count": 3,
+      "sha256": "fbe75eeca5cf06aa1fe2f2678479442ff43933c26e597c1cc13b0351338bec6c"
+     },
+     "UserAccounts": {
+      "count": 11,
+      "sha256": "ce051cd9b2ec9330f8fd5c6f6189aef15b357e8d8ca545b49e7f98d75ddb91b0"
+     },
+     "UserAssist": {
+      "count": 71,
+      "sha256": "1c3e0223245a406467c7105c29c670acbf6026c16ec3586827ef12d643cb5aae"
+     },
+     "UserProfiles": {
+      "count": 4,
+      "sha256": "19953289382fdd7adb03b9a1b5b6cbd0a57c1b7053fb8c25f4f25615df9dda55"
+     },
+     "WindowsUpdateInfo": {
+      "count": 1,
+      "sha256": "bed7af385d85b26c640d7d117d46e9d9ab1f639ec9569b962d86843f9cec3e7a"
+     },
+     "Windows_lastupdate": {
+      "count": 4,
+      "sha256": "c2aa65df8e9bed502abc0895a1ee09734bbb9661722e6ec3f5eeeead8cc03653"
+     },
+     "Windows_lastupdate_subkeys": {
+      "count": 9,
+      "sha256": "99eedc3d358cabc2f74cd70a269bdcdb6577ac685f86a3c0b67a6b387386e422"
+     },
+     "WordWheelQuery": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_computer_name": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_setup": {
+      "count": 88,
+      "sha256": "c34085ce7dac62033f9f792fdff940c11ac0b9d9d73d488273cd864ccb5290bc"
+     },
+     "amsi_providers": {
+      "count": 1,
+      "sha256": "7415fc46cbd993077e97e3c82a06d114b89b1b661dd1a4de213888b5c21feef8"
+     },
+     "app_paths": {
+      "count": 35,
+      "sha256": "5a0420eb5d08f9779ed4f0e5915063ff183eaeb9c358267fb8a1ca79f8ad77ff"
+     },
+     "app_permissions": {
+      "count": 3,
+      "sha256": "20b1f0a254ee0044822f80acb0d2af85545ecc7f88adfaf9efeaea2068be8e3d"
+     },
+     "appcert_dlls": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appinit_dlls": {
+      "count": 4,
+      "sha256": "b14acfbee430703f30b77cf46eac6ced3bcd4b4a9dd4857c4f646ad669bc29f7"
+     },
+     "audit_policy": {
+      "count": 2,
+      "sha256": "ed0fe41b1fecef0f633eed2aa4a8bfc5c96194e0dcca1fdcce0514beb0e15303"
+     },
+     "boot_execute": {
+      "count": 2,
+      "sha256": "51430ec21416accd2f27c30f32a4848f6dba38dfcf948294d98078ce13559096"
+     },
+     "browser_helper_objects": {
+      "count": 3,
+      "sha256": "44b62eef3bd343ce19d0d746178053dd85c74bf49ba0830673f4ab8c189795ad"
+     },
+     "cached_domain_logons": {
+      "count": 11,
+      "sha256": "ba1bcacb94dfd488f07b24b37937fb57aa3e12730e34852a04d93059ad8567f8"
+     },
+     "cid_size_mru": {
+      "count": 5,
+      "sha256": "e7a1055f98a5c18bf56bc3b5ca373e5944706f8f72692d24a81f73ece10fb9be"
+     },
+     "clsid_inprocserver32": {
+      "count": 1,
+      "sha256": "7461e2ce3e7315034433ed2bda43f1418997aebf29900687ed2a2ea24e76223b"
+     },
+     "command_processor": {
+      "count": 4,
+      "sha256": "f9b0f83a0544d450ab2c5f47d5d4a2cf93312c4f273dcb23f97e782513900130"
+     },
+     "computer_Name": {
+      "count": 2,
+      "sha256": "15033262c6a4c1dcb0eb703a82f4ab064fba96dbc3df560ab1ad97975b138a09"
+     },
+     "credential_providers": {
+      "count": 21,
+      "sha256": "5e2af9c1054e02f20ae9a27ece241064dbae97297b3d88084e568e096cac2ac8"
+     },
+     "device_classes": {
+      "count": 17,
+      "sha256": "28d317654c4b7027c9ee10606e99837b7e87e110052054ebceca4f2b5e9a51b9"
+     },
+     "dnscache_parameters": {
+      "count": 3,
+      "sha256": "78ae3ccc160c7120d8ba9832363e4f620a611f2a1e379cff72c9634d855b3903"
+     },
+     "drivers32": {
+      "count": 76,
+      "sha256": "95805a8ffd2f5934d9d1d78bc883876e2369e012b5ea001abf4869f63fdd65d0"
+     },
+     "explorer_advanced": {
+      "count": 4,
+      "sha256": "1873e34f83d223115dd61c6cf20cbd19e359ad21cdf73554cc51ae46ccb85623"
+     },
+     "file_exts": {
+      "count": 254,
+      "sha256": "a945b27c3e3ed297e7de31bdd7c34ca6443bc8548b6454c111d1bda3af431538"
+     },
+     "files_not_to_snapshot": {
+      "count": 10,
+      "sha256": "55aff738c71f490aa41589e7500ca6c889be65d0a17466a6ede56b1e0cbbc553"
+     },
+     "group_policy_history": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "hid_devices": {
+      "count": 1,
+      "sha256": "471087bb4812f5e5dc80e8b8b477dbe1816990e7078ed750b035d233eb343ac0"
+     },
+     "hivelist": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "image_file_execution_options": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "local_groups": {
+      "count": 20,
+      "sha256": "e8d4773d1188397ac9143b9a7800a0caf1f88c1649b57b2e27321cc668fb9c87"
+     },
+     "lsa_packages": {
+      "count": 3,
+      "sha256": "0b4f7aa28fa046a19c99b4ca323c8b3303b5437a78a0816e65cb25e167be95a5"
+     },
+     "lsa_policy": {
+      "count": 4,
+      "sha256": "bbbf296b646dc20335a84f65e234f8a238d1dc66c1320db356d1f43a304e7c84"
+     },
+     "lsa_secrets": {
+      "count": 4,
+      "sha256": "295d015626e2c7d359582f5c0c0c7a460ab76ee47e8b839691a6294bf248fc43"
+     },
+     "machine_guid": {
+      "count": 1,
+      "sha256": "0830b29f71c3203444fb1b8d1decebb30317b91693a7fc7c8c166a872c44f03c"
+     },
+     "machine_run": {
+      "count": 3,
+      "sha256": "6549ed4a75b96e3975cb2fef5cabbca3852dec8dff94e19d894a7abd1eb60f17"
+     },
+     "machine_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "netsh_helper_dlls": {
+      "count": 20,
+      "sha256": "a60c6159ed13dd8e3a294adc20f41cfd103b38c2f69595e3e7497db6e379252f"
+     },
+     "network_adapters": {
+      "count": 30,
+      "sha256": "a8d5f65aeafdaa815a8b746f144b571a5007204eeb854d2036101a60084ab174"
+     },
+     "network_cards": {
+      "count": 2,
+      "sha256": "85fdcd7a9903e35d183145301f8416dec8e6275ec7e609f1df044b139f8d4f87"
+     },
+     "network_interfaces": {
+      "count": 33,
+      "sha256": "cd0d97b137f7ad4424e54dc7344d7b6323574983fcaaf82d0bf859c869cd075d"
+     },
+     "network_providers": {
+      "count": 7,
+      "sha256": "1106025f8b82cfb27770f33b59b0ee6fbd5e60c29ffd7d4a61ac1f14346d5a35"
+     },
+     "os_install_history": {
+      "count": 12,
+      "sha256": "fa5d36023803af1bc80a9be4509c21bb43e2823d0a5c7b22e6822bb29c00daaf"
+     },
+     "policies_explorer_run": {
+      "count": 1,
+      "sha256": "e32b8c24341f863fe658849e5583d3cfb45c18d384956827be8f5642b644c254"
+     },
+     "print_monitors": {
+      "count": 7,
+      "sha256": "1824e11391762b9c464391e9f04e7b7885cd29db24ed32de7c2836f5dc240530"
+     },
+     "print_processors": {
+      "count": 1,
+      "sha256": "4a3741681bca323bb8bc694f576d26ce59127165d146099798d39b6d69ff6901"
+     },
+     "printer_connections": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "product_options": {
+      "count": 2,
+      "sha256": "2de3f1cbf1f097b288e06b5117113f85aaacbdd61ce4c23c96f4bd6d229a8ef1"
+     },
+     "programs_cache": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "rdp_tcp": {
+      "count": 5,
+      "sha256": "27d52552ec0bd2bdd2eb4fd879ae10bd39b42b95463889e49e42b94902187a07"
+     },
+     "regedit_lastkey": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_carved_keys": {
+      "count": 407,
+      "sha256": "1d3898ed3ada1fd1fb117c4044ba7b3eb5a5678c82009e0bbe345564aca4be89"
+     },
+     "registry_carved_values": {
+      "count": 979,
+      "sha256": "00dabf46507ae7589cdad937fb962d785e4240052c610b2f76ed0e4673f6660d"
+     },
+     "registry_class_names": {
+      "count": 499,
+      "sha256": "a5605effa81fdcb16372211401e88e7a8582829a5509ea632e4daa1c291d2036"
+     },
+     "registry_hive_state": {
+      "count": 7,
+      "sha256": "4f7b3fc0b2f0e3b5aa84934d71a1c870b1411c06db21da490ef0b96759136370"
+     },
+     "registry_key_times": {
+      "count": 508,
+      "sha256": "1408756d8be12a368dde3ee3c3d83a74a06876a72da647659c88a583627b4d53"
+     },
+     "registry_security_descriptors": {
+      "count": 1542,
+      "sha256": "dc997baab5181e7f6c8b260e9cd591cb274ac156c10ed787d383d5ece7502b01"
+     },
+     "registry_value_changes": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "safe_boot_services": {
+      "count": 211,
+      "sha256": "04e065bbe6c62a1354b0dc8f0dff1ff66dbd6294d724276f5a3c7c0f835c3862"
+     },
+     "security_providers": {
+      "count": 1,
+      "sha256": "5e1b5e32f1028473e474884d0d6363eb9bb3dfd35f7f0e328dccf348362de8bc"
+     },
+     "shared_dlls": {
+      "count": 6,
+      "sha256": "33234485c97716d8563cfcd085642a830bcc02e47346c9420dd00a1f5ab46fc3"
+     },
+     "shared_task_scheduler": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_icon_overlay_identifiers": {
+      "count": 29,
+      "sha256": "d2edf20bc29fc479e1234c0fb2e8eaa0b7efd9b1f401886509e8ecbbc5f5de47"
+     },
+     "shell_open_command": {
+      "count": 10,
+      "sha256": "c956a71d4dcde703b3c77ab4c2a0ece768cffcce103b170bb0dd63974b6dc20f"
+     },
+     "shell_service_object_delay_load": {
+      "count": 1,
+      "sha256": "5d1dd1571b7ec18c8c0462de5ed6a465c6138922898089da79735ee30bab4fcb"
+     },
+     "shutdown_information": {
+      "count": 14,
+      "sha256": "82f577603f2c3f54ea48f72a73a03089d586da350ef38bf9df18535f2d195efd"
+     },
+     "startup_approved": {
+      "count": 1,
+      "sha256": "1c3dac2d455652dad14074558dc4b0ead1c7d3c06b4572d7805cf44673c20ae2"
+     },
+     "system_configuration": {
+      "count": 345,
+      "sha256": "6dff207203b3fe7ca53f09b97db8063dcd4645aff460a2261d4114ed4c15e9c8"
+     },
+     "system_environment": {
+      "count": 14,
+      "sha256": "03c9f4967fe7c43f70dc01bd78ee226c9dcf30feb7448d67ea0a43fc912c01f3"
+     },
+     "time_zone": {
+      "count": 14,
+      "sha256": "bfb086894ee487b1e14c7e09f4916b5817c0615ca77a1cab34710a9a7fdad6c4"
+     },
+     "usbstor_start": {
+      "count": 1,
+      "sha256": "3cb9e92207186fa0018c294eb8191335dc45af8f8f19480f2554cea1a43b1232"
+     },
+     "user_run": {
+      "count": 3,
+      "sha256": "50a508d0843f086a0405f4ee59a26b52832177264fbb315323f3e82586e31159"
+     },
+     "user_run_once": {
+      "count": 2,
+      "sha256": "8c4d926f4c9f630feecda77f7054145dc3d39e8f0fe6edb88e3e6c23d0b77d7d"
+     },
+     "user_shell_folders": {
+      "count": 21,
+      "sha256": "581af85ada2bd8726a695e38de6d595f7b049f62be2d5d6ad5623ed815e934f7"
+     },
+     "volume_info_cache": {
+      "count": 2,
+      "sha256": "350ef205119ffddf181494d8a77939ab0de1a925f700eca000d67096f398a32a"
+     },
+     "windows_load_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_script_host": {
+      "count": 4,
+      "sha256": "a25e8638d84c0bf2e7a53dab2b74fe788261ea7eb186130c2083e21004791157"
+     },
+     "winevt_channels": {
+      "count": 72,
+      "sha256": "60f524aaaa63ccf5884cf1f871dbadbf9ca4cec95b3de9c0702a7a218dca58e4"
+     },
+     "winlogon": {
+      "count": 3,
+      "sha256": "fcaa26f44cc5d664ec44967f03388f3b4066a45e1fc945380bb4547f353a0d96"
+     },
+     "wmi_autorecover_mofs": {
+      "count": 2,
+      "sha256": "489973ef242cc2c6186078177b46897be122222e290967481da811486efe39c3"
+     },
+     "wpdbusenum": {
+      "count": 2,
+      "sha256": "b058e90083bb57724d4041111003770fccdf6b201a7af8d08e196760749b36d0"
+     },
+     "zone_map": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     }
+    }
+   },
+   "shimcache": {
+    "basis": "simulated",
+    "tables": {
+     "shimcache_entries": {
+      "count": 406,
+      "sha256": "35da2ba74293e292521919f61873b3fd51495ec084ac7ef5d171ed4896486676"
+     },
+     "sqlite_sequence": {
+      "count": 1,
+      "sha256": "70d79797d409c07c3be03b2d3c6c4fb715cd40699d669e2d32bda6ef06287a92"
+     }
+    }
+   },
+   "srum_sids": {
+    "basis": "simulated",
+    "tables": {
+     "registry_sid_map": {
+      "count": 4,
+      "sha256": "8480f11d26dbd54e1c6991c0725d547760ea05ac45a6495c86f74e032b78cc94"
+     }
+    }
+   },
+   "system_values": {
+    "basis": "simulated",
+    "tables": {
+     "system_values": {
+      "count": 2,
+      "sha256": "a91730049ccebbcf2ab9edeb9a920ea93cf46350c30619762e4c44fa0340259c"
+     }
+    }
+   },
+   "validates": {
+    "basis": "simulated",
+    "tables": {
+     "validates": {
+      "count": 28,
+      "sha256": "c3b6916b149c9a4bd075043ea1e8c95616f15754abe2129ce1af725bfe42e22b"
+     }
+    }
+   },
+   "zone": {
+    "basis": "simulated",
+    "tables": {
+     "zone": {
+      "count": 4,
+      "sha256": "5ce850ab17c5705b9904dc5ca1030076989c32a39e9111f1ee2d5ea5e7a49c1c"
+     }
+    }
+   }
+  },
+  "set-02150135": {
+   "devprop_time": {
+    "args_sha256": "94c40ba01346685529e1016f3465e605d39531d371f0d3e7852aad975bcfb233",
+    "basis": "simulated",
+    "tables": {
+     "devprop_time": {
+      "count": 44,
+      "sha256": "0bd05a7dd42e14ee0f9e7e11d23989645bd56938dfd852737312021a1475f962"
+     }
+    }
+   },
+   "image_view": {
+    "basis": "simulated",
+    "tables": {
+     "image_view": {
+      "count": 11,
+      "sha256": "fd207962e46df8802aca2b87151414e1aef383f96b3617da1753e4e1ee681a7d"
+     }
+    }
+   },
+   "regclaw": {
+    "basis": "simulated",
+    "tables": {
+     "ApplicationArtifacts": {
+      "count": 8,
+      "sha256": "62525320dcfa11d8b991906889d7efa316ae5fc84272510809e3fcd0264861e5"
+     },
+     "AutoStartPrograms": {
+      "count": 286,
+      "sha256": "aaa1a11154024f6d758e2304bb03448b532b7df2383b3ebc6ee5ff81b5c57142"
+     },
+     "BAM": {
+      "count": 112,
+      "sha256": "15cfd6b7fc8384b4b3f1bd478e7eed827a2cc81fd0d81d804ecf5646b1d71283"
+     },
+     "BrowserHistory": {
+      "count": 1,
+      "sha256": "eb9dca5989fbbeb25203615c7e0fa809847fd76c6c471cfb496ae043d09e91f6"
+     },
+     "CompatibilityAssistant": {
+      "count": 138,
+      "sha256": "5ec050a5d2e04387c39f22e9ff3a3b9730afb682b8ff628ce6b4ce3a31034822"
+     },
+     "ComputerNameInfo": {
+      "count": 1,
+      "sha256": "9635a030f084f5eae185cd7079d5ebabde88d0972a3a6988c4c65d23a653f6c0"
+     },
+     "ConnectedDevices": {
+      "count": 14,
+      "sha256": "93a7b74c04ec4fa01b964fd5c861caddeb22c7a9a2cc510eb9cb943777d5cbd8"
+     },
+     "DAM": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DefenderExclusions": {
+      "count": 5,
+      "sha256": "7342badb66d7f4122931454a5d2fdea56d596977493034066e6f3c4a3fa7c85b"
+     },
+     "FeatureUsage": {
+      "count": 165,
+      "sha256": "7547fc9c247946422e54aa2d7d8a3454cb8ce409a36bbc645e903c4d05f17fb7"
+     },
+     "FirewallRules": {
+      "count": 662,
+      "sha256": "e5f15df53aa0cc5dd7c3878137e8c88b7cedc7b91d0ec857f33ca5eadb6d9cfa"
+     },
+     "InstalledSoftware": {
+      "count": 110,
+      "sha256": "8fbcdf84313771035cfb94b81e5b630821efcd3fc888be3370b1ecea2f4694e4"
+     },
+     "LastSaveMRU": {
+      "count": 25,
+      "sha256": "f7315b39730061e73fdd5135e1efab4d8454be1fd1b7b339c6eb7520c630f6e0"
+     },
+     "MUICache": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MountPoints2": {
+      "count": 25,
+      "sha256": "2ecde3cb39df2a0127e637b92af6bb24366463239dc5ac6b05ed6bc7865d79aa"
+     },
+     "NetworkInterfacesInfo": {
+      "count": 9,
+      "sha256": "2bb17935fa0dad5448a7b9613f5d673945c3af5c34693f1877851f1cf76a0214"
+     },
+     "NetworkProfiles": {
+      "count": 23,
+      "sha256": "6db5e8ee753ffc0b84a20db5baa825d221c55b400f2e0edda45f929072d252ba"
+     },
+     "NetworkShares": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Network_list": {
+      "count": 301,
+      "sha256": "849b6ca4ea6a2788cb6b2f9a38e6d1049161ac1600332e2e9e3a9477e653020a"
+     },
+     "OfficeDocuments": {
+      "count": 54,
+      "sha256": "4b0da13746a8c4c10627fb180ba9e8b1aad144ea69ec84c4ff3d0e7a7627f30f"
+     },
+     "OpenSaveMRU": {
+      "count": 154,
+      "sha256": "f442e18d0b1f5200d5786a0854a24ec93bc533160ff6f26e3a89eb216d4146c5"
+     },
+     "RDPClientMRU": {
+      "count": 2,
+      "sha256": "349cb542efcded0b69cbc526e74e655fa56b85521a024d0b8662877416f71447"
+     },
+     "RecentApps": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentDocs": {
+      "count": 433,
+      "sha256": "623fa72172a2784fdf22eff9e90c3aa5255db286ff88b17512e385c131ad83d0"
+     },
+     "RunMRU": {
+      "count": 4,
+      "sha256": "b26ba3f74fc4fc49e43e1d38303fcf6576de0eef6daee6688871d29daa4599f7"
+     },
+     "ScheduledTasks": {
+      "count": 230,
+      "sha256": "33b461b707c11c8d3ed0b0fcc05933b5b97d78166cf69d9ea5b9a758158e5a46"
+     },
+     "SecurityPosture": {
+      "count": 30,
+      "sha256": "7b7e940356a158abbc74774c5febfc57fd0ca98b31e15bc6a9ccd0a81a7d0881"
+     },
+     "Shellbags": {
+      "count": 1,
+      "sha256": "0344c0dc132872096cb734479669b465a5ac33edf5a0504ce032144071c0b5c5"
+     },
+     "ShutdownInfo": {
+      "count": 1,
+      "sha256": "146212672839b3dc432bc95c5a856d519cc888dd4403e307d8d3b171edd0b968"
+     },
+     "SystemServices": {
+      "count": 783,
+      "sha256": "3028b50405c045ee92ddd368569b92d5350aa9175b143a2da982243ac2b1739f"
+     },
+     "TimeZoneInfo": {
+      "count": 1,
+      "sha256": "265e2e7f1c83887b8890e9cd8095ad08e941ec235fb0728e8129e8decb9e024c"
+     },
+     "TypedPaths": {
+      "count": 10,
+      "sha256": "c483bb6f173187921f16eb24ab5c993e529c487c280e361ff8e872933c487f94"
+     },
+     "USBDevices": {
+      "count": 11,
+      "sha256": "98db84c7c8918b29a731b436dbc17b36603a7ac6919f111cba3f31f069effeef"
+     },
+     "USBInstances": {
+      "count": 11,
+      "sha256": "f7f5a9abacb12db09b6e64150711352592eda47ab94cbb9d25e56b572657b747"
+     },
+     "USBProperties": {
+      "count": 145,
+      "sha256": "498cc064a933e2f7d72a026ecb7db06c6f50e8f4369894a341c78c5eecf8d0d7"
+     },
+     "USBStorageDevices": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "USBStorageVolumes": {
+      "count": 11,
+      "sha256": "031181d2ba4a44d1a9be70e8685790888a80df0e5a860bfc370c7d0c629ae9e5"
+     },
+     "UserAccounts": {
+      "count": 11,
+      "sha256": "951fcca6a11ea8b27a5f72f9262b0b060f72464ced4ac39b1352747d42016251"
+     },
+     "UserAssist": {
+      "count": 245,
+      "sha256": "dd9fbd72c198b7114eba3817ee10f8eeee3f0cbbf7f22da82371b1ea67d56baa"
+     },
+     "UserProfiles": {
+      "count": 4,
+      "sha256": "b6df4c2e1a8cf508ff3ee0d4a55ba9f818339be2c24274feb522752a704245c1"
+     },
+     "WindowsUpdateInfo": {
+      "count": 1,
+      "sha256": "bed7af385d85b26c640d7d117d46e9d9ab1f639ec9569b962d86843f9cec3e7a"
+     },
+     "Windows_lastupdate": {
+      "count": 6,
+      "sha256": "c669349a8886f1960a961deb09d516973626e2014a673f4890d22cac34bc49b9"
+     },
+     "Windows_lastupdate_subkeys": {
+      "count": 20,
+      "sha256": "8015538f10027d7a0bf5d9c955da1b695bb4b4b60e1289b92ad471d8b8533cc1"
+     },
+     "WordWheelQuery": {
+      "count": 17,
+      "sha256": "f7c98be10ad0f2530bbfb58f9894615c04f809238c4f9f15909948bf02f99eb5"
+     },
+     "active_computer_name": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_setup": {
+      "count": 90,
+      "sha256": "506630e83487f0418dd604f94b007c43bbdf3c7f8c140d1d2eefcfb361fef5d2"
+     },
+     "amsi_providers": {
+      "count": 1,
+      "sha256": "1e2ef105014180bd85494bed32556d97da7cd351d2508a470313a086b0a4367d"
+     },
+     "app_paths": {
+      "count": 45,
+      "sha256": "771cd00642abf48a98322b7bf99107ad37eaa977a05bba1bdba5ec967e83b0fa"
+     },
+     "app_permissions": {
+      "count": 133,
+      "sha256": "978d399c63f4c04991b33d9b9cdda54e1c0af281bacccd93af47705e9f01fd32"
+     },
+     "appcert_dlls": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appinit_dlls": {
+      "count": 4,
+      "sha256": "b14acfbee430703f30b77cf46eac6ced3bcd4b4a9dd4857c4f646ad669bc29f7"
+     },
+     "audit_policy": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "boot_execute": {
+      "count": 2,
+      "sha256": "f0706209f7177335022ea73879e13432645a56ca9854835bd8330a284e0750ed"
+     },
+     "browser_helper_objects": {
+      "count": 4,
+      "sha256": "4e46bab32b0d3e60a6ed93e0310a4447c0c464f96e7715f428f341439fb799f1"
+     },
+     "cached_domain_logons": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "cid_size_mru": {
+      "count": 29,
+      "sha256": "b10911e85ebfe3ccc8783f63812521acb0c7354f54ac15075ae7fbc5968ea61e"
+     },
+     "clsid_inprocserver32": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "command_processor": {
+      "count": 2,
+      "sha256": "f27997b748d92b216aae17d90afc3b67679f82c221e0486f9530982586ae875b"
+     },
+     "computer_Name": {
+      "count": 2,
+      "sha256": "cd2c805c220884a4f33f09805d02ce62237477fa9c6cbebb1a8518f6a1d1061f"
+     },
+     "credential_providers": {
+      "count": 22,
+      "sha256": "d75688b649330f967361209984e3d6c22ad5fcf1be6723758cf80281f8f09b73"
+     },
+     "device_classes": {
+      "count": 24,
+      "sha256": "7c4262731db7e442cec71ac4045aa41ad0aafa56c6f1a3b3998db53445975cab"
+     },
+     "dnscache_parameters": {
+      "count": 3,
+      "sha256": "c3b80f51a6ff15cc6fe42ec90cd03ae14cc72c651974c3b29df8b927bab3c841"
+     },
+     "drivers32": {
+      "count": 68,
+      "sha256": "c615cce502aba2a49543c6f32aa3efc460223c29d0833cf32620f6a0d4facfe5"
+     },
+     "explorer_advanced": {
+      "count": 4,
+      "sha256": "0dbb5bb6a4e0b45453e2ba40ee7fa68a2f4b75caa50a6e5b3916bc8b8979cb42"
+     },
+     "file_exts": {
+      "count": 404,
+      "sha256": "2a5807c9323cdb38776f00a2c439451896f125abcd1c37c4272374aca3fcd24e"
+     },
+     "files_not_to_snapshot": {
+      "count": 10,
+      "sha256": "982fdc609d3df85dad4a4fb6dfe40a23f363ee6c5844e2df520f4de5abc43236"
+     },
+     "group_policy_history": {
+      "count": 10,
+      "sha256": "ff04dc066157ffe124a82d9c6517dbe2b2316f2e9074277796000cd34ca8424b"
+     },
+     "hid_devices": {
+      "count": 10,
+      "sha256": "9d22ed8f6c022f8d6df043361f6d7b91dd4454629668a1107e10194a64ceb05e"
+     },
+     "hivelist": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "image_file_execution_options": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "lsa_packages": {
+      "count": 3,
+      "sha256": "0b4f7aa28fa046a19c99b4ca323c8b3303b5437a78a0816e65cb25e167be95a5"
+     },
+     "lsa_policy": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "lsa_secrets": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "machine_guid": {
+      "count": 1,
+      "sha256": "8560c6955713e90fe7eb50d64e69895654544d8121051f21544429b121fdcdd9"
+     },
+     "machine_run": {
+      "count": 1,
+      "sha256": "794c00bb17fc08681c6823d9d13dd22713c934fd583bf6eaf3370e09fe06f575"
+     },
+     "machine_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "netsh_helper_dlls": {
+      "count": 20,
+      "sha256": "0a56aca182037b0381f46b4ff8f6c57164a4e77b489ffa2eaf5a5984dac79b67"
+     },
+     "network_adapters": {
+      "count": 35,
+      "sha256": "2eb12962af3cc9ff448bc52d46be9b51efbc3de5aac037a0d07491467051a28c"
+     },
+     "network_cards": {
+      "count": 1,
+      "sha256": "557746be0950e738d267a9d75c59671adb3c54acba3671fa03c215efdb2c5a16"
+     },
+     "network_interfaces": {
+      "count": 68,
+      "sha256": "8fb6c78e388887a2295a3a0a62e581e853bc05dea8135260e1d4c6ca1045a762"
+     },
+     "network_providers": {
+      "count": 9,
+      "sha256": "a15dfca8c27bf592c8709f7341bd834e8ac7fcb503576b069a248af0e3c39616"
+     },
+     "os_install_history": {
+      "count": 14,
+      "sha256": "6b358aecf36e588da8ff2e18325d2258daed24b072466f63ce83cbaac5c478d0"
+     },
+     "policies_explorer_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "print_monitors": {
+      "count": 5,
+      "sha256": "7c9b20f7cc1c8701288d79d5a9e52eb953bc978d0b98e65a41a0f015e6db32e4"
+     },
+     "print_processors": {
+      "count": 1,
+      "sha256": "4a3741681bca323bb8bc694f576d26ce59127165d146099798d39b6d69ff6901"
+     },
+     "printer_connections": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "product_options": {
+      "count": 2,
+      "sha256": "146a87206a7476fb8b91966aaa8481c8ca2c1fa8058d952c9d7188f373da4c93"
+     },
+     "programs_cache": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "rdp_tcp": {
+      "count": 5,
+      "sha256": "0d5d630bce0c8f7fc01849b0b05dcf263652fcdc8b76c8ba71117a9ab8cf23d9"
+     },
+     "regedit_lastkey": {
+      "count": 3,
+      "sha256": "841511ebca4941d8b7308fb1f5219840efc9ed20a38c5240869ea146557c7d6c"
+     },
+     "registry_carved_keys": {
+      "count": 1037,
+      "sha256": "34ea671448a3418170352d253c420f7bb3aa021810df4506a878241235b9fb11"
+     },
+     "registry_carved_values": {
+      "count": 2551,
+      "sha256": "868d50cb57be7f842a5f04819624df52d9c79624ecba184c993092512ad68f1c"
+     },
+     "registry_class_names": {
+      "count": 1248,
+      "sha256": "c47880edb9dc893d9dd7e0b4eb7ec06cb1769b589e6ef4f12397dc820d5505a2"
+     },
+     "registry_hive_state": {
+      "count": 3,
+      "sha256": "71df560f25889fb4bdb14e5db93f8d689219d4d346f1dbb303d1c6692ada096e"
+     },
+     "registry_key_times": {
+      "count": 794,
+      "sha256": "23174137ec0b198f12841cc1249dd8d0225967c80b1c6326eedc869ec28532c2"
+     },
+     "registry_security_descriptors": {
+      "count": 1011,
+      "sha256": "910d60b5d0a1f6d512922e3b1c9b4d5c386a7c45138b14f87b29dc37a08c8489"
+     },
+     "registry_value_changes": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "safe_boot_services": {
+      "count": 230,
+      "sha256": "a55b2ee3fe58dfd57335d51115870a5ed92df7955f496b589994335dd3a06a0e"
+     },
+     "security_providers": {
+      "count": 1,
+      "sha256": "5e1b5e32f1028473e474884d0d6363eb9bb3dfd35f7f0e328dccf348362de8bc"
+     },
+     "shared_dlls": {
+      "count": 58,
+      "sha256": "0c7b77f91d9124247f3ab8c8a82c536f18bd187be73fecfe90193e2d23e29b5b"
+     },
+     "shared_task_scheduler": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_icon_overlay_identifiers": {
+      "count": 8,
+      "sha256": "e188fd57be3880d1060d4b09f2831b70aa52f394deb3559ae2f6daccfcd2b9b7"
+     },
+     "shell_open_command": {
+      "count": 9,
+      "sha256": "6b688d0e3b9dd19fbde59b5e86df81820fff09fc10df34b1474880f9dace8af4"
+     },
+     "shell_service_object_delay_load": {
+      "count": 1,
+      "sha256": "5d1dd1571b7ec18c8c0462de5ed6a465c6138922898089da79735ee30bab4fcb"
+     },
+     "shutdown_information": {
+      "count": 11,
+      "sha256": "705580c33be6c5a33e0b8219ab698453fcd06bdc66c0b8827b2b21568591c027"
+     },
+     "startup_approved": {
+      "count": 12,
+      "sha256": "42eefe714ab4e3d0804dcd21508d879af1bbb5eda5d59b43435abca598048ef0"
+     },
+     "system_configuration": {
+      "count": 141,
+      "sha256": "691bf0f49ef252f7cb665a25d498b15466689b6fe0f28cc5eb3632de7726cdf8"
+     },
+     "system_environment": {
+      "count": 17,
+      "sha256": "509e57af2a4f6a218e6bde05ad0a36fe562fb0c55135502f56fda44c5699a0d5"
+     },
+     "time_zone": {
+      "count": 31,
+      "sha256": "f7b9cf7b377434702d053d9e36c92cb5568966a7a737664573a70399882ee116"
+     },
+     "usbstor_start": {
+      "count": 1,
+      "sha256": "05405d438dbdc07d93d06791f8529468b139b2e983b25c19db264d5f5081da47"
+     },
+     "user_run": {
+      "count": 9,
+      "sha256": "172de1501060c3bea59dc9b56b0f4f86c0142086eb2e8d937a86107c4cc895da"
+     },
+     "user_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "user_shell_folders": {
+      "count": 21,
+      "sha256": "54b8f02c09a742c951ba6db0dc0ac6552bb8b6e270b7b083798388e08a8283f5"
+     },
+     "volume_info_cache": {
+      "count": 5,
+      "sha256": "61fd780f989c46068a70a87a255b0d3a1205ec775e1436da48a5bc4c1fdb763a"
+     },
+     "windows_load_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_script_host": {
+      "count": 4,
+      "sha256": "843767b5eda4094a36e1418f924d176ce5e30cc37376246edcfa6dff884f2900"
+     },
+     "winevt_channels": {
+      "count": 98,
+      "sha256": "9826ae62c4258a1e5f2439a6f34a433c9afeca3513fb56ea978e0a1dd18fb98f"
+     },
+     "winlogon": {
+      "count": 5,
+      "sha256": "a15787d47bf0f69129c4b2f2d33b22acc4f5fd957c7c989b5da72095025ca5e8"
+     },
+     "wmi_autorecover_mofs": {
+      "count": 2,
+      "sha256": "77a4e8b2e12279e0796261446f9e1f7c45cb44cb0421f0888f1aaad6767fbeca"
+     },
+     "wpdbusenum": {
+      "count": 3,
+      "sha256": "a0078b123681cb5d3e4813381c3ee3a48acaeb1619d26698c8a368bb9ea325b8"
+     },
+     "zone_map": {
+      "count": 7,
+      "sha256": "d4d26f4436d3b16118816914162a5b224908b8c4d4a956aac4ea2fd696203506"
+     }
+    }
+   },
+   "shimcache": {
+    "basis": "simulated",
+    "tables": {
+     "shimcache_entries": {
+      "count": 1024,
+      "sha256": "69bcf00afdb00e0d92afab0de6d9353b6b70d3ecde8166c4af44de889b22b323"
+     },
+     "sqlite_sequence": {
+      "count": 1,
+      "sha256": "d3a0ebf196e7ce0c932309eef9047339d4c5b1e62910063685b71fd269e46e1d"
+     }
+    }
+   },
+   "srum_sids": {
+    "basis": "simulated",
+    "tables": {
+     "registry_sid_map": {
+      "count": 4,
+      "sha256": "9a17e57158192edb58fa36fc94ea584e6d7e57eb7884fbe8c5258ebbfe8dfc31"
+     }
+    }
+   },
+   "system_values": {
+    "basis": "simulated",
+    "tables": {
+     "system_values": {
+      "count": 2,
+      "sha256": "a91730049ccebbcf2ab9edeb9a920ea93cf46350c30619762e4c44fa0340259c"
+     }
+    }
+   },
+   "validates": {
+    "basis": "simulated",
+    "tables": {
+     "validates": {
+      "count": 15,
+      "sha256": "a06c9fb79f5fd8a8a7e66461e3b151107634ef266223af92d6c8c34ee23ad994"
+     }
+    }
+   },
+   "zone": {
+    "basis": "simulated",
+    "tables": {
+     "zone": {
+      "count": 4,
+      "sha256": "620c57dfdc89a335c29d60ad13376f8eeb44df9ecf5c51275305fd568f39c8be"
+     }
+    }
+   }
+  },
+  "set-1f792f3c": {
+   "amcache": {
+    "basis": "simulated",
+    "kept_from_golden": {
+     "InventoryApplication": 323,
+     "InventoryApplicationShortcut": 126,
+     "InventoryDeviceContainer": 18,
+     "InventoryDevicePnp": 279,
+     "InventoryDriverBinary": 443,
+     "InventoryMiscellaneousMemorySlotArrayInfo": 1,
+     "InventoryMiscellaneousUupInfo": 28,
+     "Mare": 322,
+     "MareBackupApps": 78
+    },
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 182,
+      "sha256": "9f2b59d0585499d80baba69de1b42612d1747bb9c886e31817d74f5c53f48996"
+     },
+     "AmcacheCarvedValues": {
+      "count": 2084,
+      "sha256": "9f5435e13222491eaf99e2062e99d6b9efdadbcf6ddfbc8acf5f7ee359fb8e65"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "sha256": "69749d8850aeff484c026edff9b8128b4721b704bc382870948fa7671a3a3f77"
+     },
+     "DeviceCensus": {
+      "count": 237,
+      "sha256": "d8935f751b6677054f0b5c9fc871372e87263d9a43d4b8b0d3565eafed9bcb9a"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 323,
+      "sha256": "5c64d37a2c946c14715a7c9a08293c8073db2fe6e8092e2550fc6a7fb5815eb2"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 1994,
+      "sha256": "64f6265b0e278b88f5c14a867d7153c14455a8b2225988c6e2e7d51d5361df4f"
+     },
+     "InventoryApplicationFramework": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 126,
+      "sha256": "e8e322649287c2c90d5525bc47dad25236d81d1c2cc153917b9ac7b2c817df39"
+     },
+     "InventoryDeviceContainer": {
+      "count": 18,
+      "sha256": "90eceb3f2f604a41f76dde79952d63962fd74a15754d76e6192ec3b45512c6e2"
+     },
+     "InventoryDeviceInterface": {
+      "count": 1,
+      "sha256": "a841196b6397f4fe5d5f6f9abfc5fe9ac3c626513c6b7df8aad25bd36264400c"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 7,
+      "sha256": "1c4376178fbf4f46b6ee6e0b1249e5d37b449b2fa55a8c10db687012385d6fbb"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 279,
+      "sha256": "2572f2ae8482a09c4d32eb0ef008d716f4c740e8bb95e3f6c7ec3331e30e7045"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 1,
+      "sha256": "faf339c159b19e78efd0eeb0600ab9c2dc21f714470ebd0a468cb6e3b53e4ab7"
+     },
+     "InventoryDriverBinary": {
+      "count": 443,
+      "sha256": "896cd071983d5f840f0c91a6155095c16cc1d02c619e9dcaa5fcb212988e8132"
+     },
+     "InventoryDriverPackage": {
+      "count": 74,
+      "sha256": "2f85b776aeda11a96978cf3362340dbf7f7f5716da3666144663f2f89c31cce9"
+     },
+     "InventoryMiscellaneous": {
+      "count": 25,
+      "sha256": "80767153389743532197aeadeedda79c25ef5ab8bb64ad9b3835feb8ddb0d9f3"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 1,
+      "sha256": "18bc594cc19da2be57a0bc077c2bb1824ed0efef04c299a766b9c350a835ddd6"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 12,
+      "sha256": "ba522e37c350a38b763b314bce9ffac91384a9c9c38bc5896e211796f0076fa0"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 28,
+      "sha256": "331ed0454b95ccc740694df0ee1f36d89be4af4104bff3d4009b291e198dea8b"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 322,
+      "sha256": "0dda480cf757bd462e931c9ca9eafcf239028ed3eff2d6fc371de2d724804029"
+     },
+     "MareBackupApps": {
+      "count": 78,
+      "sha256": "032cc8585ceb595fe342032f02d0a4db2c874b7ee200f372d47a8eee843a4e36"
+     },
+     "UnknownSubkeys": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "_result": {
+      "count": 1,
+      "sha256": "aef1a22cea9d6ad37e657eab7ee10344b220cb395d1482092fcfe352b22deda8"
+     }
+    }
+   },
+   "devprop_time": {
+    "args_sha256": "214c85bd8177383b84bf8c30af1ad64a947ccc70dc2caef66100aa4c817b6265",
+    "basis": "simulated",
+    "tables": {
+     "devprop_time": {
+      "count": 80,
+      "sha256": "2191766f19697f2674007aa1794432b2bde7d33211f395af7089055347f26476"
+     }
+    }
+   },
+   "image_view": {
+    "basis": "simulated",
+    "tables": {
+     "image_view": {
+      "count": 11,
+      "sha256": "d191f8386b37870602f293101e6c1be5145c6693dc5d37201dcb72534aa5796b"
+     }
+    }
+   },
+   "regclaw": {
+    "basis": "simulated",
+    "tables": {
+     "ApplicationArtifacts": {
+      "count": 3,
+      "sha256": "f7ae49bd8c2e61378b55689017e819aad4a1bafbac883073c487c62511f87d1c"
+     },
+     "AutoStartPrograms": {
+      "count": 336,
+      "sha256": "19d1025344b6cfdeaa42109de5b12d889909cba4393fa000e4aa84e405ed29b2"
+     },
+     "BAM": {
+      "count": 144,
+      "sha256": "bcc5cf241f3fffa76e8da8e063c6a94e0642decc9d44bceb4215ae75ad35066d"
+     },
+     "BrowserHistory": {
+      "count": 2,
+      "sha256": "2e4b778e0c5278081f7305a2e68549fa9bae71672c3f676a50915c1d990243c5"
+     },
+     "CompatibilityAssistant": {
+      "count": 158,
+      "sha256": "ffffa9fc443fe2b2c5fe8c4cf57686d40f76004b48c2167cc198a6a1d751f38d"
+     },
+     "ComputerNameInfo": {
+      "count": 1,
+      "sha256": "960cad545e344df2b2fde4f71f4ce466c4ea39a5a116089aae8a0444f0901436"
+     },
+     "ConnectedDevices": {
+      "count": 13,
+      "sha256": "73d512f34bb6891aa724aecfbee459d5bead351f06b315ab6120139c691ad66d"
+     },
+     "DAM": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DefenderExclusions": {
+      "count": 4,
+      "sha256": "60bbf6820b58a82974ab6a811bda21b9da853e166b4697b591163d2e4ba1b148"
+     },
+     "FeatureUsage": {
+      "count": 169,
+      "sha256": "4cc7842b0777052575687bb13119283ae3cbd2987089f61183d103957f6d2584"
+     },
+     "FirewallRules": {
+      "count": 589,
+      "sha256": "a134b0addac533a6ba2a1f924c964b3cb7194837edce845fa3d7e9fa7032cc6a"
+     },
+     "InstalledSoftware": {
+      "count": 161,
+      "sha256": "77d371f2edaa01b2070ff9438723a8446d85c8ef3f13f9069246cdb2daae09de"
+     },
+     "LastSaveMRU": {
+      "count": 16,
+      "sha256": "a9ef3791396c809877137cc88814977f728bce99896116c73c43eb3cdc12e51e"
+     },
+     "MUICache": {
+      "count": 110,
+      "sha256": "83d758be5f2ad00edeb7025dadeb8159bfc0a93cdbec1473cd09f4695dabe735"
+     },
+     "MountPoints2": {
+      "count": 4,
+      "sha256": "c762ee839411e4fd7589c7f5345142cb2faa1677525b552f5dce626183ed0edc"
+     },
+     "NetworkInterfacesInfo": {
+      "count": 7,
+      "sha256": "b3cca13ddaf6d17fd840603ebc236b788a7df4a83f94a103579b48f2e45f89a2"
+     },
+     "NetworkProfiles": {
+      "count": 3,
+      "sha256": "3fd05dfe64efe35dcfc108b1fb08b1003401569f125a59545ebbeddd3f860925"
+     },
+     "NetworkShares": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Network_list": {
+      "count": 39,
+      "sha256": "ff371f0292f675c6ce5e31cd2435ab4d84149cc7ab75e45361bdcf005476c587"
+     },
+     "OfficeDocuments": {
+      "count": 5,
+      "sha256": "a39461c60456570170c9a3ac5b374349df1f11eab665276c49c881355975274f"
+     },
+     "OpenSaveMRU": {
+      "count": 179,
+      "sha256": "47c205787969344b14daa9fb19e140064065661ce254e570daa2ba3152c02da1"
+     },
+     "RDPClientMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentApps": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentDocs": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RunMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "ScheduledTasks": {
+      "count": 275,
+      "sha256": "848fca477cf4f73231db6be343ecc592d93493ceb9c8fc5f8cfb0e30872defc1"
+     },
+     "SecurityPosture": {
+      "count": 29,
+      "sha256": "4003c35f160b0cc6bbf24df8692c789cb776eafd263e443fd13bccc172257f33"
+     },
+     "Shellbags": {
+      "count": 653,
+      "sha256": "6a0b8bfa41ae70e38111127c48ab5b03787cee749b7b182252e5103bfd92fa3f"
+     },
+     "ShutdownInfo": {
+      "count": 1,
+      "sha256": "75200c680408b1daa5063c6e24fc90fced0e88e2bd694d4bfbfae37f24e1ad89"
+     },
+     "SystemServices": {
+      "count": 845,
+      "sha256": "317d1a52c01c53af30ff27b19d9294002b3d1f54225c72c6414298ffa41e5076"
+     },
+     "TimeZoneInfo": {
+      "count": 1,
+      "sha256": "7299bd8c0768c77f40a34fe6dd02057f6d013a93b5480a3aeced0e93b5b09226"
+     },
+     "TypedPaths": {
+      "count": 12,
+      "sha256": "de0c8416fd408fdde0df88f0e5f0a49f027191797a3e45c30e7b6222b01a515f"
+     },
+     "USBDevices": {
+      "count": 20,
+      "sha256": "f70dcb7b585d3a3789126a0a3f8be8a7a37bc29e85eeeb2daf557c86169c9159"
+     },
+     "USBInstances": {
+      "count": 20,
+      "sha256": "43ba06526f039122a54b14513d9d1d979ecc4453d22e0c17a4bd9aadfcd460bb"
+     },
+     "USBProperties": {
+      "count": 257,
+      "sha256": "ecadac382bb774c0b827aee767d45684973284de4eeefbc47905a83779336dbc"
+     },
+     "USBStorageDevices": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "USBStorageVolumes": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "UserAccounts": {
+      "count": 12,
+      "sha256": "08616b4af9b8d8a9a34f8878521c487a205d1499ab38cbf83f8ad88b832610a2"
+     },
+     "UserAssist": {
+      "count": 257,
+      "sha256": "e887fcd381de8bab6c09f53ff7edf9f314ed21ba4ecfa25d3d09018083e563d3"
+     },
+     "UserProfiles": {
+      "count": 4,
+      "sha256": "87bd38d8d1fd3a72ffe3e6e35a43f562594d8e5c63a54607f68654da24a27b44"
+     },
+     "WindowsUpdateInfo": {
+      "count": 1,
+      "sha256": "bed7af385d85b26c640d7d117d46e9d9ab1f639ec9569b962d86843f9cec3e7a"
+     },
+     "Windows_lastupdate": {
+      "count": 6,
+      "sha256": "a61cdfc87ccf94a7f8ff05029b791275fec3f30b5fcaec9819232399e98c32e2"
+     },
+     "Windows_lastupdate_subkeys": {
+      "count": 21,
+      "sha256": "134fa396c61b5c168cb1726db78b42a2264bce69df907dcf11f51944a5c54875"
+     },
+     "WordWheelQuery": {
+      "count": 2,
+      "sha256": "efefdd7a19c77acc3da3d718e9dbb32b9fc1c8f21654d0f380d9d5162236c49b"
+     },
+     "active_computer_name": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_setup": {
+      "count": 102,
+      "sha256": "725eb7fe65aef56c2beab4bbecd8181cb8c8277392ef71bcbaa4ac68d7539235"
+     },
+     "amsi_providers": {
+      "count": 1,
+      "sha256": "d1533d2e52e4130ecf4146b560d291717e3d549bbbe8238ef578f02354da9162"
+     },
+     "app_paths": {
+      "count": 34,
+      "sha256": "9d6898cba0573a280c217116eb8858fc48b2abfbad0df4ad65f16ef9cd545795"
+     },
+     "app_permissions": {
+      "count": 118,
+      "sha256": "e06c30d5509d7cdf23048b0048b84949dfa45f72b3bdb78b556cfa5f67c1bf4b"
+     },
+     "appcert_dlls": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appinit_dlls": {
+      "count": 4,
+      "sha256": "b14acfbee430703f30b77cf46eac6ced3bcd4b4a9dd4857c4f646ad669bc29f7"
+     },
+     "audit_policy": {
+      "count": 2,
+      "sha256": "09fd8967607a7ffbe9b77f15358dd72717f95e9cb6718573c01ff51f3f347450"
+     },
+     "boot_execute": {
+      "count": 2,
+      "sha256": "f0706209f7177335022ea73879e13432645a56ca9854835bd8330a284e0750ed"
+     },
+     "browser_helper_objects": {
+      "count": 3,
+      "sha256": "244d0eddb4d22a819550d4dc8dd7c96703e53faa7c8d056ffeba87c6a01912bd"
+     },
+     "cached_domain_logons": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "cid_size_mru": {
+      "count": 17,
+      "sha256": "ee390ddfcbee8df5e92856d48a069082d547e446fe861682c2b242efdb9e616b"
+     },
+     "clsid_inprocserver32": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "command_processor": {
+      "count": 4,
+      "sha256": "c24195760ee3e7a7ecf969a8a1fd2733fa2fa4a91cae000782eaf93b616518cb"
+     },
+     "computer_Name": {
+      "count": 2,
+      "sha256": "9841939bfd517277e88370f535d6362e70e16815a5613caa4374b5505be1a381"
+     },
+     "credential_providers": {
+      "count": 22,
+      "sha256": "d75688b649330f967361209984e3d6c22ad5fcf1be6723758cf80281f8f09b73"
+     },
+     "device_classes": {
+      "count": 65,
+      "sha256": "3d8bf3ead5302e5113a55189a5311eddcb55453d960835840803aee184a88a73"
+     },
+     "dnscache_parameters": {
+      "count": 3,
+      "sha256": "5892279ca20272155640e88535fe0ddb61837c07c4798c8f84877d2b8b836a28"
+     },
+     "drivers32": {
+      "count": 63,
+      "sha256": "09b34f6478135354a9e1775b56b86a6a67abe8111ffacd13f4a1955fb28f1a81"
+     },
+     "explorer_advanced": {
+      "count": 4,
+      "sha256": "d5b4889f645b6c44cef7e5cb297ae85594b3a1d9b4b063ecaa655b006f6db76a"
+     },
+     "file_exts": {
+      "count": 391,
+      "sha256": "8299f8f731dfac78ec7fa0669c8850b307718a0126befc07955b9961f3d9f372"
+     },
+     "files_not_to_snapshot": {
+      "count": 9,
+      "sha256": "278cff6c3cd6280d779e2f744a1252f19dbca0a1b112576bb8dda05810c69003"
+     },
+     "group_policy_history": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "hid_devices": {
+      "count": 24,
+      "sha256": "706fc7566196e49938d0e24f26dae49991af9c34e6b28be6a54fc9d68658ff3a"
+     },
+     "hivelist": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "image_file_execution_options": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "local_groups": {
+      "count": 18,
+      "sha256": "30df406819fa23c3fc5b44503f4497f63bfc95bffb31956a8662e3bc2553ed8c"
+     },
+     "lsa_packages": {
+      "count": 3,
+      "sha256": "ae41059da74214f2e415735d332b55beee20ed895c07f2ae216c7ec8cc866438"
+     },
+     "lsa_policy": {
+      "count": 4,
+      "sha256": "4e738da832560885020897dc02e1d9cf6ea2482342597e225fd6879189673cc3"
+     },
+     "lsa_secrets": {
+      "count": 2,
+      "sha256": "50202838da71b12d45f11740682eba2856451927ca97e188d2a9e50a17ba1f90"
+     },
+     "machine_guid": {
+      "count": 1,
+      "sha256": "d6acdfcbba2adf12a0c2519ff18ba37a9a3bb7cd8c8180670f18d105abdf3a4d"
+     },
+     "machine_run": {
+      "count": 3,
+      "sha256": "a1ebf6754924b0d421777976701c1347bebda5a8ed546ac48e930e0634321495"
+     },
+     "machine_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "netsh_helper_dlls": {
+      "count": 20,
+      "sha256": "4c59c8bd49bc0386b36dfba7e71ae21f10b2347db06935ef7d8b82e1ba15b61c"
+     },
+     "network_adapters": {
+      "count": 31,
+      "sha256": "8ba0687cec15691bb50af67618225c93ce96cae52069f6eb2d7eef3ad072b12a"
+     },
+     "network_cards": {
+      "count": 2,
+      "sha256": "67b6df873e1eefc9f78296de95a9466923d50c5fa5062f3d274128102da35b0a"
+     },
+     "network_interfaces": {
+      "count": 53,
+      "sha256": "8b566360a7aac6c338528cf687ac5f611eddd553ffab8da2bac031918bd0b0dc"
+     },
+     "network_providers": {
+      "count": 9,
+      "sha256": "a15dfca8c27bf592c8709f7341bd834e8ac7fcb503576b069a248af0e3c39616"
+     },
+     "os_install_history": {
+      "count": 15,
+      "sha256": "a4c5ba114e20c0decb9b20daf9135aac1f8a92fbbdbe5f53a495c7b03408d504"
+     },
+     "policies_explorer_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "print_monitors": {
+      "count": 6,
+      "sha256": "1e21f4d0bab57940853e78ca8e2dd9b99a13d81d1efaf224bdf704c8b2df31cc"
+     },
+     "print_processors": {
+      "count": 1,
+      "sha256": "4a3741681bca323bb8bc694f576d26ce59127165d146099798d39b6d69ff6901"
+     },
+     "printer_connections": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "product_options": {
+      "count": 2,
+      "sha256": "0597fb3ff11a9820a71c75827d21cf845e1a3ca2ea25e30bf932b004ace81c33"
+     },
+     "programs_cache": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "rdp_tcp": {
+      "count": 5,
+      "sha256": "8ee94d8950f23706b77a154f97fe3f1173e58d22d85dfe174cef28cbfc6d3fe8"
+     },
+     "regedit_lastkey": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_carved_keys": {
+      "count": 52,
+      "sha256": "fef6e15e9857bca68cf5d248f8d9d65ac1cded58e635d79db27aa7ee01472a27"
+     },
+     "registry_carved_values": {
+      "count": 167,
+      "sha256": "f20170266e2db347ab76de882033c70d434df9c95695494531a6d3c3785a6dde"
+     },
+     "registry_class_names": {
+      "count": 1468,
+      "sha256": "54d119606899ecb19b1e2d4d7e2f809f13b6fdc6b156fe7937f65597ae718d46"
+     },
+     "registry_hive_state": {
+      "count": 7,
+      "sha256": "78b757342539320108e662c1456d128d352d2a75ae69d677504898784638e42b"
+     },
+     "registry_key_times": {
+      "count": 755,
+      "sha256": "ec97da8064a4e702efd9da0c0f0b94d1370a64ded79cfdca5c072c59305271f3"
+     },
+     "registry_security_descriptors": {
+      "count": 1926,
+      "sha256": "fa2185974af9583fd7114a98ca79ba82a6f140926e5880be5ceb22e58e965652"
+     },
+     "registry_value_changes": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "safe_boot_services": {
+      "count": 240,
+      "sha256": "175c777916dd81e00bec7e3cae4a2361f9bd8e9b22507b1a8a152aef66cd3316"
+     },
+     "security_providers": {
+      "count": 1,
+      "sha256": "5e1b5e32f1028473e474884d0d6363eb9bb3dfd35f7f0e328dccf348362de8bc"
+     },
+     "shared_dlls": {
+      "count": 81,
+      "sha256": "8b2cae29bab6773b3ba247fbf4bbaad787a71c88e2bd9292a9b1918afdb7a621"
+     },
+     "shared_task_scheduler": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_icon_overlay_identifiers": {
+      "count": 8,
+      "sha256": "7fdb41e2e4fb6433a26fa9895eab581a379995bec1aa5aba651daa19a4bcc96b"
+     },
+     "shell_open_command": {
+      "count": 9,
+      "sha256": "6b688d0e3b9dd19fbde59b5e86df81820fff09fc10df34b1474880f9dace8af4"
+     },
+     "shell_service_object_delay_load": {
+      "count": 1,
+      "sha256": "5d1dd1571b7ec18c8c0462de5ed6a465c6138922898089da79735ee30bab4fcb"
+     },
+     "shutdown_information": {
+      "count": 11,
+      "sha256": "bf40117786af8d37f217f9646d600cc47dd189e1a490b17fd314c3c0dec3c2e3"
+     },
+     "startup_approved": {
+      "count": 12,
+      "sha256": "c99ee0d27fb14d1974f97cf2fbabc33da60cd44933997ad6b23689978f480151"
+     },
+     "system_configuration": {
+      "count": 142,
+      "sha256": "ee23c8f3ce2222fa505c68df9b14873dbc4388a632fee5736fbab1d05beff99f"
+     },
+     "system_environment": {
+      "count": 20,
+      "sha256": "4448318c09b5f5f88114df76cd1e2d1cc256d36eb7ee6d28fa2dec83e790b984"
+     },
+     "time_zone": {
+      "count": 35,
+      "sha256": "dcccbd6cb37d0664015edb41476cd20ba6fba319b3f682c3a6a5c32794b35786"
+     },
+     "usbstor_start": {
+      "count": 1,
+      "sha256": "d5b5ab7038e880af591b854810a8cdb4394efb0921b141e7f54bd5cf4f7cb10c"
+     },
+     "user_run": {
+      "count": 11,
+      "sha256": "2c3e14760b40bfd881442871fe22a6ed9a6774555aa0eb1a2ea2e96175dd13f3"
+     },
+     "user_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "user_shell_folders": {
+      "count": 27,
+      "sha256": "eee524b9b21b421d4de88954664de39b0e07f5821dfa74b41956566ca7aaba51"
+     },
+     "volume_info_cache": {
+      "count": 3,
+      "sha256": "95fb054759796bf491f93639d6f451941499e985fb9989b125d3d7e40a258991"
+     },
+     "windows_load_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_script_host": {
+      "count": 4,
+      "sha256": "b310f2a99329dc183f0575b880e2a9e2cfad53081d8f23acaeeaa78da667f96a"
+     },
+     "winevt_channels": {
+      "count": 106,
+      "sha256": "272f750d9b22d04706523effaacd710945f320789232e46774733e05a05396ae"
+     },
+     "winlogon": {
+      "count": 3,
+      "sha256": "fcaa26f44cc5d664ec44967f03388f3b4066a45e1fc945380bb4547f353a0d96"
+     },
+     "wmi_autorecover_mofs": {
+      "count": 2,
+      "sha256": "8d69d8571fad267a8d7726bcc39a983b9940d98bb53d267f6e90ef07404fee3d"
+     },
+     "wpdbusenum": {
+      "count": 1,
+      "sha256": "f1896e0e52734c686f51468a8c91e1e068e2f137e8e07ed2d73b98e6623216a3"
+     },
+     "zone_map": {
+      "count": 7,
+      "sha256": "a8bec2915f2dff27b765151432b139ae3569cde7ea9d4de7b8aedbf3da21fd1d"
+     }
+    }
+   },
+   "shimcache": {
+    "basis": "simulated",
+    "tables": {
+     "shimcache_entries": {
+      "count": 1024,
+      "sha256": "827e1fbb43bec5af3dbd8cda64f1da9ab36d45588eb8d2d022c76c9a2d00e22a"
+     },
+     "sqlite_sequence": {
+      "count": 1,
+      "sha256": "d3a0ebf196e7ce0c932309eef9047339d4c5b1e62910063685b71fd269e46e1d"
+     }
+    }
+   },
+   "srum_sids": {
+    "basis": "simulated",
+    "tables": {
+     "registry_sid_map": {
+      "count": 4,
+      "sha256": "52a1832f7f0928cf7b477b0ce361bbc85b4b42d9edea09f01d6c1d23a2a375b2"
+     }
+    }
+   },
+   "system_values": {
+    "basis": "simulated",
+    "tables": {
+     "system_values": {
+      "count": 2,
+      "sha256": "a91730049ccebbcf2ab9edeb9a920ea93cf46350c30619762e4c44fa0340259c"
+     }
+    }
+   },
+   "validates": {
+    "basis": "simulated",
+    "tables": {
+     "validates": {
+      "count": 28,
+      "sha256": "ba5737c850d3b938f040532a294e6a13a6f7bca871c05b37916b7517cf11fccf"
+     }
+    }
+   },
+   "zone": {
+    "basis": "simulated",
+    "tables": {
+     "zone": {
+      "count": 4,
+      "sha256": "620c57dfdc89a335c29d60ad13376f8eeb44df9ecf5c51275305fd568f39c8be"
+     }
+    }
+   }
+  },
+  "set-216df939": {
+   "amcache": {
+    "basis": "simulated",
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheCarvedValues": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "sha256": "1e9371d9e94983e67526c8865c543c862cbdd8588ef0db5aa46bcd5fa0e4f701"
+     },
+     "DeviceCensus": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFramework": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceContainer": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceInterface": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDriverBinary": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDriverPackage": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneous": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "MareBackupApps": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "UnknownSubkeys": {
+      "count": 258,
+      "sha256": "7f992d3e261768cd93124d2d7abd8803f88759d87548451aacd3cc8de886360b"
+     },
+     "_result": {
+      "count": 1,
+      "sha256": "de54ec572640398d582d2ac5f6498ddf8f2cfa15ef204db4149116fc8dc32323"
+     }
+    }
+   },
+   "devprop_time": {
+    "args_sha256": "2915f269ddbebc4cc010bc571e3763472079756ed80804b30c3e8bd2e19bc589",
+    "basis": "simulated",
+    "tables": {
+     "devprop_time": {
+      "count": 28,
+      "sha256": "33e8b7066d24772731020fd5726e43720913270815bb471a311f8be79d753a67"
+     }
+    }
+   },
+   "image_view": {
+    "basis": "simulated",
+    "tables": {
+     "image_view": {
+      "count": 11,
+      "sha256": "2cde105a5b792f3fb66ac3a2eb0230be164fa1110bb93acb7ade9df264faab22"
+     }
+    }
+   },
+   "regclaw": {
+    "basis": "simulated",
+    "tables": {
+     "ApplicationArtifacts": {
+      "count": 19,
+      "sha256": "bbcd1e995510f9b76a290373f4cca25c40f70df4adae4bdbb5c5e56ac2a39a18"
+     },
+     "AutoStartPrograms": {
+      "count": 1710,
+      "sha256": "290ef08564f44f17a599ed320d3ad007d1a088963c7e786f78fa76bde6849785"
+     },
+     "BAM": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "BrowserHistory": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "CompatibilityAssistant": {
+      "count": 33,
+      "sha256": "54596996ab0ba116cb8bda56b705ce83ec605dcb76fad1f8d2f352912626eee9"
+     },
+     "ComputerNameInfo": {
+      "count": 1,
+      "sha256": "f3933a3117b9b0f4eba8b70d7ff66245c494f498957403cb12817d05cc4e1438"
+     },
+     "ConnectedDevices": {
+      "count": 6,
+      "sha256": "c6ac98f09bc624c434ae66c24d0859c0ec98d263e12492ca142bbc79039044cb"
+     },
+     "DAM": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "DefenderExclusions": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FeatureUsage": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "FirewallRules": {
+      "count": 429,
+      "sha256": "1a034def4c1f1f25a5318f8bd7776a412da316baec172912788b021c1d1b71f0"
+     },
+     "InstalledSoftware": {
+      "count": 78,
+      "sha256": "e855d8adf256ff38f382126ef9fed3b608b13b0c35d38ba05dc2dd52d4b53ca5"
+     },
+     "LastSaveMRU": {
+      "count": 2,
+      "sha256": "97f1057e4c7c519e08cb022f6d97e3a0ee2ac757727c13fc7b75ad42af976f87"
+     },
+     "MUICache": {
+      "count": 19,
+      "sha256": "30e40d122338d176cb2186d7eca8eabc8660b739c1ab308a561032f8cb05d971"
+     },
+     "MountPoints2": {
+      "count": 5,
+      "sha256": "b576eff2a78a6d7f692422ddc9f269945f22a8150f3aa1f001903e686fce6a19"
+     },
+     "NetworkInterfacesInfo": {
+      "count": 3,
+      "sha256": "294b9f3fa5d162f72e42eeacf0f0ec67c2e2aa93097dbebe5cd98020f67ec02a"
+     },
+     "NetworkProfiles": {
+      "count": 1,
+      "sha256": "800b8229620042b230b1a812a08c7131d215d658d7a9fc3c33039d01649e99b3"
+     },
+     "NetworkShares": {
+      "count": 1,
+      "sha256": "d318812f547d2edf2dd1b5464d29ef551f3b805bd0a0404c6552dfb4e466bd27"
+     },
+     "Network_list": {
+      "count": 14,
+      "sha256": "571be93428e9e0b8bd362f0955d93598a59b80f98b51020b3a19039d0344a6e3"
+     },
+     "OfficeDocuments": {
+      "count": 1,
+      "sha256": "c1bf8c25284dc026ebe87d11e70fdae3163de19d86fda9e8f584d0a9685fd473"
+     },
+     "OpenSaveMRU": {
+      "count": 4,
+      "sha256": "53b8cd0c8cb3e4d9dca748e16d92db50a945fdc53c1213227c94ac9cb9c1aae3"
+     },
+     "RDPClientMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentApps": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "RecentDocs": {
+      "count": 10,
+      "sha256": "81116ed99fa0c2057694e6981b5b56fe9aec8706f081dc41218e80f5d386d410"
+     },
+     "RunMRU": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "ScheduledTasks": {
+      "count": 128,
+      "sha256": "5b87f51b215d3090443dea173c29762adf1f592c0a7784ff6b1c02dea6686817"
+     },
+     "SecurityPosture": {
+      "count": 36,
+      "sha256": "f8e648a5b3a48af53cfd9cab59bb7e6eecbfb5035f8fb547b8ae03f75a8e4a8e"
+     },
+     "Shellbags": {
+      "count": 68,
+      "sha256": "76e8ad4011f4fb294737f2de5b9ddaa9406b4e7292c202352af5d69f75b08b3f"
+     },
+     "ShutdownInfo": {
+      "count": 1,
+      "sha256": "2bf141c04716a90d104eb5108b522d88e50cd07950aeebf32706328722437ade"
+     },
+     "SystemServices": {
+      "count": 495,
+      "sha256": "c8fe15fa0d61764b3747dbbde8cabce6f8e5152d60de5478d47fb8fe7edf8cc7"
+     },
+     "TimeZoneInfo": {
+      "count": 1,
+      "sha256": "50aa1b3b27f28bdbd1ec98ef0841a85d27364067b8f4e437228a1d73f9d5cba6"
+     },
+     "TypedPaths": {
+      "count": 1,
+      "sha256": "7b3c338902d0ea0d54420746f248b2b2ecbd6d8bb84580e3d5347619cb9ea4c9"
+     },
+     "USBDevices": {
+      "count": 5,
+      "sha256": "485a2e3eca140d92985bfa39906179dcc372a36ba5e557914f74fe9a76cb8242"
+     },
+     "USBInstances": {
+      "count": 5,
+      "sha256": "05cc5e0980bd2c28419e3fa34e8214b775a23ce2b221972b297ce52b41d3e77f"
+     },
+     "USBProperties": {
+      "count": 53,
+      "sha256": "ed5d9e2d383f0ddcf799f76ed7ee77a5178b070abf1f78232139d42a986f26af"
+     },
+     "USBStorageDevices": {
+      "count": 2,
+      "sha256": "d31883e3c0a14da6d28de79431f5b34efd19b6568cef6b0e2b90fa2108432e99"
+     },
+     "USBStorageVolumes": {
+      "count": 3,
+      "sha256": "0f3071d4222a93b90ef18f2cd20fbba75ec4e040bd882ac72faa121d2d214af3"
+     },
+     "UserAccounts": {
+      "count": 7,
+      "sha256": "63794091d9a895fb21df3c7f27d675e2bbb5cf7792abcae60f64338c28759dda"
+     },
+     "UserAssist": {
+      "count": 83,
+      "sha256": "ab934b0c9eb39d0afaac6d209ced78480964adb57f0654eb6e8b9081d464e121"
+     },
+     "UserProfiles": {
+      "count": 4,
+      "sha256": "eb128dacfafabeb2d72381a7013cbd80da78a1517c40d41a37921fd028378411"
+     },
+     "WindowsUpdateInfo": {
+      "count": 1,
+      "sha256": "f655cc3ced7f7cba6ab32edff33e00e389ea183bd315d7bc64d596abf06e6aa3"
+     },
+     "Windows_lastupdate": {
+      "count": 3,
+      "sha256": "0cda30080372222a1d92a67943ec5fe674fcb44e098b529b423536d3edf8f5ba"
+     },
+     "Windows_lastupdate_subkeys": {
+      "count": 22,
+      "sha256": "7777813eea3d1efffe9591a2db794afe77efbfe17c75c97b179526231f8e03d8"
+     },
+     "WordWheelQuery": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_computer_name": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "active_setup": {
+      "count": 95,
+      "sha256": "cde80f2ea06435d145c97e44aa79ed458b5168fcc9c36d83c97d4c76786cbc9f"
+     },
+     "amsi_providers": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "app_paths": {
+      "count": 40,
+      "sha256": "6e3a8d2f8e6d994e5874e72160408d0551f0b963710354a2489e923f0ea39cf3"
+     },
+     "app_permissions": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appcert_dlls": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "appinit_dlls": {
+      "count": 4,
+      "sha256": "b14acfbee430703f30b77cf46eac6ced3bcd4b4a9dd4857c4f646ad669bc29f7"
+     },
+     "audit_policy": {
+      "count": 2,
+      "sha256": "c9303536773cf4c3c6d03dbd7e6ce993f30a7182a61d7eb4bc791e44cbfd6f10"
+     },
+     "boot_execute": {
+      "count": 2,
+      "sha256": "51430ec21416accd2f27c30f32a4848f6dba38dfcf948294d98078ce13559096"
+     },
+     "browser_helper_objects": {
+      "count": 4,
+      "sha256": "f99939f342bb100fb198bd5f1f6f360427ce7571d023c829099b53855256c3de"
+     },
+     "cached_domain_logons": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "cid_size_mru": {
+      "count": 2,
+      "sha256": "c36d02d24d4197c83b8b223b555a359f796658bf1c1b9fd9abb5099457ca06b9"
+     },
+     "clsid_inprocserver32": {
+      "count": 3104,
+      "sha256": "8381b32d0a95127b68c544b4082a9064197ba6bbe1df4598d4159fd19dd5666c"
+     },
+     "command_processor": {
+      "count": 4,
+      "sha256": "fdfa89f698320f11ee70bdcf1120c2a6ebdf96d3a38cf04ed5237aa193898abc"
+     },
+     "computer_Name": {
+      "count": 2,
+      "sha256": "72a2a976a55eee03b3b83c7e508cc790f6160b8bc38bc5c09f07c88e53518a63"
+     },
+     "credential_providers": {
+      "count": 15,
+      "sha256": "4647b23316638e85c948c76cb915cf206bf152ef0e3be7b614fabc71fa485f58"
+     },
+     "device_classes": {
+      "count": 15,
+      "sha256": "2837c5f7d14898207182b89e37a53bb72f3de643cdfa81edb84582b0d37c1c9d"
+     },
+     "dnscache_parameters": {
+      "count": 3,
+      "sha256": "dc035e2f333fe87bfd745a86a9559059e476cc5cccb90ea4fa0ea4dd1f73a42a"
+     },
+     "drivers32": {
+      "count": 31,
+      "sha256": "b8b987e44b82cf7cee3277c49d87a3f08194981efaee168a8619c9e8dcc42c1e"
+     },
+     "explorer_advanced": {
+      "count": 4,
+      "sha256": "7cdacd5952b6045aa958af21a3a6b90a0341dba00eb1211a83a3a748da9aa80f"
+     },
+     "file_exts": {
+      "count": 219,
+      "sha256": "af03b60994d5151b54f5a1bf314aaa27d43703738ff4af0ab478869d127e8ddb"
+     },
+     "files_not_to_snapshot": {
+      "count": 8,
+      "sha256": "18b2dd4ed9742f72d8f69241abf164ebb9ef17502ab34c32801bb2c468cb4eba"
+     },
+     "group_policy_history": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "hid_devices": {
+      "count": 1,
+      "sha256": "31ffdad9634c0ba025ddbb28c6d5dec75d365ddc2f76019d597e5a7191a3b386"
+     },
+     "hivelist": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "image_file_execution_options": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "local_groups": {
+      "count": 23,
+      "sha256": "818f2aafd7d982d07862280bf0606a04b8a84285022b6cbd1e11d4d14aa07cfa"
+     },
+     "lsa_packages": {
+      "count": 3,
+      "sha256": "0e498a0cdbacbc20656df20faa4d8865aa7c1f09e50bb036457ef7ccf21dfbef"
+     },
+     "lsa_policy": {
+      "count": 4,
+      "sha256": "8dbe071e087d16844740bdab9708ecde93c79e0a8d0a3d1c1b8f0d248fd3d938"
+     },
+     "lsa_secrets": {
+      "count": 4,
+      "sha256": "840893ae965b48e245f4985bb3df6df71d23e3c8db3d7fe2458fdef60b8d5496"
+     },
+     "machine_guid": {
+      "count": 1,
+      "sha256": "3020b55dcb712c0acfe873014d40f9f3727a10494bfec5eb5ea721caf8dd2b95"
+     },
+     "machine_run": {
+      "count": 1,
+      "sha256": "50e13b3103d8e0842775aecdfdc8166188d1cdc027d28969d337342b3a462e95"
+     },
+     "machine_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "netsh_helper_dlls": {
+      "count": 21,
+      "sha256": "b71f3d58a7cf5b341092659ea4cfdc5b929f428bdf246914b2ad6959a2690af8"
+     },
+     "network_adapters": {
+      "count": 8,
+      "sha256": "76fe81675ca103b5ee1182fa7ce4f5bd956315127fc873aafe50a778fcac3b14"
+     },
+     "network_cards": {
+      "count": 1,
+      "sha256": "cf7a0850575d2d9d6dc76009b730f523b035eb68701eafa70783e14be9687253"
+     },
+     "network_interfaces": {
+      "count": 31,
+      "sha256": "4261571fc8b33828dc5238f4f935d744895b4b8c3e257d5138d9ad300eee0c24"
+     },
+     "network_providers": {
+      "count": 9,
+      "sha256": "e7cc01d6e25ca9f7eae35bbaef1e4cab1e0f374f4d999288b41cf60453d83af9"
+     },
+     "os_install_history": {
+      "count": 12,
+      "sha256": "bb07c7a0001e81c544a5c860040e65e8b11cf99a9bd785b49c9314c33a963008"
+     },
+     "policies_explorer_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "print_monitors": {
+      "count": 5,
+      "sha256": "70f35ebc1dd15527a171726f7a74549ecea81145a48564896b2f4c42823a71e5"
+     },
+     "print_processors": {
+      "count": 1,
+      "sha256": "4a3741681bca323bb8bc694f576d26ce59127165d146099798d39b6d69ff6901"
+     },
+     "printer_connections": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "product_options": {
+      "count": 2,
+      "sha256": "e52654d9f2f6949d3db5433f449ed3c0ff77aa5edcdf21b74d125edea929a4d1"
+     },
+     "programs_cache": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "rdp_tcp": {
+      "count": 5,
+      "sha256": "2b98ea7990dfd22ac3f4bcdc941ea8759cf8a1996d2600c298abdf2d2f6df7f3"
+     },
+     "regedit_lastkey": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_carved_keys": {
+      "count": 1,
+      "sha256": "f2ff50b357ddd3cb7f70f09871124d4947536258867088ec9dca624c5a37918e"
+     },
+     "registry_carved_values": {
+      "count": 2,
+      "sha256": "d996eb41427e0093f8aa90fa9ceca0fda81c5d0359a067e63636ad7be43ef8cf"
+     },
+     "registry_class_names": {
+      "count": 333,
+      "sha256": "ff5785ac8e90430f25ea4403d78ad17fb0c4d83b74bedc0ad61b874b179dd9de"
+     },
+     "registry_hive_state": {
+      "count": 7,
+      "sha256": "fdc0aa6543e6c3aac323648e1a83c8cf52039494999a61f3828d9e7948b84971"
+     },
+     "registry_key_times": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "registry_security_descriptors": {
+      "count": 896,
+      "sha256": "7d8e9487dd818292b7f53a8703f290cba07b0205dd6dae0ba0192610f8343085"
+     },
+     "registry_value_changes": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "run_services_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "safe_boot_services": {
+      "count": 191,
+      "sha256": "78450a2a7a0f7e419be5ab79692fe385569442a51171c7ca53bf10b6b29ccc1d"
+     },
+     "security_providers": {
+      "count": 1,
+      "sha256": "5e1b5e32f1028473e474884d0d6363eb9bb3dfd35f7f0e328dccf348362de8bc"
+     },
+     "shared_dlls": {
+      "count": 83,
+      "sha256": "82138da05d249686f82566d910e1d447b42c5e6c6af6e899e07a4cc5df3fa913"
+     },
+     "shared_task_scheduler": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "shell_icon_overlay_identifiers": {
+      "count": 13,
+      "sha256": "c66955e25d465dcc2cc0b973e981b03933d7f4fd072855886cdfdc07a6bc0f9a"
+     },
+     "shell_open_command": {
+      "count": 9,
+      "sha256": "eca077dec8bd7da83f38421f6c465911e4539ce2503df7a857647cae844af868"
+     },
+     "shell_service_object_delay_load": {
+      "count": 1,
+      "sha256": "5d1dd1571b7ec18c8c0462de5ed6a465c6138922898089da79735ee30bab4fcb"
+     },
+     "shutdown_information": {
+      "count": 10,
+      "sha256": "ca160161f2ae1f43e0fe161eb24b661d95d7e341b9e4961aaef188df439bd229"
+     },
+     "startup_approved": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "system_configuration": {
+      "count": 325,
+      "sha256": "83b6d9ff38212f441974041fb09ed66db7cd4d3f1d762337c75510ee48149d82"
+     },
+     "system_environment": {
+      "count": 15,
+      "sha256": "0ee4ed4d6b585bf5dd55f01ec6315c00c61e0b5aaeea658c99229132875079ee"
+     },
+     "time_zone": {
+      "count": 14,
+      "sha256": "952dda6e204748b95daad7b24f3ebdef9e4db19f4c674e49bfeb4130d6442201"
+     },
+     "usbstor_start": {
+      "count": 1,
+      "sha256": "5e5750772a6ecdbbccd18411afb38515663bae624e35f2d42d54c5a5b6a55f2e"
+     },
+     "user_run": {
+      "count": 3,
+      "sha256": "15bc9c438e8b89d5d64de3f6ac5b18ad82f9b079f7c020bddb489dab91ad4f82"
+     },
+     "user_run_once": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "user_shell_folders": {
+      "count": 21,
+      "sha256": "2b1e2afa89e1a76ed5574833a2d949adedbca34f7b66d7d321c61c4857af26bf"
+     },
+     "volume_info_cache": {
+      "count": 2,
+      "sha256": "33bf347aa24ef269d519bb6749f095e07168613f17ab0971d0105c1dff68f2b2"
+     },
+     "windows_load_run": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "windows_script_host": {
+      "count": 4,
+      "sha256": "d9034c0aaa930d1e902a7b7fd622c8ee687b22373140a106db9abc9fe51583b0"
+     },
+     "winevt_channels": {
+      "count": 50,
+      "sha256": "ef062b714ed979967697a1b049f60d58f7f93754a2cbca955e646c01222e800d"
+     },
+     "winlogon": {
+      "count": 5,
+      "sha256": "0f6fc3c9b3d5cee9d872a8a3ecc18a23e296add2a9358f537f258eec4eae4a1e"
+     },
+     "wmi_autorecover_mofs": {
+      "count": 2,
+      "sha256": "1a1954f080312747a1194a2df0bca49cb33807c21bf6351a1b3afb7e8ca69201"
+     },
+     "wpdbusenum": {
+      "count": 2,
+      "sha256": "1aa911bdf26994dc660587f88d99a5a58758110d12d332f40018cb31c6d522e3"
+     },
+     "zone_map": {
+      "count": 9,
+      "sha256": "a239a2ed09210e350db1d7719488cf1e80a37412c58b138162ad558545b75048"
+     }
+    }
+   },
+   "shimcache": {
+    "basis": "simulated",
+    "tables": {
+     "shimcache_entries": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "sqlite_sequence": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     }
+    }
+   },
+   "srum_sids": {
+    "basis": "simulated",
+    "tables": {
+     "registry_sid_map": {
+      "count": 4,
+      "sha256": "edb8ebf384d61a5d67c577b9f6bd69cd85eac735530265337c54654b0a07ca1b"
+     }
+    }
+   },
+   "system_values": {
+    "basis": "simulated",
+    "tables": {
+     "system_values": {
+      "count": 2,
+      "sha256": "a91730049ccebbcf2ab9edeb9a920ea93cf46350c30619762e4c44fa0340259c"
+     }
+    }
+   },
+   "validates": {
+    "basis": "simulated",
+    "tables": {
+     "validates": {
+      "count": 28,
+      "sha256": "c3b6916b149c9a4bd075043ea1e8c95616f15754abe2129ce1af725bfe42e22b"
+     }
+    }
+   },
+   "zone": {
+    "basis": "simulated",
+    "tables": {
+     "zone": {
+      "count": 4,
+      "sha256": "ff205c2a88a02c209731b01df360429a663251f51c761cf2704ea94889eb93aa"
+     }
+    }
+   }
+  },
+  "set-b210f8bd": {
+   "amcache": {
+    "basis": "simulated",
+    "kept_from_golden": {
+     "InventoryApplication": 379,
+     "InventoryApplicationShortcut": 129,
+     "InventoryDeviceContainer": 16,
+     "InventoryDevicePnp": 281,
+     "InventoryDriverBinary": 445,
+     "InventoryMiscellaneousMemorySlotArrayInfo": 1,
+     "InventoryMiscellaneousUupInfo": 28,
+     "Mare": 373,
+     "MareBackupApps": 85
+    },
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheCarvedValues": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "sha256": "45e5a83a86a4fcab7ec2d9824b83b7028477ac1aa9a81a990666675344b69b77"
+     },
+     "DeviceCensus": {
+      "count": 237,
+      "sha256": "062e64c0983043570b98d892563660f6bd45f994443b888fe12426584eb40049"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 380,
+      "sha256": "136836c2fd59921c3cc652dbee334291527e601e927874ed3075b14c0dd45f2a"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 7942,
+      "sha256": "4365aeea4711267f88ff76fe0d78575326b141255d7e465d70f81448475281ac"
+     },
+     "InventoryApplicationFramework": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 129,
+      "sha256": "0fe7bc70c0f90c19dc9cb5d40b8b0cdc062b5ed358c6817dff70961e6224788a"
+     },
+     "InventoryDeviceContainer": {
+      "count": 16,
+      "sha256": "215dd127e6b74a833c0ae817be4d0ba8ea27cdcb40b244b212f89bbdf55cfa07"
+     },
+     "InventoryDeviceInterface": {
+      "count": 1,
+      "sha256": "a841196b6397f4fe5d5f6f9abfc5fe9ac3c626513c6b7df8aad25bd36264400c"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 8,
+      "sha256": "132b3faea7b5c0f24d2eb2c6dcc470e1f268eb38e2bacc62e439177938c78447"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 292,
+      "sha256": "ea4c08d4ce16879ff3176456f8d96cf7308c58da63dacb4a89f00ec1b34a04ee"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 1,
+      "sha256": "faf339c159b19e78efd0eeb0600ab9c2dc21f714470ebd0a468cb6e3b53e4ab7"
+     },
+     "InventoryDriverBinary": {
+      "count": 445,
+      "sha256": "f4dd02fabe302936f3695400c3362ae9b17da5fe77e5c7d024829698931fe448"
+     },
+     "InventoryDriverPackage": {
+      "count": 80,
+      "sha256": "e7d806ea6adae959547f488e48532d2b514c532945b99c90bde48ed0edff1ce1"
+     },
+     "InventoryMiscellaneous": {
+      "count": 25,
+      "sha256": "a431dc3073ca3b63f5bb287ecd1273e52749dd564d3bf5e08160a5829bf55fcc"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 1,
+      "sha256": "d6421ae800a8722796e416faf5798bf62389a5ec0ee957729b68debce169b005"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 12,
+      "sha256": "f6c7a58318e61a2f15d99d4eb472a609c8b448e42e1eb18e87f7ee45d1166afe"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 28,
+      "sha256": "316268df51bd8f2a65fffc162bd3197ef83aa70ad7db82dc7883dd460d9c3e5d"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 373,
+      "sha256": "9acbec87e82c7da4bc843eb1e3fec040a4f343f235fcfd113e40cfc766fc5287"
+     },
+     "MareBackupApps": {
+      "count": 85,
+      "sha256": "4c50d526662a7e39be4fb6cf8816d068e7062e41c01c3a917675d1d0cfa92027"
+     },
+     "UnknownSubkeys": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "_result": {
+      "count": 1,
+      "sha256": "41150c7c51ff961445f609fe91dcbeb1d24f0e9a232e9ad4458f3c1a9ae7e2da"
+     }
+    }
+   }
+  },
+  "set-e84bcaa3": {
+   "amcache": {
+    "basis": "simulated",
+    "kept_from_golden": {
+     "InventoryApplication": 297,
+     "InventoryApplicationShortcut": 4,
+     "InventoryDeviceContainer": 20,
+     "InventoryDevicePnp": 203,
+     "InventoryDriverBinary": 440,
+     "InventoryMiscellaneousMemorySlotArrayInfo": 2,
+     "InventoryMiscellaneousUupInfo": 29,
+     "Mare": 288,
+     "MareBackupApps": 90
+    },
+    "tables": {
+     "AmcacheCarvedKeys": {
+      "count": 46,
+      "sha256": "7560aad4b10172fe0cb6c1aa9fd555603f0b1f7d9b67f1b637f36cae9223e4ad"
+     },
+     "AmcacheCarvedValues": {
+      "count": 267,
+      "sha256": "5b5239d1d5e3dd681f98110fc1b919f685eb22b0f3accaae9240b750df5f2123"
+     },
+     "AmcacheHiveState": {
+      "count": 1,
+      "sha256": "79a3cccb4b4d8d31808904c378b6a73edb5bd53f4c9ee21ebdc45121ebada8e2"
+     },
+     "DeviceCensus": {
+      "count": 236,
+      "sha256": "4dbd79574de2472d358b2a187081e3cb13fc26f66c5293d6c486cf499f6ba3b9"
+     },
+     "DriverPackageExtended": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatHealthRecord": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryAcpiPhatVersionElement": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplication": {
+      "count": 297,
+      "sha256": "667eeffd0ae8e6a9ab4b2d9132636cd09762a1dac65433fdea4cfeda2255488c"
+     },
+     "InventoryApplicationAppV": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationDriver": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationFile": {
+      "count": 2907,
+      "sha256": "d99c109119519fe0bf1231771dc9f123f929ea8d86038504dc7f30cf337dbdae"
+     },
+     "InventoryApplicationFramework": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryApplicationShortcut": {
+      "count": 4,
+      "sha256": "349f4ebafe9e9c0b5adc373c93bf845a44df2e84ecf4473d5b5bbaca731c6b3c"
+     },
+     "InventoryDeviceContainer": {
+      "count": 20,
+      "sha256": "4e1abdae10212afba2335cc74412c24a186208f6acf5b751486e167f5559ec7b"
+     },
+     "InventoryDeviceInterface": {
+      "count": 1,
+      "sha256": "3be4154cdd9cc1e5a9197c1084f92b36c1755715212fab3945b8adb0512531ef"
+     },
+     "InventoryDeviceMediaClass": {
+      "count": 12,
+      "sha256": "d5622a9fd99001836b16ed2611168d56332512bdc3315dbb6f31f9086fa2a8f2"
+     },
+     "InventoryDevicePci": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDevicePnp": {
+      "count": 203,
+      "sha256": "f36bd9dd8b197f38cb116bc2bd1cc3dc000d0ea478f2838a347b755ccffcb11d"
+     },
+     "InventoryDeviceSensor": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "InventoryDeviceUsbHubClass": {
+      "count": 1,
+      "sha256": "af30fb325e28266c49b86e8e6672e546736c13d4157871830920ac8c8d753f2e"
+     },
+     "InventoryDriverBinary": {
+      "count": 440,
+      "sha256": "0fb87b9106892e09a5618fb4074fec98556ab78caf62c1a9fcea796f2b2d71ee"
+     },
+     "InventoryDriverPackage": {
+      "count": 45,
+      "sha256": "464c9751e35b665f95c6e9760c91a06fcd405ab07a56a630b0b683d3381b8be0"
+     },
+     "InventoryMiscellaneous": {
+      "count": 25,
+      "sha256": "57561cb8def82cec4dd56008497bfc25b94225b9ba648d832636e0c6239b7f57"
+     },
+     "InventoryMiscellaneousMemorySlotArrayInfo": {
+      "count": 2,
+      "sha256": "4924bdc2d7f51ea7034e7670f62257a7262895e79bfaf7d8aa14c35aebbc235d"
+     },
+     "InventoryMiscellaneousUser": {
+      "count": 12,
+      "sha256": "b9502aaa504021d0eacd2bf9088e9a78c245d042ec4895ec84a9b5be134f1132"
+     },
+     "InventoryMiscellaneousUupInfo": {
+      "count": 29,
+      "sha256": "1e3509ce4b72d5c3d3634484c1f07b40b9898390e779da4dad8531335843fe93"
+     },
+     "InventoryMiscellaneousWAMAccounts": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "Mare": {
+      "count": 288,
+      "sha256": "8005e6c97c77c1dcd88b2d0ff985ccb90a5baf0867a6816bffea685866c98a30"
+     },
+     "MareBackupApps": {
+      "count": 90,
+      "sha256": "0d45d9adc8eda745678e4ac6cdda7438524da21c207d2e60bfbe8f5e428b222d"
+     },
+     "UnknownSubkeys": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     "_result": {
+      "count": 1,
+      "sha256": "335f4f2124892d213387940f2d42d67eef006241f77206e44244ce6d8c6a2a74"
+     }
+    }
+   }
+  }
+ }
+}

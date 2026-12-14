@@ -17,6 +17,7 @@ from typing import List, Optional, TYPE_CHECKING
 
 from .access_strategy import FileAccessStrategy
 from .shadow_copy import ShadowCopy
+from . import source_read as _source_read
 
 if TYPE_CHECKING:
     from .access_result import AccessResult
@@ -51,7 +52,7 @@ MAX_SHADOW_COPIES_PER_VOLUME = 64
 # Refuse to create a copy once a volume already holds this many, leaving two
 # slots free. A crowded volume (System Restore plus other tools) is left as it
 # is rather than pushed over the edge: 62 is where one runaway collection on
-# DESKTOP-4U181E2 had driven the volume before a create failed. A real run
+# WORKSTATION-02 had driven the volume before a create failed. A real run
 # makes at most one copy per volume (see _CREATION_ATTEMPTED), so this is a
 # backstop, not the throttle.
 CREATE_REFUSE_AT = MAX_SHADOW_COPIES_PER_VOLUME - 2
@@ -60,7 +61,7 @@ CREATE_REFUSE_AT = MAX_SHADOW_COPIES_PER_VOLUME - 2
 # VSSAccessStrategy instance. live_hive_access and SRUM_Claw build a
 # FileAccessor - and so a fresh VSSAccessStrategy - per file, so a per-instance
 # flag reset on every file and each file made its own copy: one collection
-# cycle on DESKTOP-4U181E2 created 62. Keyed by normalized volume ("C:").
+# cycle on WORKSTATION-02 created 62. Keyed by normalized volume ("C:").
 _CREATION_ATTEMPTED: dict[str, bool] = {}
 
 
@@ -1020,7 +1021,7 @@ class VSSAccessStrategy(FileAccessStrategy):
             
         if not shadow_copy:
             duration = time.time() - start_time
-            error_msg = f"No shadow copy found or could be created for volume {volume}"
+            error_msg = f"No shadow copy found or could be created for volume {volume_letter}"
             logger.error(
                 f"[VSSAccessStrategy] {error_msg} (file: {file_path})"
             )
@@ -1049,24 +1050,21 @@ class VSSAccessStrategy(FileAccessStrategy):
             if dest_dir and not os.path.exists(dest_dir):
                 os.makedirs(dest_dir, exist_ok=True)
             
-            # FIXED: Use raw file operations instead of shutil.copy2
-            # shutil.copy2 tries to preserve metadata which fails on VSS device paths
-            # Use simple binary copy instead
-            try:
-                with open(vss_path, 'rb') as src_file:
-                    with open(dest_path, 'wb') as dst_file:
-                        # Copy in chunks to handle large files
-                        chunk_size = 1024 * 1024  # 1MB chunks
-                        while True:
-                            chunk = src_file.read(chunk_size)
-                            if not chunk:
-                                break
-                            dst_file.write(chunk)
-            except Exception as copy_error:
-                # If raw copy fails, try shutil.copy (not copy2) as fallback
-                # shutil.copy doesn't preserve metadata, so it's more reliable
-                shutil.copy(vss_path, dest_path)
-            
+            # A plain binary copy, not shutil.copy2 (whose metadata copy
+            # fails on VSS device paths), written to a temporary sibling that
+            # takes the destination's name only once the whole file is
+            # written (source_read.copy_source). A copy that fails part way
+            # (a byte-range lock met mid-file, a full disk) removes its own
+            # partial file and raises; an earlier run's copy at dest_path is
+            # never overwritten or removed by a failed one, and nothing else
+            # in the folder is touched. The browser tree records every file
+            # under its folder as collected, so a truncated copy left there
+            # became "collected" evidence. A shadow path is opened read-only,
+            # with no access-time hold asked for (a snapshot has none to
+            # move). The old `shutil.copy` fallback wrote to dest_path
+            # directly and is gone: it met the same lock or full disk.
+            _source_read.copy_source(vss_path, dest_path)
+
             # Get file size after successful copy
             file_size = os.path.getsize(dest_path)
 
@@ -1093,10 +1091,15 @@ class VSSAccessStrategy(FileAccessStrategy):
                 status="success"
             )
             
-        except FileNotFoundError:
+        # The error each branch returns is the exception's class, Windows'
+        # words and the WinError (source_read.error_words), never str(e) or
+        # the shadow path: both name the user's folder and the examiner's
+        # copy (D152-FIX2 M1). A full disk ends "disk full (code 112)", so
+        # the tree walk stops on it here too (M2). The log keeps the paths.
+        except FileNotFoundError as e:
             # File doesn't exist in shadow copy
             duration = time.time() - start_time
-            error_msg = f"File not found in shadow copy: {vss_path}"
+            error_msg = "Not in the shadow copy: %s" % _source_read.error_words(e)
             logger.error(
                 f"[VSSAccessStrategy] {error_msg} (original: {file_path}, shadow_copy_id: {shadow_copy.shadow_copy_id})"
             )
@@ -1114,7 +1117,7 @@ class VSSAccessStrategy(FileAccessStrategy):
         except PermissionError as e:
             # Still locked even in shadow copy (rare)
             duration = time.time() - start_time
-            error_msg = f"Permission denied accessing VSS: {str(e)}"
+            error_msg = "Shadow copy read refused: %s" % _source_read.error_words(e)
             logger.error(
                 f"[VSSAccessStrategy] {error_msg} (file: {file_path}, vss_path: {vss_path}, shadow_copy_id: {shadow_copy.shadow_copy_id})"
             )
@@ -1132,11 +1135,7 @@ class VSSAccessStrategy(FileAccessStrategy):
         except OSError as e:
             # Other OS errors
             duration = time.time() - start_time
-            error_msg = f"OS error accessing VSS: {str(e)}"
-            
-            if hasattr(e, 'winerror'):
-                error_msg = f"OS error (code {e.winerror}) accessing VSS: {str(e)}"
-            
+            error_msg = "Shadow copy read failed: %s" % _source_read.error_words(e)
             logger.error(
                 f"[VSSAccessStrategy] {error_msg} (file: {file_path}, vss_path: {vss_path}, shadow_copy_id: {shadow_copy.shadow_copy_id})"
             )
@@ -1155,7 +1154,8 @@ class VSSAccessStrategy(FileAccessStrategy):
         except Exception as e:
             # Catch-all for unexpected errors
             duration = time.time() - start_time
-            error_msg = f"Unexpected error accessing VSS: {str(e)}"
+            error_msg = "Unexpected error reading the shadow copy: %s" % \
+                _source_read.error_words(e)
             logger.error(
                 f"[VSSAccessStrategy] {error_msg} (file: {file_path}, vss_path: {vss_path}, shadow_copy_id: {shadow_copy.shadow_copy_id})",
                 exc_info=True  # Include stack trace for unexpected errors

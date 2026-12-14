@@ -67,14 +67,11 @@ export function formatBytes(bytes) {
   return (bytes / Math.pow(1024, idx)).toFixed(idx > 0 ? 1 : 0) + ' ' + units[idx];
 }
 
-/** Format CPU cycle time (100ns units) to human-readable duration */
+/** Format a SRUM CPU cycle column: a COUNT of CPU cycles, never a length of
+ * time (round UBA-R4, revision 5, ruling 9), with thousands separators. */
 export function formatCycleTime(cycles) {
-  if (cycles == null || isNaN(cycles) || cycles === 0) return '—';
-  const totalSeconds = cycles / 10_000_000; // 100ns → seconds
-  if (totalSeconds < 1) return `${(totalSeconds * 1000).toFixed(0)}ms`;
-  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
-  if (totalSeconds < 3600) return `${(totalSeconds / 60).toFixed(1)}m`;
-  return `${(totalSeconds / 3600).toFixed(1)}h`;
+  if (cycles == null || isNaN(cycles) || Number(cycles) === 0) return '—';
+  return `${Math.round(Number(cycles)).toLocaleString('en-US')} cycles`;
 }
 
 /** Format duration in seconds to human-readable */
@@ -141,8 +138,12 @@ export const ARTIFACT_CONFIG = {
   registry:   { label: 'Registry',         color: '#9b59b6', icon: 'key' },
   amcache:    { label: 'AmCache',          color: '#10b981', icon: 'clipboard' },
   shimcache:  { label: 'ShimCache',        color: '#14b8a6', icon: 'archive' },
-  recyclebin: { label: 'Recycle Bin',      color: '#ef4444', icon: 'trash' },
-  imported:   { label: 'Imported Evidence', color: '#64748b', icon: 'inbox' },
+  // Warm grey: a deleted file, gone from where it was. Not red - red means
+  // urgent, and a deletion on its own is not.
+  recyclebin: { label: 'Recycle Bin',      color: '#a8a29e', icon: 'trash' },
+  // Sand, a manila folder: evidence brought in from outside the case. Its
+  // own colour; the slate it wore was Key times' too.
+  imported:   { label: 'Imported Evidence', color: '#d4bf8a', icon: 'inbox' },
   // Registry KEY write times. Off by default: they are upper bounds,
   // not moments, and on a reference system there are ~2,200 of them,
   // most written once at install. Drawn hollow when switched on.
@@ -159,6 +160,11 @@ export const ARTIFACT_CONFIG = {
   // ran, the files it wrote or edited, and the person's prompts. Its own lane:
   // an agent's command is a different actor from a person's.
   ai_agents:  { label: 'AI Agents',        color: '#a3e635', icon: 'terminal' },
+  // The live process snapshot (Process_Claw): when each running process
+  // started and when each of its connections opened. Drawn in the artifacts
+  // lane beside Prefetch and BAM, which place the same programs. Indigo and
+  // a chip are its alone: no other pill, mark or style token uses them.
+  processes:  { label: 'Live Processes',   color: '#818cf8', icon: 'process' },
   all_event_ids: { label: 'All event IDs', color: '#475569', icon: 'clipboard' },
 };
 
@@ -279,6 +285,7 @@ export const FORENSIC_TS_FIELDS = [
   'task_registered', 'last_run', 'last_completed', 'changed_at',
   'first_connected', 'last_connected', 'last_removed',
   'date_created', 'date_last_connected', 'last_written', 'last_write',
+  'bag_last_written',
   'si_creation_time', 'usn_timestamp', 'EventTimestampUTC', 'creation_time',
   // The rest of what `artifact_map` plots. A column the bridge fetches and
   // this list omits arrives in the payload and draws no dot at all - which
@@ -316,7 +323,12 @@ export const FORENSIC_TS_FIELDS = [
   'first_user_interaction_time', 'last_user_interaction_time',
   'last_accessed', 'time_created', 'time_last_used', 'last_used',
   // AI agent steps (ai_agent_steps.ts): when the agent took the step.
-  'ts'
+  'ts',
+  // The live process snapshot (processes.db): when a running process
+  // started, and when each of its connections opened. A connection row
+  // carries its owner's start as `owner_started`, never under this name, so
+  // it is not drawn a second time at the process's start.
+  'process_create_time', 'connection_create_time'
 ];
 
 /**
@@ -442,7 +454,9 @@ export function getPrimaryTimestamp(obj) {
     obj.last_updated || obj.last_used || obj.use_date || obj.end_time ||
     obj.last_user_interaction_time || obj.last_seen || obj.mtime ||
     // AI agent steps.
-    obj.ts;
+    obj.ts ||
+    // The live process snapshot.
+    obj.process_create_time || obj.connection_create_time;
 
   return cleanForensicDate(raw);
 }

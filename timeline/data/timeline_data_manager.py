@@ -373,7 +373,9 @@ class TimelineDataManager:
             # BUG FIX #1: Removed check_same_thread=False for thread safety
             # SQLite connections must only be used in the thread that created them
             # to prevent database corruption
-            conn = sqlite3.connect(
+            # Read-only: viewing never writes to the evidence (D152-PERF2)
+            from utils import evidence_db
+            conn = evidence_db.live_connect(   # kept in the pool: never immutable (D152-PERF2 N3)
                 db_path,
                 timeout=30.0  # 30 second timeout
             )

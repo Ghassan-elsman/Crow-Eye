@@ -43,3 +43,37 @@ describe('the artifacts lane follows every pill', () => {
     expect(types({ ...ON, key_times: true })).toContain('key_times');
   });
 });
+
+// One BAM row reached the lane twice: getBamData's `bam`, and getRegistryData's
+// `bam` table (the same row renamed), both typed 'bam' - two marks for one row.
+describe('the artifacts lane takes BAM from one payload', () => {
+  const BAM_ROW = { process_path: 'c.exe', last_execution: '2026-03-05 10:00:00', app_name: 'c.exe' };
+  const REG_COPY = { id: 1, filename: 'c.exe', access_date: '2026-03-05 10:00:00', tsType: 'bam' };
+  const bamSources = (data) => laneVisibleSources(data, ON).filter(s => s.type === 'bam');
+
+  it('leaves out the registry copy while the BAM payload arrived', () => {
+    const got = bamSources({ bam: [BAM_ROW], registry: { bam: [REG_COPY], UserAssist: [{ program_name: 'i.exe' }] } });
+    expect(got.map(s => s.items)).toEqual([[BAM_ROW]]);
+  });
+
+  it('keeps every other registry table', () => {
+    const data = { bam: [BAM_ROW], registry: { bam: [REG_COPY], UserAssist: [{ program_name: 'i.exe' }] } };
+    expect(laneVisibleSources(data, ON).map(s => s.type)).toContain('userassist');
+  });
+
+  it('draws the registry copy when no BAM payload came', () => {
+    const got = bamSources({ registry: { bam: [REG_COPY] } });
+    expect(got.filter(s => s.items).map(s => s.items)).toEqual([[REG_COPY]]);
+  });
+});
+
+// Imported evidence is a real toggle: its pill showed a count and looked
+// switched off while its marks were always drawn.
+describe('the Imported Evidence pill', () => {
+  it('answers for imported evidence, which shows until it is switched off', () => {
+    expect(pillOf('imported')).toBe('imported');
+    expect(types(ON)).toContain('imported');
+    expect(types({ ...ON, imported: true })).toContain('imported');
+    expect(types({ ...ON, imported: false })).not.toContain('imported');
+  });
+});

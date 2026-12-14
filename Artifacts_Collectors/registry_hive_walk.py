@@ -38,14 +38,18 @@ import struct
 
 logger = logging.getLogger(__name__)
 
+# The cells come from crow_regf, Crow-Eye's own hive reader:
+# python-registry read every hive whole into memory and could not be relied
+# on, so this module no longer asks for it. Its own cell readers below
+# (_read_value, _carve, _text, _sane_timestamp) are unchanged.
 try:
-    from Registry import Registry
-    from Registry import RegistryParse
-    REGISTRY_AVAILABLE = True
+    from Artifacts_Collectors import crow_regf
 except ImportError:                                     # pragma: no cover
-    Registry = None
-    RegistryParse = None
-    REGISTRY_AVAILABLE = False
+    try:
+        import crow_regf
+    except ImportError:
+        crow_regf = None
+REGISTRY_AVAILABLE = crow_regf is not None
 
 # A primary hive's base block occupies the first 4096 bytes; hive bins
 # follow. Every offset stored inside a record is relative to the first
@@ -163,18 +167,35 @@ class HiveWalk(object):
                    len(self.class_names), len(self.security)))
 
 
-def _hive_bytes(reg, hive_path):
-    """The hive's bytes: the buffer python-registry already read, or the file.
+def _open(hive_path):
+    """The hive as crow_regf maps it, read as the file is.
 
-    `Registry.Registry(path)` reads the whole file into `_buf`; reading it a
-    second time for the cell offsets held two copies of every hive at once
-    (a SOFTWARE hive is over 100 MB).
+    replay=False, because this has always read the file it was given: a
+    caller that wants the logs applied hands over the recovered copy
+    (registry_transaction_log.hive_for_reading), and the walk of free space is
+    a walk of THAT file's allocator. The bytes are crow_regf's mapping, so a
+    SOFTWARE hive is no longer 100+ MB of Python bytes per walk.
     """
-    raw = getattr(reg, "_buf", None)
-    if isinstance(raw, (bytes, bytearray)):
-        return raw
-    with open(hive_path, "rb") as handle:
-        return handle.read()
+    return crow_regf.open_hive(hive_path, replay=False)
+
+
+def _full_path(hive, key):
+    """The key's path with the root's name first, as these rows have always carried it.
+
+    A key whose parent chain is broken keeps crow_regf's marker in front
+    ("[orphan]" or "[path cycle]" first) and no root name: a row must not
+    read as a real path when it is not one. Lone surrogates become U+FFFD
+    (crow_regf.safe_text), so the row encodes as UTF-8 and stores in SQLite.
+    """
+    if key.path_partial:
+        return crow_regf.safe_text(key.path)
+    root_name = hive.root.name
+    return crow_regf.safe_text(root_name + "\\" + key.path if key.path else root_name)
+
+
+def _naive_utc(moment):
+    """A key time for a row: naive UTC, floored to the microsecond (utils/time_utils)."""
+    return moment.replace(tzinfo=None) if moment is not None else None
 
 
 def walk_hive(hive_path, want_paths=True):
@@ -191,54 +212,47 @@ def walk_hive(hive_path, want_paths=True):
     """
     result = HiveWalk(hive_path)
     if not REGISTRY_AVAILABLE:
-        result.error = "python-registry is not available"
+        result.error = "crow_regf is not available"
         return result
 
     try:
-        reg = Registry.Registry(hive_path)
-        raw = _hive_bytes(reg, hive_path)
+        hive = _open(hive_path)
     except Exception as exc:
         result.error = "cannot read hive: %s" % exc
         logger.debug("hive walk could not open %s: %s", hive_path, exc)
         return result
 
-    seen_sk = {}
-    # Every live key, by cell offset: (name, is_root, parent_offset). Built as
-    # the walk goes and used afterwards to give carved keys their path, because
-    # a carved key's parent may sit in a bin this pass has not reached yet.
-    allocated = {}
-
     try:
-        for hbin in reg._regf.hbins():
-            result.bins += 1
-            try:
-                cells = hbin.cells()
-            except Exception:
-                continue
-            for cell in cells:
-                try:
-                    offset = cell.offset()
-                    free = cell.is_free()
-                except Exception:
-                    continue
+        # Read while the hive is mapped: every helper below slices `raw`, and
+        # a slice of the mapping is a copy, so nothing kept outlives close().
+        raw = hive.buffer
+        seen_sk = {}
+        # Every live key, by cell offset: (name, is_root, parent_offset). Built
+        # as the walk goes and used afterwards to give carved keys their path,
+        # because a carved key's parent may sit in a bin this pass has not
+        # reached yet.
+        allocated = {}
 
-                if free:
+        try:
+            result.bins = len(hive.hbins())
+            for cell in hive.cells():
+                offset = cell.offset
+                if not cell.allocated:
                     result.cells_free += 1
-                    try:
-                        result.free_bytes += abs(cell.size())
-                    except Exception:
-                        pass
+                    result.free_bytes += cell.size
                     _carve(raw, offset, result)
                 else:
                     result.cells_allocated += 1
                     _note_allocated_key(raw, offset, allocated)
-                    _allocated(raw, offset, cell, result, seen_sk, want_paths)
-    except Exception as exc:
-        result.error = "walk stopped early: %s" % exc
-        logger.debug("hive walk stopped on %s: %s", hive_path, exc)
+                    _allocated(hive, raw, offset, result, seen_sk, want_paths)
+        except Exception as exc:
+            result.error = "walk stopped early: %s" % exc
+            logger.debug("hive walk stopped on %s: %s", hive_path, exc)
 
-    _resolve_carved_paths(raw, result, allocated)
-    result.reorganized_raw = _read_reorganized(raw)
+        _resolve_carved_paths(raw, result, allocated)
+        result.reorganized_raw = _read_reorganized(raw)
+    finally:
+        hive.close()
     return result
 
 
@@ -478,45 +492,46 @@ def _carve(raw, offset, result):
             result.carved_values.append(value)
 
 
-def _allocated(raw, offset, cell, result, seen_sk, want_paths):
+def _allocated(hive, raw, offset, result, seen_sk, want_paths):
     """A live cell: collect its class name, and its security descriptor once."""
     at = offset + _CELL_DATA
     if at + 8 > len(raw) or raw[at:at + 2] != b"nk":
         return
 
     try:
-        record = cell.child()
+        record = hive.key_at(offset)
     except Exception:
         return
-    if not isinstance(record, RegistryParse.NKRecord):
+    if record is None:
         return
 
     # ---- class name -------------------------------------------------------
     try:
-        if record.has_classname():
-            classname = record.classname()
-            if classname:
-                result.class_names.append({
-                    "key_path": _path_of(record) if want_paths else "",
-                    "key_name": record.name(),
-                    "class_name": classname,
-                    "class_length": len(classname),
-                    "timestamp": record.timestamp(),
-                })
+        classname = record.class_name
+        if classname:
+            result.class_names.append({
+                "key_path": _path_of(hive, record) if want_paths else "",
+                "key_name": crow_regf.safe_text(record.name),
+                "class_name": crow_regf.safe_text(classname),
+                "class_length": len(classname),
+                # Floored, as utils/time_utils reads every FILETIME; the
+                # reader this replaced rounded half to even, so a class-name
+                # key could land a microsecond later than its own key time.
+                "timestamp": _naive_utc(record.timestamp),
+            })
     except Exception:
         pass
 
     # ---- security descriptor, once per distinct sk record -----------------
     try:
-        sk = record.sk_record()
+        sk_cell = record.security_offset
     except Exception:
         return
-    if sk is None:
+    if sk_cell is None:
         return
-    try:
-        sk_offset = sk.offset()
-    except Exception:
-        return
+    # The rows have always carried the offset of the sk RECORD, four bytes
+    # past the cell's size field that crow_regf reports.
+    sk_offset = sk_cell + _CELL_DATA
     if sk_offset in seen_sk:
         return
     seen_sk[sk_offset] = True
@@ -530,23 +545,27 @@ def _allocated(raw, offset, cell, result, seen_sk, want_paths):
             "sk_offset": sk_offset,
             "reference_count": reference_count,
             "descriptor": raw[sk_offset + _SK_DESCRIPTOR:sk_offset + _SK_DESCRIPTOR + size],
-            "sample_key_path": _path_of(record) if want_paths else "",
+            "sample_key_path": _path_of(hive, record) if want_paths else "",
         })
     except Exception:
         return
 
 
-def _path_of(record):
+def _path_of(hive, record):
     """The record's full path, or its name if the parent chain cannot be walked.
 
     A path is a convenience, not the evidence, so a broken parent chain must not
-    cost the row that carries it.
+    cost the row that carries it. Compressed names are Latin-1 here, as
+    Windows writes them; the reader this replaced decoded them as cp1252.
     """
     try:
-        return record.path()
+        return _full_path(hive, record)
     except Exception:
+        # The name as a row can store it: a lone surrogate (half a pair, which
+        # a hive name can hold) would fail UTF-8 and SQLite, so it goes
+        # through safe_text as every other name in the rows does.
         try:
-            return record.name()
+            return crow_regf.safe_text(record.name)
         except Exception:
             return ""
 
@@ -637,40 +656,49 @@ def value_index(hive_path, with_values=True):
         return index, keys
 
     try:
-        reg = Registry.Registry(hive_path)
-        raw = _hive_bytes(reg, hive_path)
+        hive = _open(hive_path)
     except Exception as exc:
         logger.debug("value_index could not open %s: %s", hive_path, exc)
         return index, keys
 
-    def walk(key, path):
-        # python-registry reports the offset of the RECORD; every helper here
-        # takes the offset of the CELL, which begins four bytes earlier at the
-        # size field. Subtracting the base block length instead - which is the
-        # arithmetic that applies to an offset stored INSIDE a record - lands
-        # far away and silently indexes nothing at all.
-        try:
-            offset = key._nkrecord.offset() - _CELL_DATA
-        except Exception:
-            offset = None
-        if offset is not None:
-            keys[offset] = {"key_path": path, "timestamp_raw": None}
-            try:
-                at = offset + _CELL_DATA
-                keys[offset]["timestamp_raw"] = _sane_timestamp(
-                    struct.unpack_from("<Q", raw, at + _NK_TIMESTAMP)[0])
-            except Exception:
-                pass
+    try:
+        raw = hive.buffer
+        root_name = crow_regf.safe_text(hive.root.name)
+        for key in hive.walk():
+            # crow_regf hands out the offset of the CELL (its size field),
+            # which every helper here takes. An offset stored INSIDE a record
+            # is relative to the first hbin instead; mixing the two lands far
+            # away and silently indexes nothing at all.
+            path = (root_name + "\\" + crow_regf.safe_text(key.path)) if key.path else root_name
+            _index_key(raw, key, path, index, keys, with_values)
+    except Exception as exc:
+        logger.debug("value_index walk failed on %s: %s", hive_path, exc)
+    finally:
+        hive.close()
 
+    if with_values:
+        _INDEX_CACHE[hive_path] = (index, keys)
+    return index, keys
+
+
+def _index_key(raw, key, path, index, keys, with_values):
+    """One key's row in `keys`, and its values' rows in `index`."""
+    offset = key.cell_offset
+    keys[offset] = {"key_path": path, "timestamp_raw": None}
+    try:
+        at = offset + _CELL_DATA
+        keys[offset]["timestamp_raw"] = _sane_timestamp(
+            struct.unpack_from("<Q", raw, at + _NK_TIMESTAMP)[0])
+    except Exception:
+        pass
+
+    if with_values:
         try:
-            values = list(key.values()) if with_values else []
+            values = key.values()
         except Exception:
             values = []
         for value in values:
-            try:
-                vk_offset = value._vkrecord.offset() - _CELL_DATA
-            except Exception:
-                continue
+            vk_offset = value.cell_offset
             record = _read_value(raw, vk_offset)
             if not record:
                 continue
@@ -678,7 +706,7 @@ def value_index(hive_path, with_values=True):
             # _preview() of the data - its first _PREVIEW_BYTES, plus whether
             # there was more. One byte past the preview keeps both answers
             # exact; keeping every value's whole data held a copy of most of
-            # the hive in small objects, and the hive is already in memory.
+            # the hive in small objects.
             data = record.get("data")
             if data is not None and len(data) > _PREVIEW_BYTES + 1:
                 record["data"] = bytes(data[:_PREVIEW_BYTES + 1])
@@ -702,26 +730,6 @@ def value_index(hive_path, with_values=True):
                         index[cell] = record
             except Exception:
                 pass
-
-        try:
-            subkeys = list(key.subkeys())
-        except Exception:
-            subkeys = []
-        for sub in subkeys:
-            try:
-                walk(sub, path + "\\" + sub.name() if path else sub.name())
-            except Exception:
-                continue
-
-    try:
-        root = reg.root()
-        walk(root, root.name())
-    except Exception as exc:
-        logger.debug("value_index walk failed on %s: %s", hive_path, exc)
-
-    if with_values:
-        _INDEX_CACHE[hive_path] = (index, keys)
-    return index, keys
 
 
 def sorted_index(index):

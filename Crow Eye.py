@@ -45,7 +45,7 @@ License: GPL-3.0
 # Module-level version constants. Crow-Eye and its Correlation Engine
 # can be released independently; the engine version surfaces in the
 # About menu so analysts can tell which engine build they're running.
-__version__ = "0.15.1"  # Single source of truth — read by the About menu, the update
+__version__ = "0.15.2"  # Single source of truth — read by the About menu, the update
                         # check, and the MSI build (build_exe.py parses this literal).
 CORRELATION_ENGINE_VERSION = "1.8.0" # Time-window scan: timestamp parsing memoised, ISO fast path
 
@@ -91,841 +91,144 @@ _MP_CHILD = (__name__ == "__mp_main__") or ("--multiprocessing-fork" in _boot_sy
 # (tests, timing harnesses).
 _NO_BOOTSTRAP = _MP_CHILD or _boot_os.environ.get("CROWEYE_NO_BOOTSTRAP") == "1"
 
-import venv
 import os
-import subprocess
 import sys
+import subprocess
+import shutil
+import json
+import sqlite3
+from utils import evidence_db   # evidence opened read-only (D152-PERF2)
+import datetime
 import ctypes
 import collections
-
-def is_admin():
-    """Check if the current process has administrator privileges.
-    
-    This function uses the Windows API to determine if the current process
-    is running with administrator privileges, which are required for accessing
-    many forensic artifacts and system resources.
-    
-    Returns:
-        bool: True if running as administrator, False otherwise
-    """
-    try:
-        return ctypes.windll.shell32.IsUserAnAdmin()
-    except:
-        return False
-
-# Detect operating system
-IS_WINDOWS = os.name == 'nt'
-
-# NOTE: BROWSER_TABS used to live here. It was moved below validate_dependencies()
-# because scratch/forward_port_main.py replaces this whole region with the frozen
-# preamble when porting to the EXE tree - which silently deleted the list while
-# keeping both places that iterate it. See the comment at its new home.
-
-# Fix for PyQtWebEngine on Linux when running as root (disable sandbox)
-if not IS_WINDOWS:
-    try:
-        if os.getuid() == 0:
-            # QTWEBENGINE_ARGUMENTS is not a variable Qt reads; these are.
-            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
-                os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " --no-sandbox").strip()
-            os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
-    except AttributeError:
-        # getuid() not available on some non-Unix platforms
-        pass
-
-# Ensure the tool runs with administrator privileges on Windows
-if IS_WINDOWS and not _NO_BOOTSTRAP: # Check if running on Windows (never in a worker child)
-    # CROWEYE_NO_SELF_ELEVATE=1: start unelevated, to see what an analyst
-    # without rights sees (utils/elevation.py).
-    if not is_admin() and os.environ.get("CROWEYE_NO_SELF_ELEVATE") != "1":
-        print("This script requires administrator privileges to run. Please run as administrator.")
-        # Re-run the script with admin privileges using ShellExecuteW with 'runas' verb
-        try:
-            script = os.path.abspath(sys.argv[0]) # Get absolute path to script
-            # Properly handle command line arguments with spaces
-            params = ' '.join([f'\"' + p + '\"' for p in sys.argv[1:]])
-            # Use ShellExecuteW to prompt for UAC elevation
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, script, params, 1)
-        except Exception as e:
-            print(f"Failed to re-run as administrator: {e}")
-        sys.exit(1) # Exit the non-elevated process
-else:
-    print("Running on non-Windows system - Live parsers will be disabled, offline analysis available.")
-    
-
-def install_initial_requirements():
-    """Install essential packages required before the main dependency installation.
-    
-    This function ensures that critical base packages (colorama for colored console output
-    and setuptools for package management) are installed before attempting to set up the
-    virtual environment or install other dependencies. These packages are prerequisites
-    for the proper functioning of the dependency management system.
-    
-    IMPORTANT: This function does NOT import the packages after installation to avoid
-    import errors before the virtual environment is properly set up.
-    
-    Returns:
-        bool: True if all packages installed successfully, False otherwise
-    """
-    print('\n' + '='*60)
-    print('[STEP 1/5] Installing initial requirements...')
-    print('='*60)
-    
-    initial_requirements = ['colorama', 'setuptools']
-    
-    for package in initial_requirements:
-        try:
-            print(f' -> Installing {package}...')
-            subprocess.check_call([sys.executable, '-m', 'pip', 'install', package], timeout=600)
-            print(f' -> Successfully installed {package}')
-        except subprocess.SubprocessError:   # a failed install or a timeout
-            print(f' -> Failed to install {package}. Please run: python -m pip install {package}')
-            return False
-    
-    print('[STEP 1/5] Initial requirements installed successfully!\n')
-    return True
-
-# Check if initial requirements are met
-try:
-    import colorama
-    import setuptools
-    initial_reqs_met = True
-except ImportError:
-    initial_reqs_met = False
-
-def _in_virtualenv():
-    return hasattr(sys, 'real_prefix') or (hasattr(sys, 'base_prefix') and sys.base_prefix != sys.prefix)
-
-
-def _pause(message):
-    """input() only when someone is there to press Enter.
-
-    Started from a desktop launcher, a service or a pipe there is no terminal,
-    and input() either blocks for ever or raises EOFError.
-    """
-    try:
-        if sys.stdin is not None and sys.stdin.isatty():
-            input(message)
-    except (EOFError, OSError):
-        pass
-
-
-if not initial_reqs_met and not _NO_BOOTSTRAP:
-    if _in_virtualenv():
-        if not install_initial_requirements():
-            # colorama only colours the console and setuptools is not needed to
-            # run: carry on rather than refuse to start over either of them.
-            print('Initial requirements could not be installed - continuing without them.')
-    else:
-        # Not in the venv yet. Installing into the SYSTEM Python is refused on
-        # distributions that mark it externally managed (PEP 668: Debian 12,
-        # Ubuntu 23.04+, Fedora 38+) and exited here, so Crow-Eye never reached
-        # the step that creates its own venv. Both packages are installed
-        # inside the venv once it exists.
-        print(' -> colorama / setuptools will be installed inside the virtual environment.')
-
-# Import will happen after virtual environment setup
-import importlib.metadata
-
-def safe_import_initial_modules():
-    """Safely import colorama and other initial modules after venv setup.
-    
-    Returns:
-        bool: True if imports successful, False otherwise
-    """
-    global init, Fore
-    try:
-        from colorama import init as colorama_init, Fore as colorama_Fore
-        init = colorama_init
-        Fore = colorama_Fore
-        init() # Initialize colorama
-        return True
-    except ImportError as e:
-        print(f'Warning: Failed to import colorama: {str(e)}')
-        print('Continuing with basic print statements...')
-        # Create dummy objects to prevent errors
-        class DummyFore:
-            GREEN = ''
-            RED = ''
-            YELLOW = ''
-            CYAN = ''
-            RESET = ''
-        Fore = DummyFore()
-        init = lambda: None
-        return False
-
-# Ensure colorama is initialized as early as possible
-safe_import_initial_modules()
-
-def setup_virtual_environment():
-    """Create and activate a virtual environment for Crow Eye.
-    
-    This function manages the creation, validation, and activation of a Python virtual
-    environment for Crow Eye. Using a virtual environment ensures that the tool has all
-    required dependencies isolated from the system Python installation, preventing
-    conflicts and ensuring consistent behavior.
-    
-    Key features:
-    - Checks if already running in a virtual environment
-    - Creates a new virtual environment if one doesn't exist
-    - Handles path issues with spaces and special characters
-    - Restarts the application within the virtual environment
-    - Falls back to system Python if virtual environment creation fails
-    
-    Forensic significance:
-    - Ensures consistent dependency versions for reliable artifact parsing
-    - Prevents conflicts with system Python packages
-    - Maintains tool integrity across different Windows installations
-    """
-    
-    # Check if already in virtual environment
-    if hasattr(sys, 'real_prefix') or (hasattr(sys, 'base_prefix') and sys.base_prefix != sys.prefix):
-        print('\n' + '='*60)
-        print('[STEP 2/5] Virtual environment check')
-        print('='*60)
-        print(' -> Already running in virtual environment')
-        print('[STEP 2/5] Complete!\n')
-        # Import colorama now that we're in the venv
-        safe_import_initial_modules()
-        return
-    
-    venv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crow_eye_venv')
-    
-    print('\n' + '='*60)
-    print('[STEP 2/5] Setting up virtual environment...')
-    print('='*60)
-    
-    venv_python = os.path.join(venv_path, 'Scripts', 'python.exe') if os.name == 'nt' \
-        else os.path.join(venv_path, 'bin', 'python')
-
-    def _venv_has_pip():
-        try:
-            return subprocess.run([venv_python, '-m', 'pip', '--version'],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  timeout=60).returncode == 0
-        except Exception:
-            return False
-
-    # A venv left behind by a failed creation has a python but no pip: every
-    # later start "found" it, restarted into it, and then failed to install a
-    # single dependency. Rebuild it instead.
-    if os.path.exists(venv_path) and not (os.path.exists(venv_python) and _venv_has_pip()):
-        print(' -> The existing virtual environment is incomplete (no pip) - rebuilding it')
-        import shutil as _shutil
-        _shutil.rmtree(venv_path, ignore_errors=True)
-
-    # Create virtual environment if it doesn't exist
-    if not os.path.exists(venv_path):
-        print(' -> Creating virtual environment (10-20 seconds, only happens once)...')
-        print(' -> Please wait...')
-        try:
-            venv.create(venv_path, with_pip=True)
-            print(f' -> Virtual environment created successfully!')
-            print(f' -> Location: {venv_path}')
-        except Exception as e:
-            import shutil as _shutil
-            _shutil.rmtree(venv_path, ignore_errors=True)   # never leave a half-made venv
-            print(f' -> Failed to create virtual environment: {str(e)}')
-            if os.name != 'nt':
-                # Debian/Ubuntu ship venv without ensurepip unless this is installed.
-                ver = '%d.%d' % sys.version_info[:2]
-                print(f' -> On Debian/Ubuntu install it first:  sudo apt install python{ver}-venv')
-                print(' -> On Fedora:  sudo dnf install python3-pip')
-            else:
-                print(' -> Please check disk space and permissions')
-            _pause('Press Enter to continue with global Python environment...')
-            # Import colorama even if venv creation failed
-            safe_import_initial_modules()
-            return
-    else:
-        print(' -> Virtual environment already exists')
-        print(f' -> Location: {venv_path}')
-
-    # Restart the script with the virtual environment's Python executable
-    try:
-        if os.name == 'nt': # Windows
-            venv_python = os.path.join(venv_path, 'Scripts', 'python.exe')
-        else: # Unix-like
-            venv_python = os.path.join(venv_path, 'bin', 'python')
-        
-        if os.path.exists(venv_python):
-            print('\n -> Restarting with virtual environment...')
-            print('[STEP 2/5] Complete!\n')
-            # Restart the script using the virtual environment's Python
-            # Use subprocess.Popen instead of os.execv to handle paths with spaces and special characters
-
-            script_path = os.path.abspath(sys.argv[0])
-            if os.name == 'nt':
-                subprocess.Popen([venv_python, script_path] + sys.argv[1:], shell=False)
-                sys.exit(0) # Exit current process after starting the new one
-            else:
-                # execv replaces the process without flushing: everything printed so far
-                # (venv creation, the apt hint) was lost whenever stdout was a file or pipe.
-                sys.stdout.flush(); sys.stderr.flush()
-                os.execv(venv_python, [venv_python, script_path] + sys.argv[1:])
-        else:
-            print(f' -> Virtual environment Python not found at {venv_python}')
-            _pause('Press Enter to continue with global Python environment...')
-            # Import colorama even if venv python not found
-            safe_import_initial_modules()
-    except Exception as e:
-        print(f' -> Failed to restart with virtual environment: {str(e)}')
-        _pause('Press Enter to continue with global Python environment...')
-        # Import colorama even if restart failed
-        safe_import_initial_modules()
-
-# Setup virtual environment. Never in a worker child: outside the venv it
-# would Popen a second Crow-Eye and sys.exit(0), killing the pool.
-if not _NO_BOOTSTRAP:
-    setup_virtual_environment()
-
-# General requirements that work on all operating systems
-General_Requirements = [
-    'PyQt5',
-    'PyQtWebEngine',
-    'python-registry',
-    'pandas',
-    'streamlit',
-    'altair',
-    'olefile',
-    'psutil',
-    'tqdm',
-    'colorama',
-    'pyyaml',
-    'matplotlib', # Optional: Enhanced chart rendering (PyQt5 native charts work without it)
-    'python-evtx', # Offline EVTX parser
-    'dissect.esedb', # Offline SRUM/ESE database parser (recommended)
-    'dissect.target', # Required for forensic image parsing
-    'dissect.volume', # Required for forensic image parsing
-    'dissect.ntfs', # Required for forensic image parsing
-    'dissect.fat', # Required for forensic image parsing
-    'dissect.extfs', # Required for forensic image parsing
-    'dissect.evidence', # Required for forensic image parsing
-    'pycdlib', # ISO 9660 optical disc image support (pure Python, always works)
-    # EYE AI Assistant core dependencies
-    'keyring', # Secure credential storage
-    'requests', # HTTP client for API backends
-    'weasyprint', # Report generation (PDF export)
-    'markdown', # Markdown processing for reports
-    'beautifulsoup4', # HTML report parsing (eye/services/report_parser.py imports bs4)
-    'tiktoken', # Token counting for context management
-    'jsonschema', # JSON schema validation
-    'openai', # OpenAI API backend
-    'anthropic', # Anthropic API backend
-    'google-genai', # Google Gemini API backend
-]
-
-# Optional forensic image parsing requirements
-# Dissect replaced pytsk3, pyewf, pyvhdi, pyvmdk. Dissect and pycdlib are now installed by the forensic deps installer.
-Optional_Forensic_Requirements = []
-
-# Windows-specific requirements (use Windows API)
-Windows_Only_Requirements = [
-    'pywin32',
-    'windowsprefetch',
-    'wmi',
-]
-
-# Combine requirements based on OS
-if IS_WINDOWS:
-    Crow_Eye_Requirements = General_Requirements + Windows_Only_Requirements
-else:
-    Crow_Eye_Requirements = General_Requirements
-
-def check_and_install_requirements():
-    """Check and install required packages for Crow Eye application."""
-    print('\n' + '='*60)
-    print('[STEP 3/5] Checking Python dependencies...')
-    print('='*60)
-    
-    # Show which requirements are being checked based on OS
-    if IS_WINDOWS:
-        print(' -> Checking Windows + General requirements...')
-    else:
-        print(' -> Checking General requirements (non-Windows system)...')
-    
-    missing_packages = []
-    installed_count = 0
-    
-    print(' -> Scanning installed packages...')
-    for package in Crow_Eye_Requirements:
-        try:
-            importlib.metadata.version(package)
-            installed_count += 1
-        except importlib.metadata.PackageNotFoundError:
-            missing_packages.append(package)
-    
-    # Show summary instead of listing each package
-    if installed_count > 0:
-        print(Fore.GREEN + f' -> {installed_count}/{len(Crow_Eye_Requirements)} required packages already installed' + Fore.RESET)
-    
-    if missing_packages:
-        print(Fore.YELLOW + f' -> {len(missing_packages)} packages need to be installed: {", ".join(missing_packages)}' + Fore.RESET)
-        print('\n' + '='*60)
-        print('[STEP 3/5] Installing missing Python packages...')
-        print('='*60)
-        print(' -> This may take 2-5 minutes depending on your internet speed')
-        print(' -> Please wait while packages are being downloaded and installed...\n')
-        try:
-            # Install all missing packages in a single pip command (much faster)
-            print('\n -> Installing packages, please wait...\n')
-            subprocess.check_call([sys.executable, '-m', 'pip', 'install'] + missing_packages, timeout=1800)
-            print(Fore.GREEN + '\n -> Successfully installed all missing packages!' + Fore.RESET)
-            print('[STEP 3/5] Complete!\n')
-            
-            # Restart the application to ensure proper loading
-            print('='*60)
-            print('[INFO] Packages installed successfully!')
-            print('[INFO] Restarting Crow Eye to load new packages...')
-            print('[INFO] Please wait a moment...')
-            print('='*60 + '\n')
-            
-            import time
-            time.sleep(1) # Brief pause to ensure output is visible
-            
-            # Cross-platform restart mechanism
-            if os.name == 'nt': # Windows
-                subprocess.Popen([sys.executable] + sys.argv, creationflags=subprocess.CREATE_NEW_CONSOLE if sys.stdin.isatty() else 0)
-                sys.exit(0)
-            else: # Unix/Linux/Mac
-                # execv replaces the process without flushing: everything printed so far
-                # (venv creation, the apt hint) was lost whenever stdout was a file or pipe.
-                sys.stdout.flush(); sys.stderr.flush()
-                os.execv(sys.executable, [sys.executable] + sys.argv)
-        except subprocess.SubprocessError as e:   # failed or timed out
-            print(Fore.RED + '\n -> Batch installation failed, trying individually...' + Fore.RESET)
-            # Fallback: try installing one by one
-            success_count = 0
-            for i, package in enumerate(missing_packages, 1):
-                try:
-                    print(f' -> [{i}/{len(missing_packages)}] Installing {package}...')
-                    subprocess.check_call([sys.executable, '-m', 'pip', 'install', package], timeout=600)
-                    success_count += 1
-                    print(Fore.GREEN + f' [+] {package} installed successfully' + Fore.RESET)
-                except subprocess.SubprocessError:
-                    print(Fore.RED + f' [-] {package} installation failed' + Fore.RESET)
-            
-            if success_count > 0:
-                # Restart after individual installation
-                print(Fore.YELLOW + f'\n -> {success_count}/{len(missing_packages)} packages installed successfully' + Fore.RESET)
-                print('[STEP 3/5] Complete!\n')
-                print('='*60)
-                print('[INFO] Packages installed successfully!')
-                print('[INFO] Restarting Crow Eye to load new packages...')
-                print('[INFO] Please wait a moment...')
-                print('='*60 + '\n')
-                
-                import time
-                time.sleep(1) # Brief pause to ensure output is visible
-                
-                if os.name == 'nt':
-                    subprocess.Popen([sys.executable] + sys.argv, creationflags=subprocess.CREATE_NEW_CONSOLE if sys.stdin.isatty() else 0)
-                    sys.exit(0)
-                else:
-                    # execv replaces the process without flushing: everything printed so far
-                    # (venv creation, the apt hint) was lost whenever stdout was a file or pipe.
-                    sys.stdout.flush(); sys.stderr.flush()
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
-    else:
-        print(Fore.GREEN + ' -> All required packages are installed!' + Fore.RESET)
-        print('[STEP 3/5] Complete!\n')
-
-# Check and install required packages
-if not _NO_BOOTSTRAP:
-    check_and_install_requirements()
-
-
-def _react_ui_needs_build(ui_dir, index_html):
-    """Decide whether a React UI has to be built before it can be used.
-
-    Three situations, and they are not the same person:
-
-    - No build at all -> build it. Needs Node, and there is no alternative.
-    - A build, but no node_modules -> USE IT. Someone with no node_modules is
-      running Crow-Eye, not developing it, and the build they have was shipped
-      with the release. Rebuilding here is what made a fresh clone try to
-      download Node just to regenerate a file it already had — and on an
-      air-gapped forensic workstation that download cannot succeed, so the
-      feature was simply lost.
-    - A build AND node_modules -> that is a developer; rebuild when anything in
-      src/ is newer, so their edits show up.
-    """
-    if not os.path.exists(index_html):
-        return True
-
-    node_modules_dir = os.path.join(ui_dir, 'node_modules')
-    if not os.path.exists(node_modules_dir):
-        return False
-
-    src_dir = os.path.join(ui_dir, 'src')
-    if not os.path.exists(src_dir):
-        return False
-
-    build_mtime = os.path.getmtime(index_html)
-    for root_dir, _, files in os.walk(src_dir):
-        for f in files:
-            try:
-                if os.path.getmtime(os.path.join(root_dir, f)) > build_mtime:
-                    print(f" -> Detected change in {f}, triggering rebuild...")
-                    return True
-            except OSError:
-                continue
-    return False
-
-
-def ensure_react_ui_built(label, *ui_path_parts):
-    """Build one of Crow-Eye's React front-ends if it isn't ready.
-
-    `label` names the feature in the console output; `ui_path_parts` locate its
-    folder relative to this file (the one holding package.json, src/ and dist/).
-
-    One function for all three UIs. It used to be two near-identical copies, and
-    the cost of that showed: when UBA was added, nobody wrote the third copy, so
-    the UBA interface was never built by anything and the window could only ever
-    report its own build as missing.
-    """
-    if _NO_BOOTSTRAP:
-        return      # a worker child never builds (or npm-installs) a UI
-    ui_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), *ui_path_parts)
-    dist_dir = os.path.join(ui_dir, 'dist')
-    index_html = os.path.join(dist_dir, 'index.html')
-
-    if not _react_ui_needs_build(ui_dir, index_html):
-        print(f" -> {label} React application already built")
-        return
-
-    print('\n' + '-'*40)
-    print(f'[STARTING] Building {label} React Application...')
-    print('-'*40)
-
-    # First, ensure Node.js and npm are installed
-    try:
-        from utils.nodejs_installer import ensure_nodejs_installed
-
-        if not ensure_nodejs_installed():
-            print(Fore.YELLOW + " -> Node.js installation failed or incomplete" + Fore.RESET)
-            print(Fore.YELLOW + f" -> {label} feature will not be available" + Fore.RESET)
-            print(Fore.YELLOW + " -> You can manually install Node.js from https://nodejs.org/" + Fore.RESET)
-            return
-    except ImportError as e:
-        print(Fore.RED + f" -> [ERROR] Failed to import Node.js installer: {e}" + Fore.RESET)
-        print(Fore.YELLOW + " -> Please verify that 'utils/nodejs_installer.py' exists." + Fore.RESET)
-        return
-    except Exception as e:
-        print(Fore.RED + f" -> [ERROR] Unexpected error during Node.js check: {e}" + Fore.RESET)
-        return
-
-    try:
-        print(f" -> Installing NPM dependencies for {label} (this may take a minute)...")
-        # Explicitly pass current environment to ensure Node.js is in PATH
-        npm_cmd = 'npm.cmd' if IS_WINDOWS else 'npm'
-        # Bounded, and a timeout ends the whole tree: under shell=True npm runs
-        # in cmd.exe, and ending cmd.exe alone leaves node running.
-        from utils.concurrency.process_tree import run_with_timeout
-        _r = run_with_timeout([npm_cmd, 'install'], 900, cwd=ui_dir, shell=IS_WINDOWS,
-                              env=os.environ, stdout=None, stderr=None)
-        if _r.returncode != 0:
-            raise subprocess.CalledProcessError(_r.returncode, 'npm install')
-
-        print(f" -> Building {label} React application...")
-        _r = run_with_timeout([npm_cmd, 'run', 'build'], 600, cwd=ui_dir, shell=IS_WINDOWS,
-                              env=os.environ, stdout=None, stderr=None)
-        if _r.returncode != 0:
-            raise subprocess.CalledProcessError(_r.returncode, 'npm run build')
-
-        # Apply patches for compatibility
-        try:
-            from eye.ui.react.patch_eye_ui import patch_file
-            patch_file(index_html)
-            print(f" -> Applied browser compatibility patches to {label}")
-        except Exception as e:
-            print(f" -> Patching failed: {e}")
-
-        print(Fore.GREEN + f" -> [FINISHED] {label} built successfully!" + Fore.RESET)
-        print('-'*40 + '\n')
-
-    except subprocess.SubprocessError as e:
-        print(Fore.RED + f" -> Failed to build {label}. Exit code: {e.returncode}" + Fore.RESET)
-        print(Fore.YELLOW + " -> Tip: Try running 'npm install && npm run build' manually in the folder:" + Fore.RESET)
-        print(Fore.YELLOW + f" {ui_dir}" + Fore.RESET)
-    except FileNotFoundError:
-        print(Fore.RED + f" -> NPM not found. Please install Node.js to use the {label} feature." + Fore.RESET)
-
-
-# Handle pywin32 post-install if needed (Windows only)
-def handle_pywin32_postinstall():
-    """Run pywin32 post-install script if win32 modules are not accessible with automatic retry."""
-    # Skip on non-Windows systems
-    if not IS_WINDOWS:
-        print(" -> Skipping pywin32 post-install (not on Windows)")
-        return True
-    
-    max_retries = 2
-    
-    for attempt in range(max_retries):
-        try:
-            import win32evtlog # Test if win32 modules are accessible
-            print(Fore.GREEN + " -> win32 modules are accessible" + Fore.RESET)
-            return True
-        except ImportError:
-            if attempt == 0:
-                print(Fore.YELLOW + "win32 modules not accessible, running pywin32 post-install..." + Fore.RESET)
-            else:
-                print(Fore.YELLOW + "win32 modules still not accessible, retrying pywin32 post-install..." + Fore.RESET)
-            
-            try:
-                # Find and run pywin32 post-install script
-                scripts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crow_eye_venv', 'Scripts')
-                postinstall_script = os.path.join(scripts_dir, 'pywin32_postinstall.py')
-                
-                if os.path.exists(postinstall_script):
-                    result = subprocess.run([sys.executable, postinstall_script, '-install'],
-                                          capture_output=True, text=True, cwd=scripts_dir,
-                                          timeout=300)
-                    if result.returncode == 0:
-                        print(Fore.GREEN + "pywin32 post-install completed successfully" + Fore.RESET)
-                        
-                        # Give the system a moment to register the DLLs
-                        import time
-                        time.sleep(1)
-                        
-                        # Try to import again after post-install
-                        try:
-                            import win32evtlog
-                            print(Fore.GREEN + "win32 modules now accessible after post-install" + Fore.RESET)
-                            return True
-                        except ImportError:
-                            continue # Try one more time if still failing
-                    else:
-                        print(Fore.RED + f"pywin32 post-install failed: {result.stderr}" + Fore.RESET)
-                        if attempt == max_retries - 1:
-                            return False
-                else:
-                    print(Fore.YELLOW + "pywin32 post-install script not found" + Fore.RESET)
-                    if attempt == max_retries - 1:
-                        return False
-            except Exception as e:
-                print(Fore.RED + f"Failed to run pywin32 post-install: {str(e)}" + Fore.RESET)
-                if attempt == max_retries - 1:
-                    return False
-    
-    return False
-
-# Ensure pywin32 modules are accessible (Windows only)
-if not _NO_BOOTSTRAP:
-    handle_pywin32_postinstall()
-
-# Install forensic image parsing dependencies with status tracking
-# This includes pure-python dissect libraries and AI SDKs (Google, OpenAI, Anthropic)
-try:
-    if _NO_BOOTSTRAP:
-        raise ImportError("start-up skipped in a worker child")
-    from utils.forensic_deps_installer import install_forensic_dependencies, get_installation_status
-    
-    print('\n' + '='*60)
-    print('[STEP 4/5] Installing forensic & AI dependencies...')
-    print('='*60)
-    
-    # Install dependencies with automatic retry logic and status tracking
-    results = install_forensic_dependencies(verbose=True)
-    
-    # Check if any critical failures occurred
-    success_count = sum(1 for v in results.values() if v)
-    total_count = len(results)
-    
-    if success_count > 0:
-        print(Fore.GREEN + f'[FORENSIC DEPENDENCIES] {success_count}/{total_count} packages ready' + Fore.RESET)
-    else:
-        print(Fore.YELLOW + '[FORENSIC DEPENDENCIES] Use Diagnostics in EYE Assistant to resolve issues' + Fore.RESET)
-    
-except ImportError as e:
-    print(Fore.YELLOW + f'[FORENSIC DEPENDENCIES] Could not load installer: {str(e)}' + Fore.RESET)
-except Exception as e:
-    print(Fore.YELLOW + f'[FORENSIC DEPENDENCIES] Installation error: {str(e)}' + Fore.RESET)
-print('[STEP 4/5] Complete!\n')
-
-print('='*60)
-print('[STEP 5/5] Node.js and React Build Pipeline...')
-print('='*60)
-
-# Build each React front-end if necessary. UBA belongs here too — it was the one
-# that was missing, which is why its window could only report a missing build.
-ensure_react_ui_built('Timeline', 'timeline', 'react-timeline')
-ensure_react_ui_built('Eye AI', 'eye', 'ui', 'react')
-ensure_react_ui_built('UBA', 'uba', 'react-uba')
-ensure_react_ui_built('SRUM Charts', 'visualizations', 'react-viz')
-ensure_react_ui_built('MFT/USN Charts', 'visualizations', 'react-mftusn')
-ensure_react_ui_built('LNK/JumpList Charts', 'visualizations', 'react-lnkjl')
-ensure_react_ui_built('Prefetch Charts', 'visualizations', 'react-prefetch')
-ensure_react_ui_built('Shell Items Charts', 'visualizations', 'react-shellitems')
-ensure_react_ui_built('Browser Charts', 'visualizations', 'react-browser')
-
-print('[STEP 5/5] Complete!\n')
-
-# Robust import handling with better error messages
-def safe_import(module_name, import_path=None, alias=None):
-    """Safely import a module with comprehensive error handling."""
-    try:
-        if import_path:
-            if alias:
-                # Import with alias and add to globals
-                exec(f"from {import_path} import {module_name} as {alias}", globals())
-            else:
-                # Import without alias and add to globals
-                exec(f"from {import_path} import {module_name}", globals())
-        else:
-            if alias:
-                # Import with alias and add to globals
-                exec(f"import {module_name} as {alias}", globals())
-            else:
-                # Import without alias and add to globals
-                exec(f"import {module_name}", globals())
-        # Only show errors, not successful imports to reduce verbosity
-        return True
-    except ImportError as e:
-        print(Fore.RED + f"[-] Failed to import {module_name}: {str(e)}" + Fore.RESET)
-        print(Fore.YELLOW + f" Please ensure {module_name} is properly installed" + Fore.RESET)
-        return False
-    except Exception as e:
-        print(Fore.RED + f"[-] Unexpected error importing {module_name}: {str(e)}" + Fore.RESET)
-        return False
-
-# Import standard libraries
-safe_import('sqlite3')
-safe_import('os')
-safe_import('subprocess')
-safe_import('shutil')
-safe_import('sys')
-safe_import('json')
-safe_import('datetime')
-
-# Import pathlib and add to path
 from pathlib import Path
-sys.path.append(str(Path(__file__).parent.parent))
+from colorama import init, Fore, Style
 
-# Import PyQt5 components with comprehensive error handling
-qt5_imports = [
-    ('QtCore', 'PyQt5'),
-    ('QtGui', 'PyQt5'),
-    ('QtWidgets', 'PyQt5'),
-    ('QFileDialog', 'PyQt5.QtWidgets'),
-    ('QApplication', 'PyQt5.QtWidgets'),
-    ('QMainWindow', 'PyQt5.QtWidgets'),
-    ('QMessageBox', 'PyQt5.QtWidgets'),
-    ('QInputDialog', 'PyQt5.QtWidgets'),
-    ('QLineEdit', 'PyQt5.QtWidgets'),
-    ('QMovie', 'PyQt5.QtGui'),
-    ('QObject', 'PyQt5.QtCore'),
-    ('pyqtSignal', 'PyQt5.QtCore'),
-    ('Qt', 'PyQt5.QtCore'),
-    ('QTimer', 'PyQt5.QtCore'),
-    ('QPropertyAnimation', 'PyQt5.QtCore'),
-    ('QEasingCurve', 'PyQt5.QtCore'),
-    ('QWidget', 'PyQt5.QtWidgets'),
-    ('QVBoxLayout', 'PyQt5.QtWidgets'),
-    ('QProgressBar', 'PyQt5.QtWidgets'),
-    ('QLabel', 'PyQt5.QtWidgets'),
-    ('QTextEdit', 'PyQt5.QtWidgets'),
-    ('QHBoxLayout', 'PyQt5.QtWidgets'),
-    ('QFrame', 'PyQt5.QtWidgets'),
-    ('QSplitter', 'PyQt5.QtWidgets'),
-    ('QComboBox', 'PyQt5.QtWidgets'),
-    ('QCheckBox', 'PyQt5.QtWidgets'),
-    ('QFont', 'PyQt5.QtGui'),
-    ('QPainter', 'PyQt5.QtGui'),
-    ('QColor', 'PyQt5.QtGui')
-]
+# Initialize colorama for colored console output
+init(autoreset=True)
 
-for module_name, import_path in qt5_imports:
-    safe_import(module_name, import_path)
+# ============================================================================
+# FROZEN-EXECUTABLE (PyInstaller) PATH HANDLING
+# ============================================================================
+# The EXE build bundles every dependency, so the runtime venv/dependency
+# installation that the source tree performs at startup is intentionally
+# REMOVED here (faster launch, no network/pip at runtime). Paths are resolved
+# through utils.path_utils so they work both in development and inside the
+# frozen single-file executable.
+from utils.path_utils import get_resource_path, get_data_path
 
-# Import custom modules with error handling
+def get_base_path():
+    """Get the base (resource) path of the application using path_utils."""
+    return get_resource_path()
+
+def get_data_path_helper():
+    """Get the writable data path using path_utils."""
+    return get_data_path()
+
+# Standardized path constants
+BASE_PATH = get_base_path()
+DATA_PATH = get_data_path_helper()
+
+# Fix stdout/stderr for frozen executable (console=False)
+if getattr(sys, 'frozen', False):
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, 'w', encoding='utf-8', errors='ignore')
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, 'w', encoding='utf-8', errors='ignore')
+
+sys.path.append(BASE_PATH)
+
+# Platform and Build Constants
+IS_WINDOWS = True  # Production build is strictly Windows-only
+IS_FROZEN = getattr(sys, 'frozen', False)
+
+# ============================================================================
+# PyQt5 IMPORTS
+# ============================================================================
+from PyQt5 import QtCore, QtGui, QtWidgets
 try:
-    from ui.search_filter_dialog import SearchFilterDialog
-    print(Fore.GREEN + "[+] Successfully imported SearchFilterDialog" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import SearchFilterDialog: {str(e)}" + Fore.RESET)
-    # Create a dummy class as fallback
-    class SearchFilterDialog:
-        def __init__(self, *args, **kwargs):
+    from PyQt5 import QtWebEngineWidgets
+except ImportError:
+    # WebEngine might not be available on all platforms/builds
+    pass
+from PyQt5.QtCore import (
+    Qt, pyqtSignal, QTimer, QObject, QPropertyAnimation, QEasingCurve,
+)
+from PyQt5.QtGui import QMovie, QFont, QPainter, QColor
+from PyQt5.QtWidgets import (
+    QHeaderView, QTableWidgetItem, QAbstractItemView, QFileDialog, QApplication,
+    QMainWindow, QMessageBox, QInputDialog, QLineEdit, QWidget, QVBoxLayout,
+    QProgressBar, QLabel, QTextEdit, QHBoxLayout, QFrame, QSplitter, QComboBox,
+    QCheckBox,
+)
+
+# ============================================================================
+# PRODUCTION IMPORTS (frozen-safe direct imports)
+# ============================================================================
+from ui.virtual_table_widget import VirtualTableWidget
+from data.base_loader import BaseDataLoader
+
+from Artifacts_Collectors.offline_parsers import offline_RegClaw
+from Artifacts_Collectors import Prefetch_claw, WinLog_Claw, A_CJL_LNK_Claw, Regclaw
+
+# ============================================================================
+# MODULE REDIRECTION & COMPATIBILITY LAYER
+# ============================================================================
+# Handles renamed or missing modules to ensure stability in the frozen EXE
+# environment where some legacy imports might still be referenced dynamically.
+
+def setup_module_redirection():
+    """Setup aliases for renamed or consolidated forensic modules."""
+    import sys
+
+    redirections = {
+        # Jump Lists / LNK redirection
+        'Artifacts_Collectors.JLParser': 'Artifacts_Collectors.A_CJL_LNK_Claw',
+        'Artifacts_Collectors.offlineACJL': 'Artifacts_Collectors.offline_parsers.offline_ACJLClaw',
+
+        # Registry parser redirection
+        'Artifacts_Collectors.offlineRegClaw': 'Artifacts_Collectors.offline_parsers.offline_RegClaw',
+
+        # Legacy UI components (redirect to generic dummy if missing)
+        'timeline.event_details_dialog': 'ui.component_factory',
+        'timeline.filter_bar': 'ui.component_factory',
+    }
+
+    for legacy_name, current_name in redirections.items():
+        try:
+            if legacy_name not in sys.modules:
+                try:
+                    __import__(current_name)
+                    sys.modules[legacy_name] = sys.modules[current_name]
+                except ImportError:
+                    from types import ModuleType
+                    dummy = ModuleType(legacy_name)
+                    dummy.is_dummy = True
+                    sys.modules[legacy_name] = dummy
+        except Exception:
             pass
 
-# Import Artifacts_Collectors modules with fallback handling
-artifact_modules = [
-    ('offline_RegClaw', 'Artifacts_Collectors.offline_parsers'),
-    ('Prefetch_claw', 'Artifacts_Collectors'),
-    ('WinLog_Claw', 'Artifacts_Collectors'),
-    ('A_CJL_LNK_Claw', 'Artifacts_Collectors'),
-    ('Regclaw', 'Artifacts_Collectors')
-]
+# Run redirection setup
+setup_module_redirection()
 
-for module_name, import_path in artifact_modules:
-    if not safe_import(module_name, import_path, module_name):
-        # Create minimal fallback modules to prevent complete failure
-        exec(f"""
-class {module_name}:
-    def __init__(self, *args, **kwargs):
-        pass
-    def __call__(self, *args, **kwargs):
-        return {{}}
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: {{}}
-""")
+import GUI_resources
+from styles import CrowEyeStyles
+from utils import SearchUtils, SearchWorker
+from ui.partition_window import PartitionWindow
+from ui.search_filter_dialog import SearchFilterDialog
 
-# Import other custom modules
-try:
-    import GUI_resources
-    print(Fore.GREEN + "[+] Successfully imported GUI_resources" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import GUI_resources: {str(e)}" + Fore.RESET)
-    GUI_resources = None
-
-try:
-    from styles import CrowEyeStyles
-    print(Fore.GREEN + "[+] Successfully imported CrowEyeStyles" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import CrowEyeStyles: {str(e)}" + Fore.RESET)
-    CrowEyeStyles = None
-
-try:
-    from correlation_engine.integration.correlation_integration import CorrelationIntegration
-    print(Fore.GREEN + "[+] Successfully imported CorrelationIntegration" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import CorrelationIntegration: {str(e)}" + Fore.RESET)
-    CorrelationIntegration = None
-
-try:
-    from correlation_engine.config._case_coordinator_service import CaseConfigurationManager
-    print(Fore.GREEN + "[+] Successfully imported CaseConfigurationManager" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import CaseConfigurationManager: {str(e)}" + Fore.RESET)
-    CaseConfigurationManager = None
-
-try:
-    from utils import SearchUtils, SearchWorker
-    print(Fore.GREEN + "[+] Successfully imported SearchUtils and SearchWorker" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import SearchUtils/SearchWorker: {str(e)}" + Fore.RESET)
-    SearchUtils = None
-    SearchWorker = None
-
-try:
-    from ui.partition_window import PartitionWindow
-    print(Fore.GREEN + "[+] Successfully imported PartitionWindow" + Fore.RESET)
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import PartitionWindow: {str(e)}" + Fore.RESET)
-    PartitionWindow = None
-
-# Parser-bookkeeping column helpers. Parsers now write `parsed_at`; older case
-# databases carry legacy names (timestamp / parsed_timestamp / inserted_at) and
-# are never rewritten, so read paths resolve and relabel instead.
+# Parser-bookkeeping column helpers. These live in the source file inside the
+# block this preamble replaces, so without repeating them here the packaged
+# build referenced nice_column_headers, PARSE_TIME_LABEL and
+# is_parse_time_column without ever binding them - a NameError on every
+# registry table load, invisible when running from source.
 try:
     from utils.parse_time_column import (
         PARSE_TIME_LABEL, is_parse_time_column,
         nice_headers as nice_column_headers,
     )
-except ImportError as e:
-    print(Fore.RED + f"[-] Failed to import parse_time_column helpers: {str(e)}" + Fore.RESET)
+except Exception as _e:
+    print(f"[-] Failed to import parse_time_column helpers: {_e}")
     PARSE_TIME_LABEL = "Parsed At"
 
     def is_parse_time_column(column, table=None):
@@ -947,88 +250,31 @@ except ImportError as e:
         return [label(c) for c in columns]
 
 
-# Comprehensive dependency validation with automatic recovery
-def validate_dependencies():
-    """Validate that all critical dependencies are working properly with automatic recovery for win32evtlog."""
-    if _NO_BOOTSTRAP:
-        return True     # a worker child: the parent already validated
-    print(Fore.CYAN + "\n=== Validating Dependencies ===" + Fore.RESET)
-    
-    critical_deps = [
-        ('PyQt5', 'GUI framework'),
-        ('PyQt5.QtWebEngineWidgets', 'Web visualization engine'),
-        ('sqlite3', 'Database operations'),
-        ('Registry', 'Registry parsing'),
-        ('pandas', 'Data analysis'),
-        ('psutil', 'System monitoring')
-    ]
-    
-    # Add Windows-only dependencies if running on Windows
-    if IS_WINDOWS:
-        critical_deps.append(('win32evtlog', 'Windows event log access'))
-    
-    all_ok = True
-    win32evtlog_fixed = False
-    
-    for dep, purpose in critical_deps:
-        try:
-            if dep == 'win32evtlog':
-                import win32evtlog
-                print(Fore.GREEN + f"[+] {dep}: OK ({purpose})" + Fore.RESET)
-            elif dep == 'sqlite3':
-                import sqlite3
-                print(Fore.GREEN + f"[+] {dep}: OK ({purpose})" + Fore.RESET)
-            elif dep == 'PyQt5':
-                from PyQt5 import QtCore
-                print(Fore.GREEN + f"[+] {dep}: OK ({purpose})" + Fore.RESET)
-            elif dep == 'pandas':
-                # Found, not imported: nothing in Crow-Eye imports pandas, and
-                # importing it only to check cost 2.2 s of every cold start.
-                import importlib.util
-                if importlib.util.find_spec(dep) is None:
-                    raise ImportError(dep)
-                print(Fore.GREEN + f"[+] {dep}: OK ({purpose})" + Fore.RESET)
-            else:
-                __import__(dep)
-                print(Fore.GREEN + f"[+] {dep}: OK ({purpose})" + Fore.RESET)
-        except ImportError:
-            if dep == 'win32evtlog':
-                print(Fore.RED + f"[-] {dep}: MISSING ({purpose})" + Fore.RESET)
-                print(Fore.YELLOW + " Attempting automatic recovery for win32evtlog..." + Fore.RESET)
-                
-                # Try to automatically fix win32evtlog
-                if handle_pywin32_postinstall():
-                    # Retry the import after successful post-install
-                    try:
-                        import win32evtlog
-                        print(Fore.GREEN + f"[+] {dep}: RECOVERED ({purpose})" + Fore.RESET)
-                        win32evtlog_fixed = True
-                        continue # Skip the error flag for this dependency
-                    except ImportError:
-                        print(Fore.RED + f"[-] {dep}: AUTOMATIC RECOVERY FAILED ({purpose})" + Fore.RESET)
-                else:
-                    print(Fore.RED + f"[-] {dep}: AUTOMATIC RECOVERY UNAVAILABLE ({purpose})" + Fore.RESET)
-            else:
-                print(Fore.RED + f"[-] {dep}: MISSING ({purpose})" + Fore.RESET)
-            
-            all_ok = False
-        except Exception as e:
-            print(Fore.YELLOW + f"[WARN] {dep}: ERROR - {str(e)} ({purpose})" + Fore.RESET)
-            all_ok = False
-    
-    if not all_ok:
-        print(Fore.YELLOW + "\n[WARN] Some dependencies have issues. The application may not function fully." + Fore.RESET)
-        if not win32evtlog_fixed:
-            print(Fore.YELLOW + " For win32evtlog issues, try running the pywin32 post-install script manually:" + Fore.RESET)
-            print(Fore.YELLOW + " python crow_eye_venv\\Scripts\\pywin32_postinstall.py -install" + Fore.RESET)
-        print(Fore.YELLOW + " Or run: python -m pip install --upgrade -r requirements.txt" + Fore.RESET)
-    else:
-        print(Fore.GREEN + "\n[+] All critical dependencies are working properly!" + Fore.RESET)
-    
-    return all_ok
+# Correlation engine handles are allowed to be optional; the main block guards
+# against them being None.
+try:
+    from correlation_engine.integration.correlation_integration import CorrelationIntegration
+except Exception as _e:
+    print(Fore.RED + f"[-] Failed to import CorrelationIntegration: {_e}" + Fore.RESET)
+    CorrelationIntegration = None
 
-# Run dependency validation
-validate_dependencies()
+try:
+    from correlation_engine.config._case_coordinator_service import CaseConfigurationManager
+except Exception as _e:
+    print(Fore.RED + f"[-] Failed to import CaseConfigurationManager: {_e}" + Fore.RESET)
+    CaseConfigurationManager = None
+
+# Auto-updater (EXE build only). The 'update' package ships only in the packaged
+# distribution; guard the import so running from source never fails. See
+# SOURCE_TO_EXE_CONVERSION.md (EXE delta) and update/__init__.py.
+try:
+    from update import update_core as _update_core, update_ui as _update_ui
+    _UPDATER_AVAILABLE = True
+except Exception as _e:
+    _update_core = None
+    _update_ui = None
+    _UPDATER_AVAILABLE = False
+    print(f"[Updater] Not available ({_e})")
 
 # Keeps the loading bars, elapsed clock and log moving while the GUI thread
 # is busy filling tables (no QTimer can fire then). Throttled to ~30 fps and
@@ -1071,10 +317,12 @@ def _trim_to_arity(fn):
     return sum(1 for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)) - 1
 
 
-def busy_section(reason, writer=True):
+def busy_section(reason, writer=True, writes_case=False):
     """`writer=False` marks a read-only section (filling GUI tables from data a
     parse already wrote, a badge count): it makes the app busy but lets
-    read-only views open alongside it (busy_guard.is_writing)."""
+    read-only views open alongside it (busy_guard.is_writing). `writes_case=True`
+    marks a section that writes the evidence databases (a parse, an import):
+    no reader opens one immutable meanwhile (busy_guard.is_writing_case)."""
     def deco(fn):
         limit = _trim_to_arity(fn)
 
@@ -1082,7 +330,7 @@ def busy_section(reason, writer=True):
         def wrapper(self, *args, **kwargs):
             if limit is not None:
                 args = args[:max(0, limit)]
-            with busy_guard.busy(reason, writer=writer):
+            with busy_guard.busy(reason, writer=writer, writes_case=writes_case):
                 return fn(self, *args, **kwargs)
         return wrapper
     return deco
@@ -1203,6 +451,20 @@ AI_AGENT_TABS = [
     ("ai_agent_file_versions", "File Versions", "saved_at DESC"),
     ("ai_agent_processes", "Processes", "started_at DESC"),
     ("ai_agent_settings", "Settings", "agent, scope, setting"),
+    ("ai_agent_memory", "Memory", "user_name, path, version"),
+    ("ai_agent_automations", "Automations", "kind, name"),
+]
+
+# (db_table_name, display_label, order) for the Processes tab
+# (Artifacts_Collectors/Process_Claw.py -> processes.db, live only). The
+# widget of each is Processes_<x>_table, <x> the table name without its
+# "process_" prefix (utils/table_sources.py).
+PROCESS_DB = "processes.db"
+PROCESS_TABS = [
+    ("processes", "Processes", "process_create_time DESC"),
+    ("process_modules", "Modules", "pid, module_path"),
+    ("process_connections", "Connections", "pid, protocol, local_port"),
+    ("process_snapshots", "Snapshots", "taken_at DESC"),
 ]
 
 # ============================================================================
@@ -1653,6 +915,13 @@ TABLE_COLUMNS = {
         # though somebody browsed there.
         ("node_slot", "Node Slot"),
         ("bag_views", "View Kind"),
+        # bag_last_written is the Bags\<node_slot> key's own write time = when
+        # this folder's Explorer view was configured (displayed). Unlike
+        # last_written below it is a precise, distinct key - not a back-fill
+        # estimate of the item's own key - so it is shown. archive_format flags
+        # an archive browsed as a folder (zip + the 2023 libarchive formats).
+        ("bag_last_written", "View Configured"),
+        ("archive_format", "Archive"),
         # last_written / time_basis are deliberately not shown. They are the
         # back-fill's estimate of the key's write time. Unlike OpenSaveMRU,
         # this table CAN be reached by that pass - registry_path really does
@@ -1677,6 +946,43 @@ TABLE_COLUMNS = {
         ("profile_unload_time", "Profile Unload Time"),
     ],
 }
+
+
+class _PlaceholderInputDialog(QInputDialog):
+    """QInputDialog.getText with a placeholder in place of default text.
+
+    The new-case prompt had the default text "New_Case". Typing replaced it,
+    because Qt selects it, but clicking into the field first and then typing
+    gave "New_CaseMyCase". A placeholder is shown greyed and is never part of
+    the name; OK stays disabled until a name is typed."""
+
+    def _update_ok(self, *_args):
+        buttons = self.findChild(QtWidgets.QDialogButtonBox)
+        ok_button = buttons.button(QtWidgets.QDialogButtonBox.Ok) if buttons else None
+        if ok_button is not None:
+            ok_button.setEnabled(bool(self.textValue().strip()))
+
+    def showEvent(self, event):
+        # QInputDialog enables OK as it shows; a blank name cannot be accepted.
+        super().showEvent(event)
+        self._update_ok()
+
+    @classmethod
+    def getText(cls, parent, title, label, placeholder=""):
+        dialog = cls(parent)
+        dialog.setWindowTitle(title)
+        dialog.setLabelText(label)
+        dialog.setInputMode(QInputDialog.TextInput)
+        dialog.setTextEchoMode(QLineEdit.Normal)
+        dialog.setTextValue("")
+        edit = dialog.findChild(QLineEdit)
+        if edit is not None:
+            edit.setPlaceholderText(placeholder)
+        dialog.textValueChanged.connect(dialog._update_ok)
+        ok = dialog.exec_() == QtWidgets.QDialog.Accepted
+        text = dialog.textValue()
+        dialog.deleteLater()
+        return text, ok
 
 
 class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just a plain object
@@ -1814,7 +1120,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Network Lists data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM Network_list")
             rows = cursor.fetchall()
@@ -1839,7 +1145,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Computer Name data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM computer_Name")
             rows = cursor.fetchall()
@@ -1864,7 +1170,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Timezone data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM time_zone")
             rows = cursor.fetchall()
@@ -1889,7 +1195,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Network Interfaces data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM network_interfaces")
             rows = cursor.fetchall()
@@ -1903,7 +1209,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Machine Run data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM machine_run")
             rows = cursor.fetchall()
@@ -1928,7 +1234,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Machine Run Once data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM machine_run_once")
             rows = cursor.fetchall()
@@ -1953,7 +1259,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load User Run data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM user_run")
             rows = cursor.fetchall()
@@ -1978,7 +1284,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load User Run Once data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM user_run_once")
             rows = cursor.fetchall()
@@ -2003,7 +1309,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Windows Last Update data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM Windows_lastupdate")
             rows = cursor.fetchall()
@@ -2028,7 +1334,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Windows Last Update subkey info from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM Windows_lastupdate_subkeys")
             rows = cursor.fetchall()
@@ -2053,7 +1359,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Shutdown info from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM shutdown_information")
             rows = cursor.fetchall()
@@ -2078,7 +1384,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Recent Documents data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM RecentDocs")
             rows = cursor.fetchall()
@@ -2093,7 +1399,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Open Save MRU data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM OpenSaveMRU")
             rows = cursor.fetchall()
@@ -2107,7 +1413,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Last Save MRU data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM LastSaveMRU")
             rows = cursor.fetchall()
@@ -2132,7 +1438,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Typed Paths data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM TypedPaths")
             rows = cursor.fetchall()
@@ -2157,7 +1463,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load BAM (Background Activity Moderator) data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM BAM")
             rows = cursor.fetchall()
@@ -2182,7 +1488,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load DAM (Desktop Activity Moderator) data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM DAM")
             rows = cursor.fetchall()
@@ -2211,7 +1517,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Build query based on filter
@@ -2245,7 +1551,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load Shellbags data from registry database with enhanced formatting"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # SELECT *, not a column list. Naming the columns here meant a case
@@ -2283,7 +1589,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load RunMRU data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT command, mru_position, access_date FROM RunMRU ORDER BY mru_position")
             rows = cursor.fetchall()
@@ -2316,7 +1622,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load MUICache data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT app_path, app_name, file_extension FROM MUICache ORDER BY app_name")
             rows = cursor.fetchall()
@@ -2349,7 +1655,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         """Load WordWheelQuery data from registry database"""
         try:
             db_path = self.get_registry_db_path()
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT search_term, search_type, mru_position, access_date FROM WordWheelQuery ORDER BY mru_position")
             rows = cursor.fetchall()
@@ -2390,7 +1696,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 print(f"[LNK/AJL] Please run LNK analysis first to create the database")
                 return
             
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Check if LNK_Files table exists
@@ -2526,7 +1832,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 print(f"[CJL] Please run LNK analysis first to create the database")
                 return
             
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Check if Custom_JumpLists table exists
@@ -2967,7 +2273,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 print(f"[UserProfiles] Database not found at {db_path}")
                 return
 
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Check if UserProfiles table exists
@@ -3226,6 +2532,26 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.verticalLayout_mft_integrity.addWidget(self.MFT_integrity_findings_table)
         self.MFT_subtab_widget.addTab(self.MFT_integrity_findings_tab, "Integrity Findings")
 
+        # File owners (ntfs_secure_owners): the volume's $Secure, one row per
+        # security_id with its owner SID - mft_standard_info.security_id
+        # names the row each file record uses.
+        self.MFT_secure_owners_tab = QtWidgets.QWidget()
+        self.MFT_secure_owners_tab.setObjectName("MFT_secure_owners_tab")
+        self.verticalLayout_mft_secure_owners = QtWidgets.QVBoxLayout(self.MFT_secure_owners_tab)
+
+        self.MFT_secure_owners_table = QtWidgets.QTableWidget(self.MFT_secure_owners_tab)
+        self.MFT_secure_owners_table.setObjectName("MFT_secure_owners_table")
+        self.MFT_secure_owners_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.MFT_secure_owners_table.setAlternatingRowColors(True)
+        self.MFT_secure_owners_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.MFT_secure_owners_table.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.MFT_secure_owners_table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.MFT_secure_owners_table.setSortingEnabled(True)
+        self.apply_table_styles(self.MFT_secure_owners_table)
+
+        self.verticalLayout_mft_secure_owners.addWidget(self.MFT_secure_owners_table)
+        self.MFT_subtab_widget.addTab(self.MFT_secure_owners_tab, "File Owners")
+
         self.verticalLayout_mft.addWidget(self.MFT_subtab_widget)
         self.MFT_USN_tab_widget.addTab(self.MFT_tab, "MFT")
         
@@ -3373,6 +2699,38 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             short_name = table_name.replace("ai_agent_", "", 1)
             setattr(self, f"AIAgents_{short_name}_table", table_widget)
 
+    def create_process_table_tabs(self):
+        """One sub-tab per process snapshot table (PROCESS_TABS), built like the
+        AI agent tabs: a placeholder QTableWidget swapped for a
+        VirtualTableWidget on load."""
+        self.process_table_widgets = {}
+        self.process_tab_pages = {}
+        self.process_tab_layouts = {}
+        self.process_tab_overlays = {}
+
+        for table_name, tab_label, _order in PROCESS_TABS:
+            page = QtWidgets.QWidget()
+            page.setObjectName(f"process_page_{table_name}")
+
+            layout = QtWidgets.QVBoxLayout(page)
+            layout.setObjectName(f"process_layout_{table_name}")
+
+            table_widget = QtWidgets.QTableWidget(page)
+            table_widget.setObjectName(f"process_tbl_{table_name}")
+            table_widget.setMinimumSize(QtCore.QSize(2, 2))
+            self.setup_standard_table(table_widget, 8, False, 300, 190)
+
+            layout.addWidget(table_widget)
+            self.Processes_tab_widget.addTab(page, tab_label)
+
+            self.process_table_widgets[table_name] = table_widget
+            self.process_tab_pages[table_name] = page
+            self.process_tab_layouts[table_name] = layout
+            # Named attribute (Processes_processes_table, Processes_modules_table
+            # ...): the "Why empty?" button resolves tables by name.
+            short_name = table_name.replace("process_", "", 1)
+            setattr(self, f"Processes_{short_name}_table", table_widget)
+
 
     def _ai_versions_toolbar(self, page):
         """The File Versions tab's buttons: save the selected saved copies into
@@ -3483,14 +2841,20 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             except Exception as e:
                 raise Exception(f"Failed to load case configuration: {str(e)}")
                 
-            # Check if database exists
+            # No amcache.db is normal - Amcache was not parsed for this case.
+            # It was an ERROR with a full traceback and a printed
+            # "[Amcache Error]"; it is one INFO line, and the tab stays empty.
             if not os.path.exists(db_path):
-                raise FileNotFoundError(f"Database not found at: {db_path}. Please run Amcache analysis first to create the database")
+                import logging as _logging
+                _logging.getLogger("crow_eye.main").info(
+                    "Amcache tab: no amcache.db in this case yet (%s); "
+                    "run Amcache analysis to create it", db_path)
+                return {}
             # for the paged tables, opened on the GUI thread once this returns
             self._amcache_db_path = db_path
             
             # Connect to database
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Get all tables in the Amcache database
@@ -3764,6 +3128,9 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 ('ntfs_integrity_findings', 'MFT_integrity_findings_table',
                  'verticalLayout_mft_integrity', 'MFT_integrity_findings_tab',
                  'MFT_integrity_findings_loading_overlay', 'NTFS integrity findings', None),
+                ('ntfs_secure_owners', 'MFT_secure_owners_table',
+                 'verticalLayout_mft_secure_owners', 'MFT_secure_owners_tab',
+                 'MFT_secure_owners_loading_overlay', 'file owners', None),
             ]
             for table, attr, layout_attr, tab_attr, overlay_attr, what, order in specs:
                 if table not in present:
@@ -4345,7 +3712,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             table_widget.setRowCount(0)
             
             # Connect to database
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Schema validation - check if table exists
@@ -4530,7 +3897,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     return None
                 
                 # Connect to database
-                conn = sqlite3.connect(db_path)
+                conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
                 cursor = conn.cursor()
                 
                 # Check if shimcache_entries table exists
@@ -5192,7 +4559,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
 
             mappings = {}
             try:
-                conn = sqlite3.connect(f"file:{intel_db}?mode=ro", uri=True, timeout=5.0)
+                conn = sqlite3.connect(evidence_db.file_uri(str(intel_db)) + "?mode=ro", uri=True, timeout=5.0)
                 cursor = conn.cursor()
                 if exclude_source:
                     cursor.execute(
@@ -5702,7 +5069,8 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         # dashboard (what the agents ran and changed, beside Windows' record).
         AIAGENTS_VIZ_TABLES = {"AIAgents_sessions_table", "AIAgents_steps_table",
                                "AIAgents_file_versions_table", "AIAgents_processes_table",
-                               "AIAgents_settings_table"}
+                               "AIAgents_settings_table", "AIAgents_memory_table",
+                               "AIAgents_automations_table"}
 
         placed, skipped = 0, []
         for attr in list(ANATOMY_LINKS) + [t for t in SHELLITEMS_VIZ_TABLES
@@ -6201,15 +5569,43 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         machine Crow-Eye runs on first, and appends them - in an offline or
         image case that would put the examiner's own disk into the evidence.
         The databases already parsed are correlated as they are; the live
-        machine is parsed only for a live case that has neither.
+        machine is parsed only for a live case that has neither - or, once, for
+        a live case whose MFT was parsed before File Owners existed (no
+        ntfs_secure_owners rows): only the MFT is read again, the investigator
+        is told so in words, and an offline or image case is never parsed.
+        Only a case its custody ledger records as collected on this computer
+        (utils.custody.collected_on_this_computer) takes this computer's MFT;
+        any other is told why in words (add_file_owners refuses it too). An
+        attempt whose parse ran and wrote no owners is not repeated until
+        elevation or the Crow-Eye version changes (a failed parse is retried).
+        Either way the rows the case holds are correlated.
         """
         try:
             from utils.parse_status import ParseStatusStore
-            foreign = bool(ParseStatusStore(case_root).modes() & {"offline", "image"})
+            modes = ParseStatusStore(case_root).modes()
         except Exception:
-            foreign = False
+            modes = set()
+        foreign = bool(modes & {"offline", "image"})
         mft_ok, usn_ok = correlator.databases_have_data()
         if mft_ok and usn_ok:
+            # Only a case KNOWN to be live (a live parse run, no offline or
+            # image run) takes this computer's MFT; a case of unknown origin
+            # keeps its rows as they are.
+            has_owners = getattr(correlator, "has_file_owners", None)
+            add_owners = getattr(correlator, "add_file_owners", None)
+            if "live" in modes and not foreign and callable(has_owners) \
+                    and callable(add_owners) and not has_owners():
+                # This computer's MFT belongs only in a case collected on
+                # this computer (the custody ledger's live runs say where).
+                try:
+                    from utils import custody as _custody
+                    here = _custody.collected_on_this_computer(case_root)
+                except Exception:
+                    here = False
+                if here:
+                    add_owners()
+                else:
+                    Ui_Crow_Eye._tell_file_owners_refused(correlator)
             correlator.correlate_existing()
             correlator.generate_forensic_report()
         elif foreign:
@@ -6219,6 +5615,31 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 "(Offline Importer or image parsing) - they are correlated automatically.")
         else:
             correlator.run_correlation_for_case()
+
+    @staticmethod
+    def _tell_file_owners_refused(correlator):
+        """Say in words why File Owners were not added to a case collected on
+        another computer (or on one it does not record)."""
+        refusal = getattr(correlator, "file_owners_refusal", None)
+        try:
+            text = refusal() if callable(refusal) else None
+        except Exception:
+            text = None
+        text = (text or "File owners were not added: this case is not recorded as collected "
+                        "on this computer, so this computer's MFT is not read into it.")
+        text += " The MFT and USN rows the case holds are correlated as they are."
+        status = "File owners not added: the case was not collected here"
+        notify = getattr(correlator, "_notify", None)
+        callback = getattr(correlator, "status_callback", None)
+        try:
+            if callable(notify):
+                notify(status=status, log=text)
+            elif callable(callback):
+                callback(status=status, log=text)
+            else:
+                print("[MFT/USN] " + text)
+        except Exception:
+            print("[MFT/USN] " + text)
 
     def show_recovered_files(self):
         """Case -> Recovered & Collected Files: every acquisition, collection, recovery and
@@ -6299,10 +5720,19 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         # opens ready with the case the way User Behavior and Eye do, with
         # progress on its button meanwhile. Scheduled whether or not a parse
         # report is pending; it never blocks case-open.
+        # A window without the warm-up (or one that fails) still shows its
+        # report: the queued call is guarded, since an exception raised in the
+        # event loop would land outside every handler here.
         try:
             _warm_root = case_root or self._parse_status_case_root()
-            if _warm_root:
-                QtCore.QTimer.singleShot(0, lambda r=_warm_root: self._warm_up_correlation(r))
+            _warm = getattr(self, '_warm_up_correlation', None)
+            if _warm_root and callable(_warm):
+                def _warm_up(r=_warm_root, warm=_warm):
+                    try:
+                        warm(r)
+                    except Exception as e:
+                        print("[Correlation] warm-up failed: %s" % e)
+                QtCore.QTimer.singleShot(0, _warm_up)
         except Exception as _warm_err:
             print("[Correlation] warm-up not scheduled: %s" % _warm_err)
         if not case_root:
@@ -6376,16 +5806,46 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         Returns a context manager; the original text and enabled-state are put
         back when the block exits, even on an exception, and a button that has
         been deleted is ignored. So every launch button can show it is working.
+        A label wider than the button has its font stepped down to fit (the
+        small icon buttons cannot hold a long word at the normal size).
         """
         import contextlib
+        from PyQt5 import QtGui
 
         @contextlib.contextmanager
         def _ctx():
-            prev, ok = None, button is not None
+            prev, prev_font, prev_icon, ok = None, None, None, button is not None
             if ok:
                 try:
                     prev = button.text()
+                    prev_font = QtGui.QFont(button.font())
+                    # Hide the icon while the label shows: an icon button (the
+                    # 42x42 Settings gear) has no room for both a 24px icon and
+                    # the text, so the text clipped. Cleared here, restored after.
+                    prev_icon = button.icon()
+                    if prev_icon is not None and not prev_icon.isNull():
+                        button.setIcon(QtGui.QIcon())
                     button.setText(label)
+                    # Shrink the label's font so it fits the button. The small
+                    # 42x42 icon buttons (Settings) cannot hold "Loading..." at
+                    # the normal size, so the text used to clip; measure and step
+                    # the point size down (to a readable floor) until it fits.
+                    try:
+                        avail = button.width() - 8
+                        if avail > 10:
+                            f = QtGui.QFont(button.font())
+                            pt = f.pointSizeF() if f.pointSizeF() > 0 else float(f.pointSize() or 9)
+                            def _too_wide(font):
+                                fm = QtGui.QFontMetrics(font)
+                                adv = getattr(fm, "horizontalAdvance", fm.width)
+                                return adv(label) > avail
+                            while pt > 5.5 and _too_wide(f):
+                                pt -= 0.5
+                                f.setPointSizeF(pt)
+                            if f.pointSizeF() != (prev_font.pointSizeF() or -1):
+                                button.setFont(f)
+                    except Exception:
+                        pass
                     button.setEnabled(False)
                     QtWidgets.QApplication.processEvents(
                         QtCore.QEventLoop.ExcludeUserInputEvents, 30)
@@ -6397,6 +5857,10 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 if ok:
                     try:
                         button.setText(prev if prev is not None else label)
+                        if prev_font is not None:
+                            button.setFont(prev_font)
+                        if prev_icon is not None and not prev_icon.isNull():
+                            button.setIcon(prev_icon)
                         button.setEnabled(True)
                     except RuntimeError:
                         pass
@@ -6566,7 +6030,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         QtCore.QTimer.singleShot(0, QtWidgets.QApplication.quit)
         return True
 
-    @busy_section("Parsing and loading an artifact")
+    @busy_section("Parsing and loading an artifact", writes_case=True)
     def _begin_single_custody(self, artifact, label, partition, mode):
         """Open the custody record for a single-artifact parse (or None)."""
         case_root = self._parse_status_case_root()
@@ -7239,8 +6703,13 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 except Exception as e:
                     print(f"Error in restore_scroll: {str(e)}")
                 finally:
-                    table.setUpdatesEnabled(was_updates_enabled)
-            
+                    try:
+                        table.setUpdatesEnabled(was_updates_enabled)
+                    except RuntimeError:
+                        # the table was deleted before the timer fired: an
+                        # exception out of a timer slot ends the process
+                        pass
+
             QtCore.QTimer.singleShot(50, restore_scroll)
             
         except Exception as e:
@@ -7468,7 +6937,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 raise FileNotFoundError(f"Prefetch database not found at: {db_path}")
             
             # Connect to database
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Check if table exists
@@ -7770,6 +7239,17 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         (t, "Amcache_%s_table" % t) for t in
         ("InventoryApplicationFile", "AmcacheCarvedKeys", "AmcacheCarvedValues"))
 
+    # The times a paged tab's time-window search keeps a row by, per ROW: the
+    # first of them the row holds (NULL and '' are absent), among those the
+    # tab shows. A ShellBags row without View Configured (a folder whose Bags
+    # key holds no view settings) is kept by its Modified, then Created,
+    # then Accessed time; its hidden last_written never counts. Tables not
+    # listed filter on their key's write time.
+    PAGED_TIME_FILTER_COLUMNS = {
+        "Shellbags": ("bag_last_written", "modified_date", "created_date",
+                      "accessed_date"),
+    }
+
     def _registry_labels(self, db_table, columns):
         labels = nice_column_headers(columns, db_table)
         return [PARSE_TIME_LABEL if is_parse_time_column(c, db_table) else l
@@ -7808,7 +7288,20 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     if isinstance(current, VirtualTableWidget):
                         current.clear_data()
                     continue
-                columns = loader.get_columns(db_table)
+                db_columns = loader.get_columns(db_table)
+                # A tab TABLE_COLUMNS declares shows those columns, under those
+                # labels, as the cell-by-cell fill did: ShellBags reads "View
+                # Configured" and "Archive", and keeps last_written/time_basis
+                # (the back-fill's upper-bound estimate) and an old case's
+                # leftover columns off screen. A column the case predates is
+                # left out rather than queried.
+                declared = TABLE_COLUMNS.get(db_table)
+                if declared:
+                    columns = [c for c, _ in declared if c in db_columns]
+                    declared_labels = dict(declared)
+                else:
+                    columns = db_columns
+                    declared_labels = None
                 if isinstance(current, VirtualTableWidget):
                     vt = current
                     vt.data_loader = loader
@@ -7832,10 +7325,21 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     setattr(self, attr, vt)
                     vt.searchable = True
                     vt.enable_header_sort("rowid ASC")
-                vt.time_column = next((c for c in ("key_last_write", "last_written")
-                                       if c in columns), None)
-                vt.setHorizontalHeaderLabels(
-                    labels(db_table, columns) if labels else list(columns))
+                # The search's time filter keeps rows by a time the tab shows,
+                # so a row is never kept or dropped on a column the analyst
+                # cannot see. ShellBags hides last_written (the back-fill's
+                # upper-bound estimate) and keeps each row by its first shown
+                # record time, View Configured first (PAGED_TIME_FILTER_COLUMNS).
+                per_row = [c for c in self.PAGED_TIME_FILTER_COLUMNS.get(db_table, ())
+                           if c in columns]
+                vt.time_columns = tuple(per_row)
+                vt.time_column = per_row[0] if per_row else next(
+                    (c for c in ("key_last_write", "last_written") if c in columns), None)
+                if declared_labels is not None:
+                    vt.setHorizontalHeaderLabels([declared_labels[c] for c in columns])
+                else:
+                    vt.setHorizontalHeaderLabels(
+                        labels(db_table, columns) if labels else list(columns))
                 self._open_counting_in_background(vt)
                 vt.fit_columns()
                 keep_alive()
@@ -7907,7 +7411,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 "local_groups", "lsa_policy", "audit_policy", "lsa_secrets", "cached_domain_logons"
             ]
             
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
             available_tables = [table[0] for table in cursor.fetchall()]
@@ -8283,6 +7787,9 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.highlight_timer.setInterval(50) # Process queue every 50ms
         self.highlight_timer.timeout.connect(self.process_highlight_queue)
         self.highlight_timer.start()
+        # no Qt parent: stopped before Python shuts down (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        stop_on_quit(self.highlight_timer)
         self.is_processing_highlight = False
         # Initialize loading overlay
         self.loading_overlay = QtWidgets.QWidget(self.main_window)
@@ -8971,7 +8478,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.verticalLayout_33 = QtWidgets.QVBoxLayout(self.SystemServices)
         self.verticalLayout_33.setObjectName("verticalLayout_33")
         self.SystemServices_table = QtWidgets.QTableWidget(self.SystemServices)
-        self.setup_standard_table(self.SystemServices_table, 9, False, 300, 190)
+        self.setup_standard_table(self.SystemServices_table, 10, False, 300, 190)
         self.SystemServices_table.setObjectName("SystemServices_table")
         self.verticalLayout_33.addWidget(self.SystemServices_table)
         self.Registry_widget.addTab(self.SystemServices, "")
@@ -8982,7 +8489,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.verticalLayout_ScheduledTasks = QtWidgets.QVBoxLayout(self.ScheduledTasks_tab)
         self.verticalLayout_ScheduledTasks.setObjectName("verticalLayout_ScheduledTasks")
         self.ScheduledTasks_table = QtWidgets.QTableWidget(self.ScheduledTasks_tab)
-        self.setup_standard_table(self.ScheduledTasks_table, 12, False, 300, 190)
+        self.setup_standard_table(self.ScheduledTasks_table, 14, False, 300, 190)
         self.ScheduledTasks_table.setObjectName("ScheduledTasks_table")
         self.verticalLayout_ScheduledTasks.addWidget(self.ScheduledTasks_table)
         self.Registry_widget.addTab(self.ScheduledTasks_tab, "")
@@ -9658,7 +9165,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.verticalLayout_AppPermissions = QtWidgets.QVBoxLayout(self.AppPermissions_tab)
         self.verticalLayout_AppPermissions.setObjectName("verticalLayout_AppPermissions")
         self.AppPermissions_table = QtWidgets.QTableWidget(self.AppPermissions_tab)
-        self.setup_standard_table(self.AppPermissions_table, 10, False, 300, 190)
+        self.setup_standard_table(self.AppPermissions_table, 11, False, 300, 190)
         self.AppPermissions_table.setObjectName("AppPermissions_table")
         self.verticalLayout_AppPermissions.addWidget(self.AppPermissions_table)
         self.Registry_widget.addTab(self.AppPermissions_tab, "")
@@ -10462,6 +9969,19 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         self.create_ai_agent_table_tabs()
         self.verticalLayout_ai_agents_main.addWidget(self.AIAgents_tab_widget)
         self.main_tab.addTab(self.AIAgents_main_tab, "")
+
+        # Processes main tab (processes.db, a live snapshot): Processes,
+        # Modules, Connections and Snapshots.
+        self.Processes_main_tab = QtWidgets.QWidget()
+        self.Processes_main_tab.setObjectName("Processes_main_tab")
+        self.verticalLayout_processes_main = QtWidgets.QVBoxLayout(self.Processes_main_tab)
+        self.verticalLayout_processes_main.setObjectName("verticalLayout_processes_main")
+        self.Processes_tab_widget = QtWidgets.QTabWidget(self.Processes_main_tab)
+        self.Processes_tab_widget.setObjectName("Processes_tab_widget")
+        self.Processes_tab_widget.setStyleSheet(CrowEyeStyles.UNIFIED_TAB_STYLE)
+        self.create_process_table_tabs()
+        self.verticalLayout_processes_main.addWidget(self.Processes_tab_widget)
+        self.main_tab.addTab(self.Processes_main_tab, "")
 
         self.verticalLayout.addWidget(self.main_tab)
         self.horizontalLayout_2.addWidget(self.info_frame)
@@ -11356,8 +10876,8 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 _translate("Crow_Eye", "App Permissions")
             )
         if hasattr(self, 'AppPermissions_table'):
-            self.AppPermissions_table.setColumnCount(10)
-            headers = ["Capability", "App", "Packaged", "Permission", "Last Used Start", "Last Used Stop", "Key Path", "Last Written", "Time Basis", "Parsed At"]
+            self.AppPermissions_table.setColumnCount(11)
+            headers = ["Capability", "App", "User", "Packaged", "Permission", "Last Used Start", "Last Used Stop", "Key Path", "Last Written", "Time Basis", "Parsed At"]
             for i, header in enumerate(headers):
                 item = QtWidgets.QTableWidgetItem()
                 self.AppPermissions_table.setHorizontalHeaderItem(i, item)
@@ -11493,7 +11013,8 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             self.ScheduledTasks_table.setHorizontalHeaderLabels([
                 "Task Path", "GUID", "Command", "Arguments", "Working Dir",
                 "Run Context", "Triggers", "Registered", "Last Run",
-                "Last Completed", "Last Result", "Parsed At"
+                "Last Completed", "Last Result", "Parsed At",
+                "Handler CLSID", "Handler Path"
             ])
         if hasattr(self, 'AutoStartPrograms_table'):
             # Four labels for ten columns, and "Parsed At" sat where key_path
@@ -11513,7 +11034,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             headers = [
                 "Service Name", "Display Name", "Description",
                 "Image Path", "Start type", "Service Type",
-                "Error Control", "Status", "Parsed At"
+                "Error Control", "Status", "Parsed At", "Service DLL"
             ]
             self.SystemServices_table.setColumnCount(len(headers))
             for i, header in enumerate(headers):
@@ -11711,7 +11232,13 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 _translate("Crow_Eye", "AI Agents")
             )
 
-        
+        if hasattr(self, 'Processes_main_tab') and hasattr(self, 'main_tab'):
+            self.main_tab.setTabText(
+                self.main_tab.indexOf(self.Processes_main_tab),
+                _translate("Crow_Eye", "Processes")
+            )
+
+
         # Set tab text for SRUM sub-tabs
         if hasattr(self, 'SRUM_tab_widget'):
             if hasattr(self, 'SRUM_app_usage_tab'):
@@ -12663,10 +12190,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         Returns None if the splash cannot be built (never raises).
         """
         try:
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            logo_path = os.path.join(
-                base_dir, "GUI Resources", "the Eye AI agent transparent.png"
-            )
+            logo_path = get_resource_path("GUI Resources", "the Eye AI agent transparent.png")
             return _EyeInstantSplash(logo_path=logo_path, parent=self.main_window)
         except Exception as e:
             print(f"[Eye AI] Instant splash unavailable: {e}")
@@ -12674,12 +12198,11 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
 
     def get_app_config_dir(self):
         """Get the configuration and default case directories"""
-        app_dir = os.path.dirname(os.path.abspath(__file__))
-        config_dir = os.path.join(app_dir, 'config')
+        config_dir = get_data_path('config')
         os.makedirs(config_dir, exist_ok=True)
-        # Use user's Documents\CrowEye as default cases root if available, fallback to current directory
+        # Use user's Documents\CrowEye as default cases root if available, fallback to writable data dir
         user_docs = os.path.join(os.path.expanduser('~'), 'Documents', 'CrowEye')
-        default_dir = user_docs if os.path.isdir(os.path.dirname(user_docs)) else os.path.dirname(os.path.abspath(__file__))
+        default_dir = user_docs if os.path.isdir(os.path.dirname(user_docs)) else get_data_path()
         os.makedirs(default_dir, exist_ok=True)
         return config_dir, default_dir
 
@@ -12770,6 +12293,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     'srum': os.path.join(artifacts_dir, 'srum_data.db'),
                     'browser': os.path.join(artifacts_dir, 'browser_analysis.db'),
                     'ai_agents': os.path.join(artifacts_dir, 'ai_agents.db'),
+                    'processes': os.path.join(artifacts_dir, 'processes.db'),
                     'mft': os.path.join(artifacts_dir, 'mft_claw_analysis.db'),
                     'usn': os.path.join(artifacts_dir, 'USN_journal.db'),
                     'mft_usn_correlated': os.path.join(artifacts_dir, 'mft_usn_correlated_analysis.db')
@@ -12863,6 +12387,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     'srum': os.path.join(self.case_paths['artifacts_dir'], 'srum_data.db'),
                     'browser': os.path.join(self.case_paths['artifacts_dir'], 'browser_analysis.db'),
                     'ai_agents': os.path.join(self.case_paths['artifacts_dir'], 'ai_agents.db'),
+                    'processes': os.path.join(self.case_paths['artifacts_dir'], 'processes.db'),
                     'mft': os.path.join(self.case_paths['artifacts_dir'], 'mft_claw_analysis.db'),
                     'usn': os.path.join(self.case_paths['artifacts_dir'], 'USN_journal.db'),
                     'mft_usn_correlated': os.path.join(self.case_paths['artifacts_dir'], 'mft_usn_correlated_analysis.db')
@@ -13360,13 +12885,13 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 self.Creat_case.setEnabled(True)
                 return None
                 
-            # Get case directory name
-            dir_name, ok = QInputDialog.getText(
+            # Get case directory name. A placeholder, not default text: with
+            # "New_Case" in the field, clicking into it and typing appended.
+            dir_name, ok = _PlaceholderInputDialog.getText(
                 self.main_window,
-                "Case Directory Name", 
+                "Case Directory Name",
                 "Enter name for new case:",
-                QLineEdit.Normal,
-                "New_Case"
+                placeholder="New_Case"
             )
             
             if not ok or not dir_name.strip():
@@ -13398,7 +12923,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 return None
 
             # Create live_acquisition directory directly (not using CaseConfigurationManager)
-            # CaseConfigurationManager uses relative "cases" directory, but user can create cases anywhere
+            # CaseConfigurationManager keeps its own per-user configs/cases, but user can create cases anywhere
             live_acquisition_path = os.path.join(case_root, "live_acquisition")
             os.makedirs(live_acquisition_path, exist_ok=True)
             print(f"[Create Case] Created live_acquisition directory: {live_acquisition_path}")
@@ -13422,6 +12947,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     'srum': os.path.join(artifacts_dir, 'srum_data.db'),
                     'browser': os.path.join(artifacts_dir, 'browser_analysis.db'),
                     'ai_agents': os.path.join(artifacts_dir, 'ai_agents.db'),
+                    'processes': os.path.join(artifacts_dir, 'processes.db'),
                     'mft': os.path.join(artifacts_dir, 'mft_claw_analysis.db'),
                     'usn': os.path.join(artifacts_dir, 'USN_journal.db'),
                     'mft_usn_correlated': os.path.join(artifacts_dir, 'mft_usn_correlated_analysis.db')
@@ -13452,6 +12978,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     'srum': os.path.join(self.case_paths['artifacts_dir'], 'srum_data.db'),
                     'browser': os.path.join(self.case_paths['artifacts_dir'], 'browser_analysis.db'),
                     'ai_agents': os.path.join(self.case_paths['artifacts_dir'], 'ai_agents.db'),
+                    'processes': os.path.join(self.case_paths['artifacts_dir'], 'processes.db'),
                     'mft': os.path.join(self.case_paths['artifacts_dir'], 'mft_claw_analysis.db'),
                     'usn': os.path.join(self.case_paths['artifacts_dir'], 'USN_journal.db'),
                     'mft_usn_correlated': os.path.join(self.case_paths['artifacts_dir'], 'mft_usn_correlated_analysis.db')
@@ -13614,7 +13141,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             
             # Show settings dialog
             if hasattr(self, 'case_history_manager') and self.case_history_manager:
-                with self._button_loading(getattr(self, 'settings_button', None), "Loading..."):
+                with self._button_loading(getattr(self, 'settings_button', None), "..."):
                     show_settings_dialog(
                         self.case_history_manager,
                         current_case_path,
@@ -14197,7 +13724,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             )
 
     @gated("Parse Offline Artifacts", kind="work")
-    @busy_section("Parsing offline artifacts")
+    @busy_section("Parsing offline artifacts", writes_case=True)
     def on_parse_offline_artifacts(self):
         """
         Handle Parse Offline Artifacts button click.
@@ -14647,6 +14174,9 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     ],
                     'AIAgents': [
                         ('AI Agent Data', self.load_ai_agent_data)
+                    ],
+                    'Processes': [
+                        ('Process Snapshot', self.load_process_data)
                     ]
                 }
                 
@@ -14721,7 +14251,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             )
 
     @gated("MFT/USN correlation", kind="work")
-    @busy_section("Correlating MFT and USN data")
+    @busy_section("Correlating MFT and USN data", writes_case=True)
     def run_mft_usn_correlation(self):
         """Run MFT and USN correlation analysis with loading screen and switch to MFT/USN tab"""
         
@@ -14738,7 +14268,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 import sys
                 import os
                 # Add the MFT and USN journal directory to Python path
-                mft_usn_path = os.path.join(os.path.dirname(__file__), 'Artifacts_Collectors', 'MFT and USN journal')
+                mft_usn_path = get_resource_path('Artifacts_Collectors', 'MFT and USN journal')
                 if mft_usn_path not in sys.path:
                     sys.path.insert(0, mft_usn_path)
                 from mft_usn_correlator import MFTUSNCorrelator
@@ -14988,7 +14518,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             import sys
             import os
             # Add the MFT and USN journal directory to Python path
-            mft_usn_path = os.path.join(os.path.dirname(__file__), 'Artifacts_Collectors', 'MFT and USN journal')
+            mft_usn_path = get_resource_path('Artifacts_Collectors', 'MFT and USN journal')
             if mft_usn_path not in sys.path:
                 sys.path.insert(0, mft_usn_path)
             from MFT_Claw import main as mft_claw_main
@@ -15030,7 +14560,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             import sys
             import os
             # Add the MFT and USN journal directory to Python path
-            mft_usn_path = os.path.join(os.path.dirname(__file__), 'Artifacts_Collectors', 'MFT and USN journal')
+            mft_usn_path = get_resource_path('Artifacts_Collectors', 'MFT and USN journal')
             if mft_usn_path not in sys.path:
                 sys.path.insert(0, mft_usn_path)
             from USN_Claw import main as usn_claw_main
@@ -15078,7 +14608,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             import sys
             import os
             # Add the MFT and USN journal directory to Python path
-            mft_usn_path = os.path.join(os.path.dirname(__file__), 'Artifacts_Collectors', 'MFT and USN journal')
+            mft_usn_path = get_resource_path('Artifacts_Collectors', 'MFT and USN journal')
             if mft_usn_path not in sys.path:
                 sys.path.insert(0, mft_usn_path)
             from mft_usn_correlator import MFTUSNCorrelator
@@ -15224,7 +14754,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 print(f"[RecycleBin] Please run RecycleBin analysis first to create the database")
                 return
             
-            conn = sqlite3.connect(db_path)
+            conn = evidence_db.connect(db_path)   # read-only: viewing never writes (D152-PERF2)
             cursor = conn.cursor()
             
             # Check if recycle_bin_entries table exists
@@ -15606,6 +15136,95 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             print(f"[AI Agents] Loaded {loaded} AI agent table(s)")
         except Exception as e:
             print(f"[AI Agents] Error loading AI agent data: {str(e)}")
+            import traceback
+            traceback.print_exc()
+
+    def load_process_data(self):
+        """Load processes.db (the live process snapshot) into the Processes
+        tab: Processes, Modules, Connections and Snapshots, each paged through
+        a VirtualTableWidget like the AI Agents tab."""
+        try:
+            if not hasattr(self, 'case_paths') or not self.case_paths:
+                print("[Processes] No case paths available")
+                return
+            artifacts_dir = self.case_paths.get('artifacts_dir')
+            if not artifacts_dir:
+                print("[Processes] No artifacts directory available")
+                return
+            db_path = os.path.join(artifacts_dir, PROCESS_DB)
+            if not os.path.exists(db_path):
+                print(f"[Processes] Database not found at: {db_path}")
+                return
+
+            from PyQt5.QtCore import QThread
+            if QThread.currentThread() != QtWidgets.QApplication.instance().thread():
+                print("[Processes] ERROR: load_process_data() must run on the main thread")
+                return
+
+            from data.base_loader import BaseDataLoader
+            loader = BaseDataLoader(db_path)
+            if not loader.connect():
+                print("[Processes] Failed to connect to the process database")
+                return
+            self.process_loader = loader
+
+            from ui.virtual_table_widget import VirtualTableWidget
+            from ui.progress_indicator import TableLoadingOverlay
+            from styles import CrowEyeStyles
+
+            loaded = 0
+            for table_name, label, order in PROCESS_TABS:
+                try:
+                    if not loader.table_exists(table_name):
+                        continue
+                    columns = loader.get_columns(table_name)
+                    current = self.process_table_widgets.get(table_name)
+                    page = self.process_tab_pages.get(table_name)
+                    layout = self.process_tab_layouts.get(table_name)
+                    if page is None or layout is None:
+                        continue
+                    if isinstance(current, VirtualTableWidget):
+                        vtable = current
+                        vtable.data_loader = loader
+                        vtable.columns = columns
+                        overlay = self.process_tab_overlays.get(table_name)
+                    else:
+                        if current is not None:
+                            layout.removeWidget(current)
+                            current.deleteLater()
+                        vtable = VirtualTableWidget(
+                            data_loader=loader,
+                            table_name=table_name,
+                            columns=columns,
+                            page_size=5000,
+                            buffer_size=10000,
+                            parent=page,
+                        )
+                        CrowEyeStyles.apply_table_styles(vtable)
+                        layout.addWidget(vtable)
+                        self.process_table_widgets[table_name] = vtable
+                        # Keep the named attribute pointing at the live table
+                        # ("Why empty?", Show in table, Database Search).
+                        short_name = table_name.replace("process_", "", 1)
+                        vtable.setObjectName(f"Processes_{short_name}_table")
+                        setattr(self, f"Processes_{short_name}_table", vtable)
+                        overlay = TableLoadingOverlay(vtable)
+                        self.process_tab_overlays[table_name] = overlay
+                    vtable.set_order_by(order)
+                    vtable.setHorizontalHeaderLabels(
+                        [c.replace('_', ' ').title() for c in columns])
+                    if overlay:
+                        overlay.show_loading(f"Loading {label}...")
+                    ok = self._open_counting_in_background(vtable)
+                    if overlay:
+                        overlay.hide_loading()
+                    if ok:
+                        loaded += 1
+                except Exception as te:
+                    print(f"[Processes] Error loading table {table_name}: {te}")
+            print(f"[Processes] Loaded {loaded} process table(s)")
+        except Exception as e:
+            print(f"[Processes] Error loading process data: {str(e)}")
             import traceback
             traceback.print_exc()
 
@@ -16559,7 +16178,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 ("prefetch", "Prefetch"), ("evtx", "Event Logs"),
                 ("shimcache", "ShimCache"), ("amcache", "Amcache"),
                 ("recyclebin", "Recycle Bin"), ("srum", "SRUM"), ("browser", "Browser"),
-                ("ai_agents", "AI Agents"),
+                ("ai_agents", "AI Agents"), ("processes", "Running processes"),
                 ("mft", "Master File Table (MFT)"), ("usn", "USN Journal"),
                 ("mft_usn_correlation", "MFT & USN correlation"),
                 # No "loading" row: the load has its own dialog (load_all_data).
@@ -16655,7 +16274,8 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                 # it heal if the reporter thread dies without either.
                 self._live_busy_token = busy_guard.begin(
                     "Parsing live artifacts",
-                    alive=lambda: getattr(self, '_live_worker', None) is not None)
+                    alive=lambda: getattr(self, '_live_worker', None) is not None,
+                    writes_case=True)
 
                 # Start worker (non-blocking)
                 worker.start()
@@ -16850,6 +16470,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     ("LOADING SRUM DATA",               self.load_srum_data),
                     ("LOADING BROWSER DATA",            self.load_browser_data),
                     ("LOADING AI AGENT DATA",           self.load_ai_agent_data),
+                    ("LOADING PROCESS SNAPSHOT",        self.load_process_data),
                     ("LOADING MFT DATA",                lambda: self.load_mft_data(dialog.add_log_message)),
                     ("LOADING USN JOURNAL DATA",        lambda: self.load_usn_data(dialog.add_log_message)),
                     ("LOADING CORRELATED MFT-USN DATA", lambda: self.load_correlated_data(dialog.add_log_message)),
@@ -17029,6 +16650,13 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             self.load_ai_agent_data()
         except Exception as e:
             print(f"[AI Agents Error] Couldn't load AI agent data: {str(e)}")
+            import traceback
+            traceback.print_exc()
+
+        try:
+            self.load_process_data()
+        except Exception as e:
+            print(f"[Processes Error] Couldn't load process data: {str(e)}")
             import traceback
             traceback.print_exc()
 
@@ -17376,6 +17004,32 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         except Exception as e:
             print(f"Error setting up Correlation Engine menu: {str(e)}")
 
+    def setup_updates_menu(self):
+        """Add a Help menu with update controls (EXE build only)."""
+        try:
+            if not _UPDATER_AVAILABLE or not hasattr(self, 'menubar'):
+                return
+            if not hasattr(self, 'menu_help'):
+                self.menu_help = self.menubar.addMenu("Help")
+            self.action_check_updates = QtWidgets.QAction(
+                "Check for Updates\u2026", self.main_window
+            )
+            self.action_check_updates.setToolTip(
+                "Check updates.crow-eye.com for a newer Crow-Eye release."
+            )
+            self.action_check_updates.triggered.connect(self.open_update_settings)
+            self.menu_help.addAction(self.action_check_updates)
+        except Exception as e:
+            print(f"Error setting up Updates menu: {str(e)}")
+
+    def open_update_settings(self):
+        """Open the Settings -> Updates dialog (manual check + auto-check toggle)."""
+        try:
+            if _UPDATER_AVAILABLE:
+                _update_ui.open_updates_settings(self.main_window, __version__)
+        except Exception as e:
+            print(f"Error opening update settings: {str(e)}")
+
     def show_correlation_engine_about(self):
         """Display engine version + recent-changes list as a styled
         QMessageBox. Sources both from the module-level constants so a
@@ -17463,7 +17117,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             print(f"Error setting up Help menu: {str(e)}")
 
     @gated("Importing case data", kind="work")
-    @busy_section("Importing case data")
+    @busy_section("Importing case data", writes_case=True)
     def import_case_data_into_current(self):
         """Import another case's artifact data INTO the currently-open case, then load
         it into the GUI. Copies the source's Target_Artifacts (parsed) + live_acquisition
@@ -17694,8 +17348,10 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
         deadline = _time.monotonic() + budget_s
         conn = None
         try:
-            conn = _sqlite3.connect("file:%s?mode=ro" % str(db_path).replace("\\", "/"), uri=True, timeout=10)
-            conn.execute("ATTACH DATABASE ? AS Intel", ("file:%s?mode=ro" % str(intel_path).replace("\\", "/"),))
+            # plain read-only: it attaches Intel and sets a progress budget,
+            # state a checked (immutable) connection must not hold (review R3-1)
+            conn = evidence_db.live_connect(str(db_path), timeout=10)
+            conn.execute("ATTACH DATABASE ? AS Intel", (evidence_db.file_uri(str(intel_path)) + "?mode=ro",))
             conn.set_progress_handler(lambda: 1 if _time.monotonic() > deadline else 0, 20000)
             out["rows"] = conn.execute("SELECT COUNT(*) FROM %s" % q_t).fetchone()[0]
             for source, n in conn.execute(
@@ -17887,7 +17543,7 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
                     intel = os.path.join(case_root, "Crow_Intelligence.db")
                     sources = []
                     if os.path.exists(intel):
-                        _c = _sqlite3.connect("file:%s?mode=ro" % intel, uri=True)
+                        _c = _sqlite3.connect(evidence_db.file_uri(intel) + "?mode=ro", uri=True)
                         try:
                             link_run.mappings_total = _c.execute(
                                 "SELECT COUNT(*) FROM Mapping").fetchone()[0]
@@ -18178,6 +17834,17 @@ class Ui_Crow_Eye(QtCore.QObject): # This should be a proper Qt class, not just 
             from visualizations.aiagents_dialog import AiAgentsDialog
             if not hasattr(self.main_window, 'ui'):
                 self.main_window.ui = self
+            # The window closed last time is shown again while its case is
+            # unchanged: no new web view, no page load (round D152-UBA6B).
+            # Otherwise it is deleted before a new one is built - closed
+            # windows used to stay alive, hidden, one per open.
+            kept = getattr(self, '_aiagents_dialog', None)
+            if kept is not None:
+                if kept.can_show_again():
+                    kept.show_again()
+                    return
+                kept.retire()
+                self._aiagents_dialog = None
             self._aiagents_dialog = AiAgentsDialog(self.main_window)
             self._aiagents_dialog.show()
         except Exception as e:
@@ -18876,7 +18543,14 @@ if __name__ == "__main__":
             and os.environ.get("CROWEYE_NO_SELF_ELEVATE") != "1"):
         try:
             if not ctypes.windll.shell32.IsUserAnAdmin():
-                _params = " ".join('"%s"' % a for a in sys.argv[1:])
+                # The elevated process does not inherit this one's environment:
+                # CROW_EYE_WEB_SOFTWARE travels as an argument (web_rendering).
+                try:
+                    from utils.web_rendering import relaunch_args as _web_relaunch_args
+                    _relaunch_extra = [a for a in _web_relaunch_args() if a not in sys.argv]
+                except Exception:
+                    _relaunch_extra = []
+                _params = " ".join('"%s"' % a for a in sys.argv[1:] + _relaunch_extra)
                 _rc = ctypes.windll.shell32.ShellExecuteW(
                     None, "runas", sys.executable, _params, None, 1)
                 if _rc > 32:          # elevated instance launched -> exit this one
@@ -18890,6 +18564,18 @@ if __name__ == "__main__":
     # Fixes: [ERROR:zygote_host_impl_linux.cc(90)] Running as root without --no-sandbox is not supported.
     # Essential for running the QtWebEngine/Timeline visualization as root user in Linux distributions.
     _prepare_linux_webengine()
+
+    # Software rendering for the web views, for a machine whose GPU path
+    # flickers (Intel graphics, ANGLE, a VM, Remote Desktop): the setting
+    # "web_software_rendering" in global_config.json, CROW_EYE_WEB_SOFTWARE=1,
+    # or --crow-eye-web-software (utils/web_rendering.py). Off by default;
+    # read before the QApplication exists.
+    try:
+        from utils.web_rendering import apply_software_rendering as _web_software
+        if _web_software(argv=sys.argv):
+            print("[GUI] Web views use software rendering (web_software_rendering)")
+    except Exception as _web_err:
+        print(f"[Warning] Could not apply web software rendering: {_web_err}")
 
     # Start capturing output before anything else happens. Case logging only
     # begins when a case is opened, so startup - including any failure that
@@ -18931,6 +18617,13 @@ if __name__ == "__main__":
         print("[GUI] Enabled shared OpenGL contexts for WebEngine compatibility")
     except Exception as e:
         print(f"[Warning] Failed to set AA_ShareOpenGLContexts: {e}")
+
+    # Windows taskbar identity: without an explicit AppUserModelID a frozen Python app shows a
+    # generic taskbar icon and won't group/pin under Crow-Eye. Set it before any window is created.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CrowEye.ForensicEngine")
+    except Exception as _e:
+        print(f"[Warning] Could not set AppUserModelID: {_e}")
 
     # DirectWrite font engine on Windows (ui/app_fonts.qt_platform_args): even
     # letter spacing for the bundled fonts at small sizes.
@@ -19012,7 +18705,24 @@ if __name__ == "__main__":
         print("[Case] Case menu entry installed")
     except Exception as e:
         print(f"[Case] Menu setup failed: {e}")
-    
+
+    # Help -> Check for Updates menu (EXE build only; no-op from source).
+    try:
+        ui.setup_updates_menu()
+    except Exception as e:
+        print(f"[Updater] Menu setup failed: {e}")
+
+    # Background auto-update check (after the event loop starts; never blocks).
+    if _UPDATER_AVAILABLE:
+        def _start_bg_update_check():
+            try:
+                ui._update_check_worker = _update_ui.start_background_check(
+                    Crow_Eye, __version__
+                )
+            except Exception as e:
+                print(f"[Updater] Background check failed to start: {e}")
+        QtCore.QTimer.singleShot(2500, _start_bg_update_check)
+
     # Set window state to maximized and show
     Crow_Eye.showMaximized()
     

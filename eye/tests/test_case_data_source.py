@@ -1,4 +1,4 @@
-"""The one seam Eye's tools reach evidence through (Sentinel 17.1):
+"""The one seam Eye's tools reach evidence through:
 eye/services/case_data_source.py and its desktop implementation,
 database_service.SqliteCaseDataSource.
 

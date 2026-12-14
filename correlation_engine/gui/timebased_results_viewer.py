@@ -1728,10 +1728,60 @@ class TimeBasedResultsViewer(QWidget):
                     action.triggered.connect(lambda checked, fid=feather_id, itype=item_type, idata=item_data: 
                                            self._open_dialog_with_feather(itype, idata, fid))
                     feather_menu.addAction(action)
-        
+            # Round CE48-ID: the identity's files and programs, at this window
+            window_item = item
+            while window_item is not None and (window_item.data(0, Qt.UserRole) or {}).get('type') != 'window':
+                window_item = window_item.parent()
+            if window_item is not None and self.database_path:
+                window_data = window_item.data(0, Qt.UserRole).get('data', {})
+                identity_data = item_data
+                if item_type == 'sub_identity' and item.parent() is not None:
+                    identity_data = (item.parent().data(0, Qt.UserRole) or {}).get('data', item_data)
+                map_action = QAction(CrowEyeIcons.link(), "Show the files and programs map (this window)", self)
+                map_action.triggered.connect(lambda checked, w=window_data, i=identity_data:
+                                             self.open_file_app_map(w, i))
+                menu.addAction(map_action)
+
         if not menu.isEmpty():
             menu.exec_(self.results_tree.viewport().mapToGlobal(position))
     
+    def open_file_app_map(self, window: Dict, identity: Dict, database_path: str = None):
+        """The file and program map pop-up for one identity of one time
+        window (round CE48-ID): centred on the programs whose base file
+        name's identity_key is the identity's (the one grouping), opened at
+        exactly the window's start and end. One live window, raised again."""
+        from correlation_engine.engine import file_links
+        from .file_app_map import open_map_window, say_busy
+        db = database_path or self.database_path
+        if not db:
+            return None
+        name = (identity or {}).get('identity_name') or (identity or {}).get('identity_value') or ''
+        start, end = (window or {}).get('start_time'), (window or {}).get('end_time')
+        span = (start, end) if start is not None and end is not None else None
+        notes = ""
+        direction = "program"
+        try:
+            programs = file_links.programs_for_identity(db, name)
+            if not programs:
+                # an identity that names a file (by its base name) opens a
+                # file-centred map (the review of CE48-ID, L5)
+                files = file_links.files_for_identity(db, name)
+                if files:
+                    programs, direction = files, "file"
+        except Exception as e:
+            if file_links.is_busy_error(e):
+                # another run holds the results: said so, never raised
+                say_busy(self)
+                return None
+            raise
+        if len(programs) > 1:
+            notes = "%d %ss share this identity; the map shows the first." % (len(programs), direction)
+        elif not programs:
+            notes = "No program in this case's file links has the identity '%s'." % name
+        key = programs[0] if programs else None
+        # the map masks every shown text, these notes too (behavioural_engine.mask_text)
+        return open_map_window(self, db, key, direction, window=span, notes=notes)
+
     def _show_feather_across_identities(self, feather_id: str, window_data: Dict):
         """Show all records from a specific feather across all identities in a time window."""
         # Collect all records from this feather across all identities

@@ -536,7 +536,7 @@ ICONS["engine_behaviour"] = _engine(BEHAVIOUR_VIOLET, "\n".join([
 
 
 # --------------------------------------------------------------------- #
-# The Wing and the Feather are not generated: since 2026-10-30 (Ghassan) they
+# The Wing and the Feather are not generated: they
 # are the brand's art exactly as the User Guide draws them - the indigo
 # layered wing and the cyan quill, wing.png / feather.png (128 px) and their
 # @2x (256 px), the site's icon-wing / icon-feather files byte for byte, plus

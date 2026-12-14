@@ -7,6 +7,7 @@ found in Windows registry keys such as OpenSaveMRU, LastSaveMRU, BAM, DAM, and R
 
 import re
 import struct
+import uuid
 import logging
 from datetime import datetime, timedelta, timezone
 from utils.time_utils import (format_forensic_timestamp, filetime_to_datetime,
@@ -1621,6 +1622,57 @@ def unnamed_shell_item_name(binary_data: bytes) -> str:
     return "(unnamed %s, class 0x%02X)" % (kind or "shell item", cls)
 
 
+# Archive extensions Windows Explorer browses natively as folders. ZIP has been
+# a shell folder for years; the 2023 Win11 libarchive update added 7z/rar/tar/
+# tgz and the rest. A shellbag for one of these is a browsed archive, not a
+# directory. Compound ".tar.*" first so the longest match wins. Single source of
+# truth for both the live (Regclaw) and offline (offline_RegClaw) writers, so the
+# derivation is identical (test_live_offline_agree_on_content).
+_ARCHIVE_EXTS = (
+    ".tar.gz", ".tar.bz2", ".tar.xz",
+    ".zip", ".7z", ".rar", ".tar", ".tgz", ".cab",
+)
+
+
+def archive_format(name: str) -> str:
+    """The archive format of a shell-item name, or '' if it is not an archive.
+
+    Deterministic from the decoded name. Returns the extension without the dot,
+    e.g. 'tar.gz', '7z'.
+    """
+    if not name:
+        return ""
+    low = name.lower().rstrip("\\/ ")
+    for ext in _ARCHIVE_EXTS:
+        if low.endswith(ext):
+            return ext[1:]
+    return ""
+
+
+def streammru_deepest_item(blob: bytes) -> bytes:
+    """The last (deepest/target) shell item of a StreamMRU ITEMIDLIST.
+
+    StreamMRU (the XP-era removable-device / window-placement store) holds a FULL
+    pidl per value - a chain of [u16 size][data] items ending in a zero size -
+    not the single shell item a BagMRU value holds. The target folder is the last
+    item, so hand that one (size header included) to parse_shellbag_entry. Returns
+    b'' if it does not parse as a pidl.
+    """
+    try:
+        if not blob or len(blob) < 2:
+            return b""
+        off, last = 0, b""
+        while off + 2 <= len(blob):
+            size = int.from_bytes(blob[off:off + 2], "little")
+            if size < 2 or off + size > len(blob):
+                break
+            last = blob[off:off + size]
+            off += size
+        return last
+    except Exception:
+        return b""
+
+
 def parse_shellbag_entry(binary_data: bytes) -> dict:
     """
     Enhanced Shellbag parser with comprehensive metadata extraction.
@@ -2826,9 +2878,11 @@ def parse_susclientid_validation(binary_data: bytes) -> str:
 # the rest are named so an unexpected one is reported instead of silently
 # dropped. 0x0000 is trailing padding, not an action.
 TASK_ACTION_EXEC = 0x6666
+# 0x7777 carries the CLSID of the COM handler the task loads instead.
+TASK_ACTION_COM = 0x7777
 TASK_ACTION_NAMES = {
     TASK_ACTION_EXEC: "exec",
-    0x7777: "com-handler",
+    TASK_ACTION_COM: "com-handler",
     0x8888: "email",
     0x9999: "message-box",
 }
@@ -2902,11 +2956,17 @@ def parse_taskcache_actions(binary_data: bytes) -> dict:
     """Decode a TaskCache Actions blob: what the task actually runs.
 
     Layout: WORD version, a length-prefixed context string, then one or more
-    actions each introduced by a magic WORD. Only the exec action carries a
-    command line, which is the part that matters for triage.
+    actions each introduced by a magic WORD. The exec action (0x6666) carries
+    a command line; the COM-handler action (0x7777) carries no command at all,
+    only the id, the 16-byte CLSID of the handler Windows loads, and the
+    handler's data. Without the CLSID such a task (most of Windows' own under
+    \\Microsoft\\Windows\\, KeyPreGenTask among them) records nothing about
+    what it runs.
 
     Returns {'context': str, 'actions': [{'type','id','command','arguments',
-    'working_dir'}], 'unknown_magics': [...]}.
+    'working_dir'} or {'type','id','clsid','data'}], 'unknown_magics': [...]}.
+    The CLSID is in registry form, '{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}',
+    upper case.
     """
     out = {'context': '', 'actions': []}
     try:
@@ -2926,9 +2986,20 @@ def parse_taskcache_actions(binary_data: bytes) -> dict:
             if name is None:
                 out.setdefault('unknown_magics', []).append(hex(magic))
                 break
+            if magic == TASK_ACTION_COM:
+                action_id, pos = _task_lpwstr(binary_data, pos)
+                if pos + 16 > len(binary_data):
+                    out['actions'].append({'type': name, 'id': action_id})
+                    break  # truncated: no CLSID to report
+                clsid = '{' + str(uuid.UUID(bytes_le=bytes(binary_data[pos:pos + 16]))).upper() + '}'
+                pos += 16
+                data, pos = _task_lpwstr(binary_data, pos)
+                out['actions'].append({'type': name, 'id': action_id,
+                                       'clsid': clsid, 'data': data})
+                continue
             if magic != TASK_ACTION_EXEC:
                 out['actions'].append({'type': name})
-                break  # only the exec layout is decoded field by field
+                break  # the e-mail and message-box layouts are not decoded
             action_id, pos = _task_lpwstr(binary_data, pos)
             command, pos = _task_lpwstr(binary_data, pos)
             arguments, pos = _task_lpwstr(binary_data, pos)
@@ -3048,6 +3119,71 @@ def normalise_install_date(value):
     return format_forensic_timestamp(unix_timestamp_to_datetime(seconds))
 
 
+# The widest real UTC offset is 14 hours either way (Line Islands, +14:00)
+MAX_BIAS_MINUTES = 14 * 60
+
+
+def usable_bias(value):
+    """A TimeZoneInformation bias (Bias, ActiveTimeBias, DaylightBias) as
+    signed minutes, or None when it was not read or cannot be used. None is
+    unknown, never 0, which reads as UTC. What it does, in order (round
+    UBA-R2, revisions 10-13; the offline and the live parser, case_time_zone
+    and Crow-Eye Sentinel hold the same rules):
+
+      - None or a bool: None;
+      - text: trimmed of spaces; text written as a bytes literal ("b'...'",
+        the time_zone table's str(bytes) of a REG_BINARY) is read as those
+        bytes, any other text as a number (an integer, or a float with no
+        fraction such as '-120.0'), else None;
+      - bytes: exactly four, read as a little-endian unsigned DWORD, else None;
+      - a float: only a whole number;
+      - an integer from 0x80000000 to 0xFFFFFFFF is a 32-bit DWORD read as
+        signed (4294967176 is -120); anything at or above 2**32 is not wrapped
+        (revision 13, L2);
+      - the result only when within -840..+840 minutes, else None."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:2] in ("b'", 'b"'):
+            try:
+                import ast
+                value = ast.literal_eval(text)
+            except (ValueError, SyntaxError):
+                return None
+            if not isinstance(value, (bytes, bytearray)):
+                return None
+        else:
+            value = text
+    if isinstance(value, (bytes, bytearray)):
+        if len(value) != 4:
+            return None
+        value = int.from_bytes(bytes(value), "little")
+    if isinstance(value, float):
+        if not value.is_integer():         # NaN and infinity included
+            return None
+        value = int(value)
+    elif isinstance(value, str):
+        try:
+            value = int(value)
+        except ValueError:
+            try:
+                number = float(value)
+            except ValueError:
+                return None
+            if not number.is_integer():
+                return None
+            value = int(number)
+    elif not isinstance(value, int):
+        try:
+            value = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if 0x80000000 <= value <= 0xFFFFFFFF:
+        value -= 0x100000000
+    return value if -MAX_BIAS_MINUTES <= value <= MAX_BIAS_MINUTES else None
+
+
 def signed_bias(value):
     """A timezone bias as signed minutes.
 
@@ -3060,6 +3196,11 @@ def signed_bias(value):
     Windows computes local time as UTC + bias, so a NEGATIVE bias is a zone
     ahead of UTC. Returns 0 for anything that is not a plausible offset rather
     than passing nonsense through.
+
+    That 0 is never shown as a zone: the time_zone table's decoded column
+    (_tz_bias, _tz_season_bias) uses usable_bias, which says unknown (None)
+    instead, and renders such a value as unknown with its raw value (round
+    UBA-R2, revision 14, the decoded column).
     """
     if value in (None, ""):
         return 0
@@ -3111,7 +3252,9 @@ def read_evidence_bias(read_values, hive, key_path=None):
         if str(name).lower() == "bias":
             raw = item[0] if isinstance(item, (tuple, list)) else item
             break
-    return set_evidence_bias(raw)
+    # a bias that cannot be used is no bias (usable_bias; round UBA-R2,
+    # revision 11): 0, unknown, rather than an implausible offset applied
+    return set_evidence_bias(usable_bias(raw) or 0)
 
 
 # The network adapter class. Each numbered subkey under it is one adapter, and
@@ -3373,6 +3516,74 @@ def resolve_time_zone_names(read_values, time_zone_key_name):
     return out
 
 
+# Year-by-year rules. A zone whose clocks changed by law keeps one TZI per year
+# under `Time Zones\<TimeZoneKeyName>\Dynamic DST` (values "2005" ... plus
+# FirstEntry / LastEntry), and Windows reads the year's own entry before the
+# static rule - unless DynamicDaylightTimeDisabled is 1. Egypt is the worked
+# case on the reference system: no daylight saving 2015-2022, then the last
+# Thursday of April to the last Thursday of October again from 2023, while the
+# static StandardStart / DaylightStart only hold the current rule. Read with
+# the static rule alone, every 2015-2022 summer time was an hour late.
+#
+# The values are stored in the time_zone table beside the key's own values,
+# one row each, named DYNAMIC_DST_PREFIX + the value name, with the raw data
+# and a sentence in `decoded` - so no table changes shape.
+DYNAMIC_DST_PREFIX = "Dynamic DST\\"
+
+
+def describe_tzi(binary_data):
+    """A TZI (REG_TZI_FORMAT) blob as a sentence: its standard offset and, if
+    the clocks change, when daylight saving begins and ends.
+
+    Layout (documented): Bias, StandardBias, DaylightBias (LONGs), then
+    StandardDate at 12 and DaylightDate at 28, each a SYSTEMTIME in the
+    documented order. A month of 0 means no seasonal change that year.
+    Returns '' when the blob is not a TZI."""
+    raw = _as_bytes(binary_data)
+    if not raw or len(raw) < 44:
+        return ""
+    try:
+        bias, _std_bias, dlt_bias = struct.unpack_from("<3l", raw, 0)
+    except Exception:
+        return ""
+    head = "UTC%s" % utc_offset_label(bias)
+    std = tz_rule_from_tzi(raw, False) or {}
+    dlt = tz_rule_from_tzi(raw, True) or {}
+    if not std.get("month") or not dlt.get("month"):
+        return head + ", no seasonal change"
+
+    def _words(r):
+        dow = r.get("day_of_week")
+        month = r.get("month")
+        if not (1 <= (month or 0) <= 12) or not (0 <= (dow if dow is not None else -1) <= 6):
+            return "an unrecognised date"
+        return "%s %s of %s at %02d:%02d:%02d" % (
+            _OCCURRENCE.get(r.get("occurrence"), str(r.get("occurrence"))),
+            _DOW_NAMES[dow], _MONTH_NAMES[month],
+            r.get("hour") or 0, r.get("minute") or 0, r.get("second") or 0)
+
+    return "%s; daylight saving %+d min from the %s to the %s" % (
+        head, -dlt_bias, _words(dlt), _words(std))
+
+
+def dynamic_dst_rows(values):
+    """The `Dynamic DST` key's values as time_zone rows:
+    [(name, data, decoded, type)], `values` being {value name: (data, type)}
+    as both parsers read it. FirstEntry / LastEntry are years; every other
+    value is that year's TZI."""
+    rows = []
+    for name, pair in sorted((values or {}).items(), key=lambda kv: str(kv[0])):
+        data, vtype = pair if isinstance(pair, tuple) else (pair, None)
+        low = str(name).lower()
+        if low in ("firstentry", "lastentry"):
+            decoded = "%s year with its own rule: %s" % (
+                "First" if low == "firstentry" else "Last", data)
+        else:
+            decoded = describe_tzi(data) or "not a time zone rule"
+        rows.append((DYNAMIC_DST_PREFIX + str(name), data, decoded, vtype))
+    return rows
+
+
 # --- BAM / DAM -------------------------------------------------------------
 
 # What the last uint32 of a BAM entry says, derived from the data and not from
@@ -3545,9 +3756,26 @@ def unix_seconds_label(value):
 # generic rendering, which is the same shape Regclaw's _carved_data_text
 # already uses: text decoded, everything else hex.
 
+def _unknown_bias(data):
+    """The decoded text of a bias usable_bias cannot use (not a number, not
+    four bytes, beyond 32 bits or beyond -840..+840 minutes): unknown, with
+    the raw value as stored, never "0 minutes (UTC+00:00)" (round UBA-R2,
+    revision 14, the decoded column). row_data keeps the value itself."""
+    if data is None:
+        raw = "(none)"
+    elif isinstance(data, (bytes, bytearray)):
+        raw = bytes(data).hex(" ").upper() if data else "(empty)"
+    else:
+        raw = str(data).strip() or "(empty)"
+    return "unknown  (not a usable offset; raw value %s)" % raw
+
+
 def _tz_bias(data, _type):
-    """Bias and ActiveTimeBias ARE the offset from UTC."""
-    minutes = signed_bias(data)
+    """Bias and ActiveTimeBias ARE the offset from UTC. A value usable_bias
+    rejects is unknown, never 0 / UTC (round UBA-R2, revision 14)."""
+    minutes = usable_bias(data)
+    if minutes is None:
+        return _unknown_bias(data)
     return "%d minutes  (UTC%s)" % (minutes, utc_offset_label(minutes))
 
 
@@ -3557,9 +3785,13 @@ def _tz_season_bias(data, _type):
     Rendering them as "UTC+01:00" said Egypt was an hour ahead of Greenwich in
     summer, when what DaylightBias -60 means is that another hour is added to
     the standing -120 while daylight time is in force. A number that is right
-    and a label that is wrong is worse than the number on its own.
+    and a label that is wrong is worse than the number on its own. A value
+    usable_bias rejects is unknown, never "no additional shift" (round
+    UBA-R2, revision 14).
     """
-    minutes = signed_bias(data)
+    minutes = usable_bias(data)
+    if minutes is None:
+        return _unknown_bias(data)
     if minutes == 0:
         return "0 minutes  -  no additional shift"
     return "%d minutes  -  clocks move %s %d:%02d while this season is in force" % (
@@ -3864,6 +4096,8 @@ SWITCH_SETTINGS = frozenset((
     "ProxyEnable",
     # Power and boot
     "HiberbootEnabled", "HibernateEnabled", "HBFlagsSwitch",
+    # Explorer history (Explorer\Advanced)
+    "Start_TrackDocs", "Start_TrackProgs",
     "HypervisorLaunchTypeReflect", "Preshutdown", "NoInteractiveServices",
     # Scripting hosts
     "UseWINSAFER", "ActiveDebugging", "DisplayLogo",
@@ -3890,6 +4124,11 @@ NEVER_A_SWITCH = frozenset((
     "ConsentPromptBehaviorAdmin", "ConsentPromptBehaviorUser",
     "ScRemoveOption", "NoDriveTypeAutoRun", "LastIpuStatus", "LsaCfgFlags",
 ))
+
+# The two sets by their lower-case names, so a value name matches in any case
+# (decode_by_name; round UBA-R2, revision 12, ruling 6)
+_SWITCH_SETTINGS_LOWER = frozenset(n.lower() for n in SWITCH_SETTINGS)
+_NEVER_A_SWITCH_LOWER = frozenset(n.lower() for n in NEVER_A_SWITCH)
 
 # W32Time NtpServer trailing flags, e.g. "time.windows.com,0x9".
 NTP_SERVER_FLAGS = (
@@ -4092,17 +4331,20 @@ def decode_by_name(value_name, data, value_type=None, env=None):
     unexpanded %VARIABLE% means the same thing under any key, so every artifact
     gets them without needing a rule of its own.
     """
-    name = str(value_name or "").strip()
+    # value names in any case, as Windows matches them: a hive storing
+    # 'componentizedbuild' is the same switch (round UBA-R2, revision 12,
+    # ruling 6; both parsers come through here)
+    name = str(value_name or "").strip().lower()
 
-    if name in ("Default", "InstallLanguage", "InstallLanguageFallback"):
+    if name in ("default", "installlanguage", "installlanguagefallback"):
         return decode_lcid(data)
 
-    if name == "NtpServer":
+    if name == "ntpserver":
         return decode_ntp_server(data)
 
-    if name in NEVER_A_SWITCH:
+    if name in _NEVER_A_SWITCH_LOWER:
         return ""
-    if name in SWITCH_SETTINGS:
+    if name in _SWITCH_SETTINGS_LOWER:
         return decode_switch(data)
 
     if isinstance(data, str) and "%" in data:

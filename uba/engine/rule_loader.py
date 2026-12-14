@@ -9,6 +9,9 @@ from typing import List
 logger = logging.getLogger(__name__)
 
 _VALID_CLASSES = {"user", "application", "system_app", "system"}
+# A shipped rule may also be a signal (round CE48-2): a fact about an item,
+# graded by a Behaviour Wing. An analyst's rule keeps the four classes.
+_SHIPPED_CLASSES = _VALID_CLASSES | {"signal"}
 _VALID_SEVERITIES = {"routine", "notable", "suspicious", "critical"}
 _REQUIRED_KEYS = {"id", "behavior_class", "activity", "title", "extractor",
                   "severity", "color_token"}
@@ -43,7 +46,7 @@ def load_rules(path: str = None) -> dict:
         if rule["id"] in seen_ids:
             raise RuleValidationError("duplicate rule id {!r}".format(rule["id"]))
         seen_ids.add(rule["id"])
-        if rule["behavior_class"] not in _VALID_CLASSES:
+        if rule["behavior_class"] not in _SHIPPED_CLASSES:
             raise RuleValidationError(
                 "rule {!r}: invalid behavior_class {!r}".format(
                     rule["id"], rule["behavior_class"]))
@@ -63,7 +66,12 @@ def load_rules(path: str = None) -> dict:
         if problems:
             raise RuleValidationError("site_categories.json: " + "; ".join(problems[:10]))
 
-    logger.info("UBA: loaded %d behavior rules from %s", len(rules), path)
+    # The slim edition leaves out the rules only the full edition can read
+    # (uba/edition.py), so no list it draws names one.
+    from uba import edition
+    rules = edition.rules_of_this_edition(rules)
+
+    logger.info("UBA: loaded %d behavior rules", len(rules))
     return {
         "rules": rules,
         "requires_collection": data.get("requires_collection", []),

@@ -617,6 +617,11 @@ class IdentityResultsView(QWidget):
         self.identities = []
         self.filtered_identities = []
         self.current_results = None
+        # The run's correlation_results.db (results_viewer sets it): where
+        # the file and program links are read from (round CE48-ID).
+        self.database_path = None
+        self._file_app_map = None
+        self._file_app_search = None
         self.current_page = 0
         self.scoring_enabled = False
         self.semantic_enabled = False
@@ -732,7 +737,18 @@ class IdentityResultsView(QWidget):
         reset_btn.setMaximumWidth(max(reset_btn.maximumWidth(), reset_btn.sizeHint().width()))
         reset_btn.clicked.connect(self._reset_filters)
         top_layout.addWidget(reset_btn)
-        
+
+        # Round CE48-ID: search a file (every program that read or changed
+        # it) or a program, and its map in a window of its own.
+        self.file_links_btn = QPushButton("Files and programs")
+        self.file_links_btn.setIcon(CrowEyeIcons.link())
+        self.file_links_btn.setToolTip("Search a file and see every program that read or changed it, "
+                                       "or a program and its files, with the map")
+        _theme.set_variant(self.file_links_btn, "ghost")
+        self.file_links_btn.setMinimumWidth(self.file_links_btn.sizeHint().width())
+        self.file_links_btn.clicked.connect(self.open_file_app_search)
+        top_layout.addWidget(self.file_links_btn)
+
         # Separator
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
@@ -811,6 +827,8 @@ class IdentityResultsView(QWidget):
         tree.itemClicked.connect(self._on_item_clicked)
         tree.itemExpanded.connect(self._on_item_expanded)
         tree.itemCollapsed.connect(self._on_item_collapsed)
+        tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        tree.customContextMenuRequested.connect(lambda pos, t=tree: self._on_tree_menu(t, pos))
 
         # Guide lines show which row nests under which, chevrons the expanded /
         # collapsed state: ui_styling.engine_extra(), one rule set for every
@@ -2194,6 +2212,78 @@ class IdentityResultsView(QWidget):
         self.current_page = 0
         self._populate_current_page()
     
+    # ------------------------------------------------------------------ #
+    # Files and programs (round CE48-ID)
+    # ------------------------------------------------------------------ #
+    def open_file_app_map(self, subject: str, database_path: str = None):
+        """The map pop-up for a result's subject: a path is file-centred (or
+        program-centred when the case knows it as a program); a name such as
+        "WINWORD.EXE" is the program of that name. One live window, raised
+        again and re-centred."""
+        from correlation_engine.engine import file_links
+        from .file_app_map import open_map_window, say_busy
+        db = database_path or self.database_path
+        if not db:
+            return None
+        try:
+            key, direction = file_links.resolve_subject(db, str(subject or ""))
+            if key is None:
+                programs = file_links.programs_for_identity(db, str(subject or ""))
+                key, direction = (programs[0], "program") if programs else (None, "program")
+        except Exception as e:
+            if file_links.is_busy_error(e):
+                # another run holds the results: said so, never raised
+                say_busy(self)
+                return None
+            raise
+        if key is None:
+            key = file_links.file_key(str(subject or "")) or str(subject or "")
+            direction = "file" if file_links.file_key(str(subject or "")) else "program"
+        return open_map_window(self, db, key, direction)
+
+    def open_file_app_search(self):
+        """The file and program search, in a window of its own."""
+        from .file_app_map import FileAppSearchWindow, _alive, _raise
+        if not self.database_path:
+            QMessageBox.information(self, "Files and programs",
+                                    "Open a run's results first: the links are read from them.")
+            return None
+        win = self._file_app_search
+        if not _alive(win) or win.view.database_path != self.database_path:
+            win = FileAppSearchWindow(self.database_path, parent=self.window())
+            self._file_app_search = win
+        _raise(win)
+        return win
+
+    def _subject_of_item(self, item):
+        data = item.data(0, Qt.UserRole) if item is not None else None
+        if not isinstance(data, dict):
+            return None
+        kind, payload = data.get('type'), data.get('data') or {}
+        if kind == 'identity':
+            return payload.get('primary_name') or payload.get('identity_value')
+        if kind == 'sub_identity':
+            return payload.get('original_name')
+        if kind in ('anchor', 'evidence'):
+            parent = item.parent()
+            while parent is not None:
+                found = self._subject_of_item(parent)
+                if found:
+                    return found
+                parent = parent.parent()
+        return None
+
+    def _on_tree_menu(self, tree, pos):
+        item = tree.itemAt(pos)
+        subject = self._subject_of_item(item)
+        if not subject or not self.database_path:
+            return
+        from PyQt5.QtWidgets import QMenu
+        menu = QMenu(tree)
+        act = menu.addAction(CrowEyeIcons.link(), "Show the files and programs map")
+        act.triggered.connect(lambda: self.open_file_app_map(subject))
+        menu.exec_(tree.viewport().mapToGlobal(pos))
+
     def _on_double_click(self, item: QTreeWidgetItem, column: int):
         """Handle double-click — open the detail dialog for the row, never
         letting a data-shape issue surface as an unhandled exception."""
@@ -2322,7 +2412,7 @@ class IdentityDetailDialog(QDialog):
     def _create_identity_content(self) -> QWidget:
         """Identity: a Summary tab (what it is, its score, where it was found) and a Records
         tab (every record across all its variants, with the Wing and anchor each came from).
-        Double-click showed the records table alone (Ghassan, 2026-11-01: "missing things")."""
+        Double-click used to show the records table alone, which left things out."""
         sub_identities = self.data.get('sub_identities', []) or []
         anchors = []
         if sub_identities:

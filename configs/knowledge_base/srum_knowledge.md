@@ -32,7 +32,7 @@ table:
 
 | Table | Holds |
 |---|---|
-| `srum_application_usage` | CPU cycles, context switches, bytes read and written, per app per hour |
+| `srum_application_usage` | CPU cycle counts, face time (100 ns, summed over processes), context switches, bytes read and written, per app per hour |
 | `srum_network_data_usage` | Bytes sent and received, per app, per interface; plus `wake_count`, `l2_profile_flags` |
 | `srum_network_connectivity` | Interface connection windows: `connected_time`, `connect_start_time` |
 | `srum_energy_usage` | Battery charge level, state transitions, `event_timestamp`; plus battery health: `designed_capacity`, `full_charged_capacity` (the two together are battery wear), `battery_count`, `configuration_hash`, `battery_charge_limited` |
@@ -86,6 +86,25 @@ In `srum_app_timeline`, `in_focus_s`, `keyboard_input_s` and `mouse_input_s` are
 share of rows. A service accrues CPU cycles for hours and never sees a keystroke. A NULL there means
 no such activity in that window, not a failed decode - so a non-NULL keyboard or mouse value is
 strong evidence a person was present.
+
+## What the time columns mean
+The three "time" measures SRUM keeps are not the same kind of thing, and only one of them is time in front:
+
+- `foreground_cycle_time` and `background_cycle_time` (`srum_application_usage`) are **CPU cycle counts**, never a
+  time. Show them as counts ("1,234,567 cycles"); never convert them to seconds or minutes. A build before the fix
+  stored a unit string ("1.02 hrs"); such a value says only that the count was non-zero.
+- `face_time` (`srum_application_usage`) is in **100-nanosecond units** (divide by 10,000,000 for seconds), and it
+  is **summed over every process of the program** in that hour: a multi-process browser routinely records more
+  than 3,600 s in one hourly record. It is therefore never a duration, never "time in front" and never "active
+  use". Report it only as a labelled raw sum ("face time, summed over processes"), and never rank or chart
+  programs by it.
+- `in_focus_s`, `keyboard_input_s` and `mouse_input_s` (`srum_app_timeline`) are the **only** source of time in
+  front and of active use. Active use is keyboard + mouse at least 10% of the focus time; below that the window
+  was left open in front, idle. A program can have a foreground row (its focus) and a background row (its input)
+  for one stretch; read them together.
+
+A `srum_application_usage` record stamped T covers about the hour before it, [T - 1 h, T]; match it to the App
+Timeline windows of that hour, never to the window that starts at T.
 
 ## SQL Query Templates
 - **Network usage by application:**
@@ -146,7 +165,7 @@ times fell within about 8 s of the real ones:
 - Together they cover the last ~4.4 minutes of the stretch at ~4-second resolution.
 
 **What Crow-Eye does with it.** User Behavior's "Used the keyboard or mouse" activity lists the
-programs that received input in each stretch. Every activity also gets "who drove it": a person at
-the keyboard, a person remotely, a program by itself, or automation (a script or another program acting as the user, such
-as Claude Code or Codex). The verdict comes with the facts behind it (`driven_by_basis` in
+programs that received input in each stretch: input reached the program, which is not proof that a
+hand was on the keyboard (input sent by software counts the same). Where the case's User Behavior
+gives a verdict on an activity, it comes with the facts behind it (`driven_by_basis` in
 `query_user_behavior`). Quote those facts.

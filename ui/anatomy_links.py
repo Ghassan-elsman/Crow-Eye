@@ -100,6 +100,10 @@ ANATOMY_LINKS = {
         "mft_anatomy", "record",
         "The FILE record header the integrity checks read: LSN, update "
         "sequence, flags and sizes"),
+    "MFT_secure_owners_table": (
+        "mft_anatomy", "standard-information-flags",
+        "$STANDARD_INFORMATION's security_id - the key into $Secure that "
+        "names each file's owner"),
 
     # --- AmCache: built at runtime from the hive's own schema ---------------
     "Amcache_InventoryApplication_table": (

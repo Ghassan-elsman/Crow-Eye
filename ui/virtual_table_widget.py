@@ -200,8 +200,8 @@ def count_before(conn, table, key, desc, where, params, anchor):
 
 
 def _ro_connect(db_path):
-    conn = sqlite3.connect('file:%s?mode=ro' % str(db_path).replace('\\', '/'),
-                           uri=True, timeout=30)
+    from utils import evidence_db   # read-only, a network share too (D152-PERF2)
+    conn = evidence_db.live_connect(str(db_path), timeout=30)   # kept, read in steps: plain mode=ro (N3)
     try:
         conn.execute('PRAGMA cache_size = -65536')
     except sqlite3.Error:
@@ -996,6 +996,10 @@ class VirtualTableWidget(QTableView, EnrichmentMixin):
         # Opt-in behaviour (event logs set these; MFT/USN/SRUM leave them off)
         self.searchable = False                 # include in the toolbar search
         self.time_column = None                 # column the search's time filter uses
+        # Several columns instead: each row's time is the first of them it
+        # holds (NULL and '' are absent) - for a table whose rows carry
+        # different times (ShellBags). Takes precedence over time_column.
+        self.time_columns = ()
         self.preferred_enrichment_column = None  # beats the heuristic when present
         self._sort_column = None
         self._sort_desc = False
@@ -1228,8 +1232,9 @@ class VirtualTableWidget(QTableView, EnrichmentMixin):
         'network_tail_raw': 'bytes',
         'connected_time': 'duration',
         'charge_level': 'charge',
-        'foreground_cycle_time': 'cpu',
-        'background_cycle_time': 'cpu',
+        # CPU cycle counts, never a time; face_time is 100-ns time
+        'foreground_cycle_time': 'number',
+        'background_cycle_time': 'number',
         'face_time': 'cpu',
         'interface_luid': 'number',
         'l2_profile_id': 'number',
@@ -1371,6 +1376,18 @@ class VirtualTableWidget(QTableView, EnrichmentMixin):
         """Select the row holding database rowid ``rowid``."""
         return self.select_row(self.row_for_rowid(rowid))
 
+    def _time_filter_expression(self):
+        """The SQL the time window compares: one column, or for time_columns
+        COALESCE(NULLIF("a", ''), NULLIF("b", ''), ...) - each row's first
+        time it holds. None when the table has no time filter."""
+        cols = [c for c in (self.time_columns or ()) if c]
+        if cols:
+            return "COALESCE(%s)" % ", ".join(
+                "NULLIF(\"%s\", '')" % c.replace('"', '""') for c in cols)
+        if self.time_column:
+            return '"%s"' % self.time_column.replace('"', '""')
+        return None
+
     def search_rowids(self, text: str, limit: int = 10000,
                       start_time=None, end_time=None) -> List[int]:
         """rowids of rows with ``text`` in any column, in the view's order.
@@ -1390,16 +1407,18 @@ class VirtualTableWidget(QTableView, EnrichmentMixin):
         if self.where_clause:
             where.append("(%s)" % self.where_clause)
             params += list(self.where_params or ())
-        if self.time_column and (start_time or end_time):
+        when = self._time_filter_expression()
+        if when and (start_time or end_time):
             if start_time:
-                where.append('"%s" >= ?' % self.time_column)
+                where.append('%s >= ?' % when)
                 params.append(str(start_time))
             if end_time:
-                where.append('"%s" <= ?' % self.time_column)
+                where.append('%s <= ?' % when)
                 params.append(str(end_time))
         sql = "SELECT rowid FROM %s WHERE %s ORDER BY %s LIMIT %d" % (
             self.table_name, " AND ".join(where), self.order_by or "rowid", int(limit))
-        conn = sqlite3.connect("file:%s?mode=ro" % str(db_path).replace("\\", "/"), uri=True, timeout=10)
+        from utils import evidence_db   # read-only, a network share too (D152-PERF2)
+        conn = evidence_db.connect(str(db_path), timeout=10)
         try:
             return [r[0] for r in conn.execute(sql, params)]
         finally:
@@ -1420,7 +1439,8 @@ class VirtualTableWidget(QTableView, EnrichmentMixin):
         if self.where_clause:
             sql += " WHERE %s" % self.where_clause
         sql += " ORDER BY %s" % (self.order_by or "rowid")
-        conn = sqlite3.connect("file:%s?mode=ro" % str(db_path).replace("\\", "/"), uri=True, timeout=10)
+        from utils import evidence_db   # read-only, a network share too (D152-PERF2)
+        conn = evidence_db.live_connect(str(db_path), timeout=10)   # streamed: plain mode=ro (N3)
         try:
             cur = conn.execute(sql, tuple(self.where_params or ()))
             while True:

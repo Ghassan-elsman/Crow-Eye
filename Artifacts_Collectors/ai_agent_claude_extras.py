@@ -1,6 +1,6 @@
 """What Claude Code keeps besides its conversations, as rows for AI_Agent_Claw.
 
-Every table is created in AI_Agent_Claw.py (Sentinel's extract-schema reads one
+Every table is created in AI_Agent_Claw.py (a schema reader reads one
 file per family); this module only reads and returns rows. Paths are under one
 user profile folder - the live C:\\Users\\<name>, or the same folder collected
 from an image - and nothing else is opened. Credential files are never read.

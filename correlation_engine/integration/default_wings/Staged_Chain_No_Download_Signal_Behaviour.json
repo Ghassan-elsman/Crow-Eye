@@ -1,0 +1,112 @@
+{
+  "config_name": "staged_chain_no_download_signal",
+  "wing_name": "Run From a User Folder, Then Set to Start, Then Online, No Arrival Seen (Signal)",
+  "wing_id": "default_signal_staged_chain_no_download_001",
+  "wing_category": "behaviour",
+  "host_scope": "same_host",
+  "description": "A Signal Wing (Signal over noise, step 3: the chain without its first step). The last three steps of the staged chain on one program, in this order within 7 days and at most 2 days between steps: it runs from Downloads, Temp, AppData or the Desktop, it is set to start on its own (a service, a scheduled task, a Run value, an auto-start service or a COM server), and it uses the network with no person at the keyboard; no download or first-seen record is needed (a program copied in by hand or arrived before the case's records begin). Joined on subject_path; quiet rows never fill a step. The auto-start step also takes a row with no time of its own, for presence only, and the hit is then one step lower ('auto-start time not recorded'). Severity medium, low with an untimed auto-start; never critical. A hit resting on no account is not capped (the lead's ruling b). When this Wing and the full chain fire on one program, they raise one alert, at the higher severity.",
+  "proves": "A program ran from a user-writable folder, was set to start on its own and went online, in that order",
+  "author": "Crow-Eye Team",
+  "created_date": "2026-12-10T00:00:00Z",
+  "last_modified": "2026-12-10T00:00:00Z",
+  "version": "1.0",
+  "feathers": [],
+  "steps": [
+    {
+      "label": "It runs from Downloads, Temp, AppData or the Desktop",
+      "rule_id": [
+        "program_run",
+        "gui_app_launch"
+      ],
+      "actor": "any",
+      "conditions": [
+        {
+          "field_name": "subject_area",
+          "operator": "regex",
+          "value": "^(downloads|desktop|temp|app_data)$"
+        },
+        {
+          "field_name": "quiet",
+          "operator": "equals",
+          "value": false
+        }
+      ]
+    },
+    {
+      "label": "It is set to start on its own",
+      "rule_id": [
+        "service_installed",
+        "scheduled_task_registered",
+        "autostart_persistence",
+        "autostart_service",
+        "com_inprocserver"
+      ],
+      "actor": "any",
+      "untimed": "present",
+      "conditions": [
+        {
+          "field_name": "quiet",
+          "operator": "equals",
+          "value": false
+        }
+      ]
+    },
+    {
+      "label": "It uses the network with no person at the keyboard",
+      "rule_id": [
+        "background_network_usage"
+      ],
+      "actor": "any",
+      "conditions": [
+        {
+          "field_name": "operator",
+          "operator": "not_equals",
+          "value": "person"
+        },
+        {
+          "field_name": "quiet",
+          "operator": "equals",
+          "value": false
+        }
+      ]
+    }
+  ],
+  "ordered": true,
+  "within_minutes": 10080,
+  "max_gap_minutes": 2880,
+  "join_on": [
+    "subject_path"
+  ],
+  "subject": {
+    "scope": "everyone"
+  },
+  "alert": {
+    "severity": "medium",
+    "technique_id": [
+      "T1204.002",
+      "T1547.001",
+      "T1053.005",
+      "T1543.003",
+      "T1071"
+    ],
+    "tactic": [
+      "command_and_control",
+      "execution",
+      "persistence"
+    ],
+    "signal": {
+      "kind": "chain",
+      "subject": "program"
+    }
+  },
+  "semantic_rules": [],
+  "tags": [
+    "signal",
+    "chain",
+    "default"
+  ],
+  "case_types": [
+    "malware",
+    "intrusion"
+  ]
+}

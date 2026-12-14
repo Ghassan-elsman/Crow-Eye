@@ -20,7 +20,6 @@
 
 PyQt5
 PyQtWebEngine
-python-registry
 pandas
 streamlit
 altair
@@ -32,12 +31,15 @@ pyyaml
 matplotlib
 python-evtx
 dissect.esedb
-dissect.target
-dissect.volume
-dissect.ntfs
-dissect.fat
-dissect.extfs
-dissect.evidence
+# Forensic images: the libyal readers (LGPL-3.0), not the AGPL dissect.target family.
+# Exact versions: the ones the image chain is tested with.
+libewf-python==20260924
+libvhdi-python==20260901
+libvmdk-python==20260714
+libvsgpt-python==20260911
+libfsntfs-python==20260827
+libfsfat-python==20260826
+libfsext-python==20260821
 pycdlib
 keyring
 requests

@@ -5,7 +5,8 @@ This module handles the installation of forensic image parsing dependencies
 with intelligent retry logic and status tracking.
 
 Features:
-- Platform-agnostic pip-based installation (using dissect pure-Python libraries)
+- Platform-agnostic pip-based installation (the libyal readers' wheels for images:
+  LGPL-3.0, no AGPL package)
 - Status tracking (not_attempted, success, failed, skipped)
 - Automatic retry on Crow Eye restart
 - Detailed logging
@@ -19,6 +20,7 @@ import platform
 from pathlib import Path
 from typing import Dict, List, Tuple
 from datetime import datetime
+from utils.path_utils import get_data_path
 
 
 class ForensicDepsInstaller:
@@ -30,7 +32,7 @@ class ForensicDepsInstaller:
     """
     
     # Status file location
-    STATUS_FILE = Path(__file__).parent / "forensic_deps_status.json"
+    STATUS_FILE = Path(get_data_path("forensic_deps_status.json"))
     
     # Dependency definitions
     DEPENDENCIES = {
@@ -41,17 +43,66 @@ class ForensicDepsInstaller:
             'required': False,
             'fallback': None
         },
-        'dissect.target': {
-            'description': 'Forensic image file system and target access (E01, VMDK, VHDX, Raw)',
+        'libewf-python': {
+            'description': 'EWF / E01 / Ex01 forensic images, split segments',
             'platforms': ['Windows', 'Linux', 'Darwin'],
             'install_method': 'pip',
+            'version': '20260924',
+            'import_name': 'pyewf',
             'required': True,
             'fallback': None
         },
-        'dissect.volume': {
-            'description': 'Forensic volume and partition parsing',
+        'libvhdi-python': {
+            'description': 'VHD (fixed, dynamic) and VHDX virtual disks',
             'platforms': ['Windows', 'Linux', 'Darwin'],
             'install_method': 'pip',
+            'version': '20260901',
+            'import_name': 'pyvhdi',
+            'required': True,
+            'fallback': None
+        },
+        'libvmdk-python': {
+            'description': 'VMDK virtual disks',
+            'platforms': ['Windows', 'Linux', 'Darwin'],
+            'install_method': 'pip',
+            'version': '20260714',
+            'import_name': 'pyvmdk',
+            'required': True,
+            'fallback': None
+        },
+        'libvsgpt-python': {
+            'description': 'GPT partition tables (MBR is read in-house)',
+            'platforms': ['Windows', 'Linux', 'Darwin'],
+            'install_method': 'pip',
+            'version': '20260911',
+            'import_name': 'pyvsgpt',
+            'required': True,
+            'fallback': None
+        },
+        'libfsntfs-python': {
+            'description': 'NTFS file systems (images, shadow copies)',
+            'platforms': ['Windows', 'Linux', 'Darwin'],
+            'install_method': 'pip',
+            'version': '20260827',
+            'import_name': 'pyfsntfs',
+            'required': True,
+            'fallback': None
+        },
+        'libfsfat-python': {
+            'description': 'FAT12/16/32 file systems (EFI and data partitions)',
+            'platforms': ['Windows', 'Linux', 'Darwin'],
+            'install_method': 'pip',
+            'version': '20260826',
+            'import_name': 'pyfsfat',
+            'required': True,
+            'fallback': None
+        },
+        'libfsext-python': {
+            'description': 'ext2/3/4 file systems',
+            'platforms': ['Windows', 'Linux', 'Darwin'],
+            'install_method': 'pip',
+            'version': '20260821',
+            'import_name': 'pyfsext',
             'required': True,
             'fallback': None
         },
@@ -130,12 +181,11 @@ class ForensicDepsInstaller:
     def _check_if_installed(self, package: str) -> bool:
         """Check if a package is already installed."""
         try:
-            if package.startswith('dissect.'):
-                # special handling for namespace packages
-                __import__(package)
-                return True
-            
             import importlib.util
+            # A wheel whose import name is not its package name (libewf-python -> pyewf)
+            import_name = self.DEPENDENCIES.get(package, {}).get('import_name')
+            if import_name:
+                return importlib.util.find_spec(import_name) is not None
             
             # Special handling for google-genai (package name != import name)
             if package == 'google-genai':
@@ -192,7 +242,8 @@ class ForensicDepsInstaller:
             return True
         
         print(f"  -> Attempting to install {package}...")
-        success, message = self._install_via_pip(package)
+        version = dep_info.get('version')
+        success, message = self._install_via_pip(f"{package}=={version}" if version else package)
         
         if success:
             print(f"  [+] {package} installed successfully")

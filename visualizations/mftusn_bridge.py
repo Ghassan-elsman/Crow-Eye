@@ -53,6 +53,8 @@ import os
 import json
 import time
 import sqlite3
+
+from utils import evidence_db
 import logging
 from typing import List, Dict, Optional, Tuple
 
@@ -256,7 +258,8 @@ class MftUsnBridge(AsyncBridge):
         retries, delay = 3, 0.1
         for attempt in range(retries):
             try:
-                conn = sqlite3.connect(db_path)
+                # read-only: viewing never writes to the evidence (D152-PERF2)
+                conn = evidence_db.connect(db_path)
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute(sql, params)
@@ -403,8 +406,10 @@ class MftUsnBridge(AsyncBridge):
             try:
                 from utils import case_cache
                 beside = "%s|%s" % (name, norm)
+                # signed once: the same signature checks the kept answer
+                # and stamps a new one
                 sig = case_cache.signature(self.case_dir)
-                held = case_cache.get(self.case_dir, beside, *_ANSWERS_FILE)
+                held = case_cache.get(self.case_dir, beside, *_ANSWERS_FILE, sig=sig)
                 if held is not None:
                     shared_put(key, held)
                     return held

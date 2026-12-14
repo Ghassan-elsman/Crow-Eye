@@ -25,6 +25,7 @@ import logging
 import re
 import uuid
 import sqlite3
+import sys
 import threading
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
@@ -39,6 +40,22 @@ logger = logging.getLogger(__name__)
 _GLOBAL_PATTERN_CACHE: Dict[str, Optional[re.Pattern]] = {}
 _PATTERN_CACHE_LOCK = threading.Lock() # Thread-safe lock for pattern cache access
 _PATTERN_CACHE_MAX_SIZE = 1000 # Maximum cache size to prevent memory issues
+
+
+def _as_bool(value) -> Optional[bool]:
+    """A field's value read as a boolean (round CE48-2): a bool as it is,
+    1/0, and the words true/false and yes/no in any case; None for anything
+    else, which never equals a boolean condition value."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value) if value in (0, 1) else None
+    text = str(value).strip().lower() if value is not None else ""
+    if text in ("true", "1", "yes"):
+        return True
+    if text in ("false", "0", "no"):
+        return False
+    return None
 
 
 def compile_pattern_cached(pattern: str) -> Optional[re.Pattern]:
@@ -711,7 +728,9 @@ class SemanticCondition:
             rhs = self._resolve_rhs(all_records)
             if rhs is None:
                 return True
-            return str(field_value).lower() != rhs.lower()
+            if isinstance(rhs, bool):
+                return _as_bool(field_value) is not rhs
+            return str(field_value).lower() != str(rhs).lower()
 
         if field_value is None:
             return False
@@ -728,6 +747,18 @@ class SemanticCondition:
         rhs = self._resolve_rhs(all_records)
         if rhs is None:
             return False
+
+        # A JSON boolean value ({"field_name": "quiet", "operator": "equals",
+        # "value": false}, round CE48-2) is compared as a boolean: true/false,
+        # 1/0 and yes/no in the field read as one; anything else never equals
+        # it. A number is compared as its text. Never .lower() on a non-text
+        # value, which raised inside the rule and lost every hit.
+        if isinstance(rhs, bool):
+            if operator not in ("equals", "contains"):
+                return False
+            return _as_bool(field_value) is rhs
+        if not isinstance(rhs, str):
+            rhs = str(rhs)
 
         if operator == "equals":
             return field_value_str.lower() == rhs.lower()
@@ -816,6 +847,13 @@ class SemanticCondition:
         # 1. Exact match - fastest path
         if field_name in record:
             return record[field_name]
+
+        # A record with no fields has nothing to map, and that is no mapping
+        # failure: the runs on the 12.12.2026 case logged thousands of
+        # "Field mapping failed ... record_keys=[]" warnings for empty
+        # records (D152-CEBAR3).
+        if not record:
+            return None
 
         # Build frozen key set once — used for cached map lookups
         try:
@@ -1351,6 +1389,18 @@ class SemanticRule:
 # SEMANTIC MAPPING MANAGER
 # =============================================================================
 
+def _fallback_config_dir() -> Path:
+    """Where SemanticMappingManager keeps its configs when PathUtils cannot
+    be used: resolve_config_directory's folder (per-user in the installed
+    app, the checkout's configs/ from source), then the per-user
+    ~/.crow-eye/configs. Never _internal and never the working folder."""
+    try:
+        from .config_manager import resolve_config_directory
+        return Path(resolve_config_directory("configs"))
+    except Exception:
+        return Path.home() / ".crow-eye" / "configs"
+
+
 class SemanticMappingManager:
     """
     Unified semantic mapping manager.
@@ -1377,14 +1427,15 @@ class SemanticMappingManager:
         try:
             from utils.path_utils import PathUtils
             app_root = PathUtils.get_app_root()
-            exe_dir = PathUtils.get_executable_dir()
-            
+
             # Internal bundled configs (read-only in EXE mode)
             self.bundled_config_dir = app_root / "configs"
             self.default_rules_path = self.bundled_config_dir / "semantic_rules_default.json"
-            
-            # User-level persistent configs (writable next to EXE)
-            self.user_config_dir = exe_dir / "configs"
+
+            # User-level persistent configs: per-user in the installed app
+            # (%APPDATA%\CrowEye\configs), never beside the EXE; the
+            # checkout's configs/ from source.
+            self.user_config_dir = PathUtils.get_user_configs_dir()
             self.custom_rules_path = self.user_config_dir / "semantic_rules_custom.json"
             
             # Standard config_dir for backward compatibility and writes
@@ -1392,7 +1443,10 @@ class SemanticMappingManager:
         except Exception as e:
             # Fallback if path resolution fails
             logger.error(f"[Semantic Mapping] Failed to resolve paths via PathUtils: {e}")
-            self.config_dir = Path("configs")
+            # The configs folder resolve_config_directory finds (per-user in
+            # the installed app, never _internal), never a relative
+            # "configs" in the working folder.
+            self.config_dir = _fallback_config_dir()
             self.default_rules_path = self.config_dir / "semantic_rules_default.json"
             self.custom_rules_path = self.config_dir / "semantic_rules_custom.json"
         
@@ -2569,8 +2623,8 @@ class SemanticMappingManager:
         # Safety check: Ensure config_dir is initialized (Requirement 9.7)
         if not hasattr(self, 'config_dir'):
             from utils.path_utils import PathUtils
-            self.config_dir = PathUtils.get_executable_dir() / "configs"
-            
+            self.config_dir = PathUtils.get_user_configs_dir()
+
         if not self.config_dir.exists():
             try:
                 self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -2602,7 +2656,13 @@ class SemanticMappingManager:
         built_in_count = len(self.global_rules)
         
         # Load default rules
-        if not self.default_rules_path.exists():
+        if not self.default_rules_path.exists() and getattr(sys, 'frozen', False):
+            # The installed app's bundle is read-only: never write into it.
+            # The built-in rules are the defaults.
+            logger.info("Default rules file not in the bundle; using the built-in rules")
+            default_rules_dict = {rule.rule_id: rule for rule in self.global_rules}
+            default_loaded = True
+        elif not self.default_rules_path.exists():
             logger.info(f"Default rules file not found, exporting built-in rules to {self.default_rules_path}")
             try:
                 self.export_default_rules_to_json()

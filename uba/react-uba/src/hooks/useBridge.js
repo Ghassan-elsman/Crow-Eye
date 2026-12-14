@@ -98,7 +98,7 @@ export function useBridge() {
     })
   }, [bridge])
 
-  // The Who drove it tab's evidence readers run off Crow-Eye's GUI thread
+  // The drivers tab's evidence readers run off Crow-Eye's GUI thread
   // (uba_bridge ASYNC_SLOTS, visualizations/async_bridge.py): the answer comes
   // back on asyncResult. Anything else, an older bridge and the mock stay the
   // plain synchronous call.

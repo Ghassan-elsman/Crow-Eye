@@ -386,16 +386,29 @@ class ContextManager:
         return self.history_manager.clear_history()
 
     def _load_llm_config(self) -> Dict[str, Any]:
-        """Loads static prompts and tool JSON definitions from the filesystem."""
+        """Loads static prompts and tool JSON definitions from the filesystem,
+        with the full edition's own tool texts laid over them where that
+        copy holds them (eye_overlay.py)."""
         app_root = Path(__file__).parent.parent.parent
         config_path = app_root / "configs" / "llm_config.json"
         try:
-            if config_path.exists():
-                with open(config_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
+            if not config_path.exists():
+                return {}
+            with open(config_path, "r", encoding="utf-8") as f:
+                config = json.load(f)
         except Exception as e:
             self.logger.error(f"Failed to load LLM config: {e}")
-        return {}
+            return {}
+        # The overlay in its own try: an error importing it or reading its
+        # folder leaves Eye the public tools (its file is read before any
+        # tool is changed), never none
+        try:
+            from eye.services import eye_overlay
+            return eye_overlay.apply_tools(config)
+        except Exception as e:
+            self.logger.warning(f"Eye's full-edition texts were not applied ({type(e).__name__}: {e}); "
+                                f"the public tool texts are used")
+            return config
     
     def _load_evidence_preservation_config(self) -> Dict[str, Any]:
         """

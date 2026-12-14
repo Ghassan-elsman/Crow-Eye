@@ -30,7 +30,8 @@ def test_burst_text_says_files_and_records():
                               op=aggregation.OP_CREATE, rows=rows)
 
     class Ctx:
-        resolver = type("R", (), {"known_users": {}})()
+        resolver = type("R", (), {"known_users": {},
+                                   "sid_for_profile_owner": lambda self, owner: ""})()
 
         def session_context(self, ts):
             return ""

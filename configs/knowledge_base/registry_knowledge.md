@@ -65,10 +65,15 @@ persistence mechanism, and a task under `Logon` or `Boot` runs without the user 
 | `task_registered` | when the task was created (UTC) |
 | `last_run`, `last_completed` | when it last started and finished (UTC) |
 | `last_result` | 0 is success; anything else is an HRESULT, e.g. `0x80070002` file not found |
+| `handler_clsid` | a COM-handler task's handler CLSID (the `Actions` value's 0x7777 action); empty for an exec task |
+| `handler_path` | the server that CLSID resolves to: its `InprocServer32` (or `LocalServer32`) default value in the machine-wide registrations, as written (may keep `%SystemRoot%`); empty when the CLSID names no server path (a handler hosted by a service through its `AppID`) |
 
 **Reading it.** `triggers_index` containing `Logon` or `Boot` is a persistence signal without decoding
 the Triggers blob. A task registered close to an incident, or one whose `command` points outside
 `C:\Windows` or `C:\Program Files`, deserves attention. `last_run` empty means it has never run.
+A task with an empty `command` is usually a COM-handler task: read `handler_path` for what it loads -
+a handler DLL outside `C:\Windows` (an AppData path) under a `\Microsoft\Windows\` task name is
+worth a look.
 
 **Caveat.** Timestamps are UTC. A task present in `Tree` but absent from `Tasks` (or the reverse) is
 worth noting - the two are meant to agree.
@@ -354,11 +359,11 @@ rather than adding one.
 | `app_paths` | `CurrentVersion\App Paths` | How a bare command name resolves to an executable. The path is the key's **default value** - change it and typing the name runs something else, with no path anywhere to give it away |
 | `safe_boot_services` | `Control\SafeBoot\{Minimal,Network}` | What still starts in Safe Mode - the boot people use to clean a machine, which is exactly why persistence gets placed here. `entry_type` is the key's default value (`Service` or `Driver`) |
 | `zone_map` | `Internet Settings\ZoneMap` | Hosts, protocols and ranges assigned to a security zone. A host moved into Trusted Sites (zone 2) runs content every other zone blocks |
-| `app_permissions` | `CapabilityAccessManager\ConsentStore` | Which applications hold consent for microphone, camera or location, and when each last used it. The registry's own record of surveillance-capable access |
+| `app_permissions` | `CapabilityAccessManager\ConsentStore` (SOFTWARE, and each user's NTUSER) | Which applications hold consent for microphone, camera or location, and when each last used it. The registry's own record of surveillance-capable access. `user_name` is `(machine-wide)` for the machine's store (the label every machine-wide table carries; an older case's empty cells are relabelled on the next parse) and names the hive's owner for a user's - most last-use times are in the user's |
 | `shared_dlls` | `CurrentVersion\SharedDLLs` | Reference counts for shared libraries. Mostly inventory, and occasionally the only surviving record that a DLL was ever installed |
 | `hid_devices` | `Enum\HID` | Human interface devices enumerated - keyboards, mice, and anything presenting itself as one |
 | `network_cards` | `Windows NT\CurrentVersion\NetworkCards` | The adapter inventory by installation index. Names cards that no longer have an interface, which is how a removed adapter leaves a trace |
-| `system_configuration` | the flat config keys | Settings rather than artifacts: power and fast startup, locale, time source, TCP/IP identity, search scope, shell folders, taskbar. Same shape as `SecurityPosture`, which holds the security-relevant subset |
+| `system_configuration` | the flat config keys | Settings rather than artifacts: power and fast startup, locale, time source, TCP/IP identity, search scope, shell folders, taskbar, and Explorer history (`Start_TrackDocs`, `Start_TrackProgs`). Same shape as `SecurityPosture`, which holds the security-relevant subset. **An empty RecentDocs with `Start_TrackDocs` disabled is the setting, not missing evidence**: with 'Show recently opened items' off, Windows empties RecentDocs and the Recent folder |
 
 **`AutoStartPrograms` alone overstates persistence.** It lists what the Run keys hold, and Windows
 records separately whether each of those is enabled. Join them - `startup_state` and `disabled_at`
@@ -404,9 +409,12 @@ rule table rather than one conversion. Under `TimeZoneInformation` alone:
 | Value | Raw | `decoded` |
 |---|---|---|
 | `Bias` | `4294967176` | `-120 minutes  (UTC+02:00)` |
+| `Bias` / `ActiveTimeBias` that is not a usable offset | `abc`, or a REG_QWORD `4294967296` | `unknown  (not a usable offset; raw value abc)` - never `0 minutes  (UTC+00:00)` |
 | `StandardBias` / `DaylightBias` | `0` / `4294967236` | an **additional** shift while that season is in force, not a UTC offset |
 | `StandardName` / `DaylightName` | `@tzres.dll,-342` | the name read from `Time Zones\<TimeZoneKeyName>\Std` in this evidence's own SOFTWARE hive |
 | `StandardStart` / `DaylightStart` | 16 bytes | `last Thursday of October at 23:59:59.999` |
+| `Dynamic DST\<year>` | 44-byte TZI | that year's rule, e.g. `UTC+02:00, no seasonal change` (Egypt 2015-2022) or `UTC+02:00; daylight saving +60 min from the last Thursday of April at 23:59:59 to the last Thursday of October at 23:59:59` |
+| `Dynamic DST\FirstEntry` / `LastEntry` | a year | the first / last year with its own rule |
 
 **`StandardStart` and `DaylightStart` are not SYSTEMTIME.** They carry
 SYSTEMTIME's fields with `wDayOfWeek` moved to the end. Read the documented way
@@ -415,9 +423,18 @@ without an error. `TimeZoneInfo.agrees_with_tzi` records whether the decoded
 rules matched the `TZI` blob, which stores the same two transitions in the
 documented order; `yes` means two independent readings agreed.
 
+**Year-by-year rules.** The `Dynamic DST` rows come from `Time Zones\<TimeZoneKeyName>\Dynamic DST` in the evidence's own SOFTWARE hive. Windows uses a year's own rule before the static StandardStart / DaylightStart (which hold only the current law), unless `DynamicDaylightTimeDisabled` is 1; a year before FirstEntry takes FirstEntry's rule, after LastEntry LastEntry's. To convert a timestamp from a past year to the machine's local time, read that year's row, not the static rule.
+
 `TimeZoneInfo.bias` is **signed minutes**, and Windows computes local = UTC +
 bias, so a NEGATIVE bias is a zone AHEAD of UTC. `utc_offset` carries the form a
 person reads.
+
+**An unusable bias is unknown, not UTC.** A `Bias`, `ActiveTimeBias`,
+`StandardBias` or `DaylightBias` that is not a whole number, not exactly four
+bytes, at or beyond 2^32, or outside -840..+840 minutes decodes as
+`unknown  (not a usable offset; raw value ...)`, and the raw column keeps the
+value. Never read such a row as UTC+00:00; `TimeZoneInfo` leaves the same value
+NULL.
 
 ## BAM and DAM entries
 
@@ -511,7 +528,31 @@ Per artifact table, not against a generic one:
   dialog, inside whatever program opened it. Answering *who* needs another
   artifact - `LastSaveMRU.application` names the program that last used a
   dialog in a folder, and UserAssist, RecentDocs and Prefetch say what was
-  running at the time.
+  running at the time. The shell renders a view the same way whoever drives it -
+  a person, a script, an RPA tool or an **AI agent** - so a bag is never on its
+  own proof a person browsed. The `ShellBag Explored by AI Agent` correlation
+  wing ties a bag to the agent working in that folder at the same time.
+- **Explored vs only listed (`node_slot`)** - a folder's BagMRU node carries a
+  `node_slot` only when its view was actually displayed; a folder you merely
+  traversed (e.g. by pasting a deep path into the address bar) appears in the
+  tree with **no** `node_slot`. So `node_slot IS NOT NULL` is "has explored":
+  ```sql
+  SELECT file_name, node_slot, bag_views FROM Shellbags
+  WHERE node_slot IS NOT NULL ORDER BY file_name;   -- displayed, not just traversed
+  ```
+- **When the view was configured (`bag_last_written`)** - the write time of the
+  `Bags\<node_slot>` key, i.e. when this folder's view was last set up
+  (displayed). Distinct from the shell item's own FAT `created/modified/accessed`
+  and from `last_written` (the BagMRU node's time). The precise "it was
+  rendered" moment; empty for a node with no `node_slot`.
+- **Archive browsed as a folder (`archive_format`)** - zip has long opened as a
+  folder in Explorer; since the Sept-2023 Windows 11 libarchive update 7z, rar,
+  tar, tar.gz and tgz do too. `archive_format` names the format (else '') - a
+  common staging or exfiltration shape:
+  ```sql
+  SELECT file_name, archive_format, bag_last_written, user_name FROM Shellbags
+  WHERE archive_format != '';
+  ```
 - **What a raw registry value actually means** - the persistence and
   configuration tables carry a decoded column beside the raw one:
   `data_decoded` on the ASEP tables, `value_decoded` on the configuration

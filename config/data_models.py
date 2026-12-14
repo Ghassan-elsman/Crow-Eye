@@ -135,6 +135,12 @@ class GlobalConfig:
     ntfs_integrity_weekly_full_parse: bool = True   # Sentinel only
     # D11: an annotation until it is tuned in the lab, then 'alert'. Reserved.
     ntfs_integrity_usn_witness_mode: str = 'annotation'
+    # Settings -> General -> "File and program links" (round CE48-ID, ruling
+    # Q3; read by correlation_engine/engine/file_links.py through
+    # read_global_setting): Prefetch records a run's start only, so with no
+    # time window chosen a run reaches this many minutes past its start when
+    # a file change is called "changed while it ran".
+    file_links_prefetch_run_reach_minutes: int = 10
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -175,6 +181,7 @@ class GlobalConfig:
             'ntfs_integrity_timestamp_stego': self.ntfs_integrity_timestamp_stego,
             'ntfs_integrity_weekly_full_parse': self.ntfs_integrity_weekly_full_parse,
             'ntfs_integrity_usn_witness_mode': self.ntfs_integrity_usn_witness_mode,
+            'file_links_prefetch_run_reach_minutes': self.file_links_prefetch_run_reach_minutes,
         }
     
     @classmethod
@@ -221,6 +228,7 @@ class GlobalConfig:
             ntfs_integrity_timestamp_stego=data.get('ntfs_integrity_timestamp_stego', False),
             ntfs_integrity_weekly_full_parse=data.get('ntfs_integrity_weekly_full_parse', True),
             ntfs_integrity_usn_witness_mode=data.get('ntfs_integrity_usn_witness_mode', 'annotation'),
+            file_links_prefetch_run_reach_minutes=data.get('file_links_prefetch_run_reach_minutes', 10),
         )
     
     @classmethod
@@ -258,7 +266,8 @@ class GlobalConfig:
             ntfs_integrity_txf_efs=True,
             ntfs_integrity_timestamp_stego=False,
             ntfs_integrity_weekly_full_parse=True,
-            ntfs_integrity_usn_witness_mode='annotation'
+            ntfs_integrity_usn_witness_mode='annotation',
+            file_links_prefetch_run_reach_minutes=10,
         )
 
 

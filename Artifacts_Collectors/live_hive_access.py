@@ -92,7 +92,7 @@ ROUTE_API = "api:winreg"
 
 
 def _kind(hive_label):
-    """SYSTEM from "SYSTEM", NTUSER.DAT from "NTUSER.DAT[Ghass]".
+    """SYSTEM from "SYSTEM", NTUSER.DAT from "NTUSER.DAT[analyst]".
 
     Per-user labels carry the profile so two users' hives do not collide in the
     case, but the validation and export tables are keyed on the hive KIND -
@@ -111,16 +111,20 @@ def _is_admin():
 
 
 def _validates(path, components):
-    """Does this file open as a hive, and does the key that must be there open?"""
+    """Does this file open as a hive, and does the key that must be there open?
+
+    Read with crow_regf, Crow-Eye's own hive reader: the key is
+    matched case-insensitively, as Windows matches it, and the file is let go
+    before returning so the acquired hive is not held open."""
     try:
-        from Registry import Registry
+        from Artifacts_Collectors.crow_regf import Registry
     except ImportError:
         # Cannot check, so do not claim it passed. The caller decides.
         return True
     try:
-        reg = Registry.Registry(path)
-        if components:
-            reg.open("\\".join(components))
+        with Registry.Registry(path) as reg:
+            if components:
+                reg.open("\\".join(components))
         return True
     except Exception as exc:
         logger.debug("acquired hive %s did not validate: %s", path, exc)
@@ -255,7 +259,7 @@ def acquire_hive(hive_label, on_disk_path=None, allow_snapshot_creation=True):
         yield "", ROUTE_API
     finally:
         if workspace:
-            shutil.rmtree(workspace, ignore_errors=True)
+            _remove_tree(workspace)
 
 
 # ---------------------------------------------------------------------------
@@ -272,12 +276,22 @@ _acquired = {}
 _workspace = None
 
 
+def _remove_tree(path):
+    """The folder of acquired hives removed, after releasing any hive read from
+    it (crow_regf maps the file; see crow_regf.remove_tree)."""
+    try:
+        from Artifacts_Collectors.crow_regf import remove_tree
+        remove_tree(path)
+    except ImportError:                                     # pragma: no cover
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def _shared_workspace():
     global _workspace
     if _workspace is None:
         import atexit
         _workspace = tempfile.mkdtemp(prefix="crow_eye_hives_")
-        atexit.register(shutil.rmtree, _workspace, True)
+        atexit.register(_remove_tree, _workspace)
     return _workspace
 
 
@@ -336,7 +350,7 @@ def release():
     global _workspace
     _acquired.clear()
     if _workspace:
-        shutil.rmtree(_workspace, ignore_errors=True)
+        _remove_tree(_workspace)
         _workspace = None
 
 

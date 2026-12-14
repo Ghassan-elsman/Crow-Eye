@@ -60,17 +60,51 @@ function mockBridge() {
   }
 }
 
-export function getBridge() {
-  if (bridgePromise) return bridgePromise
-  bridgePromise = new Promise((resolve) => {
-    if (window.qt && window.qt.webChannelTransport && window.QWebChannel) {
-      new window.QWebChannel(window.qt.webChannelTransport, (channel) => resolve(channel.objects.bridge))
-    } else {
-      console.warn('[lnkjl] QWebChannel not available - using mock data')
-      resolve(mockBridge())
-    }
-  })
+// Plain words for the screen; the technical reason goes to the log (the
+// dialog's page forwards console messages to Crow-Eye's log).
+export const NOT_LOADED = "This view didn't load."
+export const NOT_ANSWERING = "This view didn't load. Crow-Eye stopped answering."
+export const NO_CHANNEL = "This view couldn't connect to Crow-Eye."
+
+export class BridgeError extends Error {
+  constructor(message, detail) {
+    super(message)
+    this.name = 'BridgeError'
+    this.detail = detail || ''
+  }
+}
+
+// The channel handshake runs once. Each caller waits on it for HANDSHAKE_MS
+// at most, so a handshake that never completes ends in an error and Retry
+// instead of a loading screen for good - and Retry waits on the same
+// handshake again rather than building a second channel on one transport.
+export const HANDSHAKE_MS = 15000
+let bridgeReady = null
+
+function connect() {
+  if (!bridgePromise) {
+    bridgePromise = new Promise((resolve) => {
+      if (window.qt && window.qt.webChannelTransport && window.QWebChannel) {
+        new window.QWebChannel(window.qt.webChannelTransport, (channel) => resolve(channel.objects.bridge))
+      } else {
+        console.warn('[lnkjl] QWebChannel not available - using mock data')
+        resolve(mockBridge())
+      }
+    })
+    bridgePromise.then((b) => { bridgeReady = b })
+  }
   return bridgePromise
+}
+
+export function getBridge() {
+  if (bridgeReady) return Promise.resolve(bridgeReady)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      console.error('[bridge] no answer to the channel handshake')
+      reject(new BridgeError(NO_CHANNEL, 'handshake'))
+    }, HANDSHAKE_MS)
+    connect().then((b) => { clearTimeout(timer); resolve(b) })
+  })
 }
 
 // Data getters run off Crow-Eye's GUI thread when the bridge offers callAsync
@@ -81,6 +115,45 @@ export function getBridge() {
 let asyncSeq = 0
 const asyncPending = new Map()
 let asyncHooked = null
+
+// A call is never given up for being slow: a big case legitimately takes
+// minutes (an MFT/USN search 97 s, a timeline day 70 s). After CALL_CHECK_MS
+// without an answer the page asks Crow-Eye whether it is still running the
+// call (AsyncBridge.asyncRunning) and keeps waiting while it is.
+//
+// Only an explicit "no" fails the call. A check that gets no answer within
+// PROBE_MS means nothing by itself: the question is answered on Crow-Eye's
+// GUI thread, which can be busy for that long while the call itself is still
+// running. It is asked again after PROBE_MS, and the call fails only after
+// PROBE_MISSES unanswered checks in a row (about three minutes with no answer
+// at all). A bridge without asyncRunning gets CALL_CEILING_MS in all.
+export const CALL_CHECK_MS = 60000
+export const PROBE_MS = 30000
+export const PROBE_MISSES = 3
+export const CALL_CEILING_MS = 10 * 60000
+
+// 'yes' | 'no' | 'unknown' (the check went unanswered).
+function stillRunning(bridge, id, startedAt) {
+  return new Promise((resolve) => {
+    if (typeof bridge.asyncRunning !== 'function') {
+      resolve(Date.now() - startedAt < CALL_CEILING_MS ? 'yes' : 'no')
+      return
+    }
+    let settled = false
+    const answer = (state) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(state)
+    }
+    const timer = setTimeout(() => answer('unknown'), PROBE_MS)
+    try {
+      bridge.asyncRunning(id, (alive) => answer(alive ? 'yes' : 'no'))
+    } catch (e) {
+      answer('unknown')
+    }
+  })
+}
 
 function canCallAsync(bridge, method) {
   return !!(bridge && bridge.callAsync && bridge.asyncResult && /^get/.test(method))
@@ -95,19 +168,41 @@ function callViaAsync(bridge, method, args) {
     })
   }
   const id = `${method}#${++asyncSeq}`
-  return new Promise((resolve) => {
-    asyncPending.set(id, resolve)
+  const startedAt = Date.now()
+  return new Promise((resolve, reject) => {
+    let timer = null
+    let misses = 0
+    const fail = (why) => {
+      asyncPending.delete(id)
+      console.error(`[bridge] ${method}: ${why}`)
+      reject(new BridgeError(NOT_ANSWERING, why))
+    }
+    const check = () => {
+      timer = null
+      stillRunning(bridge, id, startedAt).then((state) => {
+        if (!asyncPending.has(id)) return              // answered meanwhile
+        if (state === 'yes') { misses = 0; timer = setTimeout(check, CALL_CHECK_MS); return }
+        if (state === 'no') { fail('no answer, and Crow-Eye is not running it'); return }
+        misses += 1
+        if (misses >= PROBE_MISSES) { fail('Crow-Eye did not answer for minutes'); return }
+        timer = setTimeout(check, PROBE_MS)
+      })
+    }
+    asyncPending.set(id, (payload) => { clearTimeout(timer); resolve(payload) })
+    timer = setTimeout(check, CALL_CHECK_MS)
     bridge.callAsync(method, id, JSON.stringify(args))
   })
 }
 
-// A slot that raised answers {"__asyncError": ...}: logged, and null to the
-// caller - what the synchronous call gave when its slot raised.
+// A slot that raised answers {"__asyncError": ...}. It used to become null,
+// and a dashboard waiting for its first payload then showed its loading
+// screen forever. It is now a failed call: logged, and the dashboard shows
+// its error and Retry.
 function parseAnswer(method, raw) {
   const out = JSON.parse(raw || 'null')
   if (out && typeof out === 'object' && out.__asyncError) {
     console.error(`[bridge] ${method}: ${out.__asyncError}`)
-    return null
+    throw new BridgeError(NOT_LOADED, out.__asyncError)
   }
   return out
 }

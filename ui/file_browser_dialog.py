@@ -38,6 +38,25 @@ except Exception:   # pragma: no cover
 _MAX_ROWS = 5000
 _REL = QtCore.Qt.UserRole
 _LOADED = QtCore.Qt.UserRole + 1
+_ENTRY = QtCore.Qt.UserRole + 2        # a tree node's listing entry (a link's target, the orphans folder)
+
+
+def _status_text(e) -> str:
+    """The Status column: deleted, a link and where it points, an orphaned name."""
+    parts = []
+    if e.get("deleted"):
+        parts.append("deleted (in the MFT only)")
+    if "link" in e:
+        kind = e.get("link_kind") or "link"
+        parts.append(("%s to %s" % (kind, e["link"])) if e.get("link") else
+                     "%s (its target is not in the parsed MFT)" % kind)
+    if e.get("virtual"):
+        parts.append("names the MFT can no longer place in a folder")
+    if e.get("orphaned_from") is not None:
+        parts.append("orphaned: its folder (record %s) is gone or reused" % e["orphaned_from"])
+        if e.get("now"):
+            parts.append("record now holds %s" % e["now"])
+    return "; ".join(parts)
 
 
 def _human(n) -> str:
@@ -276,7 +295,9 @@ class _SizesThread(QtCore.QThread):
                 for entry in it:
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            if not entry.is_symlink():
+                            # A junction is a directory too: following one counts its target
+                            # twice (All Users is ProgramData) or loops (Application Data).
+                            if not entry.is_symlink() and not _junction(entry):
                                 stack.append(entry.path)
                         else:
                             yield entry.path, entry.stat(follow_symlinks=False).st_size
@@ -284,9 +305,103 @@ class _SizesThread(QtCore.QThread):
                         self.unreadable += 1
 
 
-# Sources whose folder listing reads through Crow-Eye's own NTFS/VSS readers and can take seconds:
-# listed off the GUI thread. A live volume answers in milliseconds and is listed in place.
-_SLOW_KINDS = ("image", "image_shadow", "hidden_shadow")
+def _junction(entry) -> bool:
+    check = getattr(entry, "is_junction", None)
+    try:
+        return bool(check()) if check is not None else False
+    except OSError:
+        return True
+
+
+# Sources whose folder listing reads through Crow-Eye's own NTFS/VSS readers, or the whole parsed
+# MFT (the saved listing's orphaned entries), and can take seconds: listed off the GUI thread. A live
+# volume answers in milliseconds and is listed in place.
+_SLOW_KINDS = ("image", "image_shadow", "hidden_shadow", "saved")
+
+
+class _NoteLabel(QtWidgets.QLabel):
+    """The browser's one-line note; the window shows it on its own message line."""
+    changed = QtCore.pyqtSignal(str)
+
+    def setText(self, text):
+        super().setText(text)
+        self.changed.emit(text or "")
+
+
+class _SearchThread(QtCore.QThread):
+    """A name search over the open source (Source.search), off the GUI thread: cancellable, with
+    progress, results capped. The source's lock is held only by sources that read one handle
+    the listing also uses (an image, a rebuilt shadow copy); a live volume and the saved listing
+    (its own connection) search beside the browsing."""
+    progress = QtCore.pyqtSignal(int, int, str)
+    done = QtCore.pyqtSignal(object)
+
+    def __init__(self, source, lock, pattern, rel, limit, parent=None):
+        super().__init__(parent)
+        self.source, self.lock, self.pattern, self.rel, self.limit = source, lock, pattern, rel, limit
+        self.cancelled = False
+
+    def run(self):
+        from Artifacts_Collectors.app_acquisition.sources import SearchCancelled
+        import contextlib
+        guard = self.lock if getattr(self.source, "kind", "") in _SLOW_KINDS[:3] else contextlib.nullcontext()
+        try:
+            with guard:
+                res = self.source.search(self.pattern, self.rel, cancelled=lambda: self.cancelled,
+                                         progress=lambda f, n, cur: self.progress.emit(f, n, cur or ""),
+                                         limit=self.limit)
+            self.done.emit({"found": res[0], "folders": res[1], "unreadable": res[2], "more": res[3]})
+        except SearchCancelled:
+            self.done.emit({"cancelled": True})
+        except Exception as exc:
+            self.done.emit({"error": str(exc) or type(exc).__name__})
+
+
+class _Breadcrumb(QtWidgets.QWidget):
+    """The open folder's path as buttons, one per folder: a click opens that folder. A click on
+    the empty space beside them (or Ctrl+L) turns it into the editable path."""
+    picked = QtCore.pyqtSignal(str)
+    edit = QtCore.pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._box = QtWidgets.QHBoxLayout(self)
+        self._box.setContentsMargins(6, 0, 6, 0)
+        self._box.setSpacing(0)
+        self.setCursor(QtCore.Qt.IBeamCursor)
+        self.setToolTip("Click a folder to open it; click the empty space to type a path (Ctrl+L)")
+        self.setMinimumWidth(80)
+
+    def set_path(self, prefix, rel):
+        while self._box.count():
+            item = self._box.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        parts = [p for p in (rel or "").split("\\") if p]
+        crumbs = [((prefix.rstrip("\\") or "\\"), "")]
+        for i, part in enumerate(parts):
+            crumbs.append((part, "\\".join(parts[:i + 1])))
+        # The deepest folders are the ones kept in view: the rest fold into the first button.
+        shown = crumbs if len(crumbs) <= 6 else [crumbs[0], ("\u2026", crumbs[-6][1])] + crumbs[-5:]
+        for i, (label, target) in enumerate(shown):
+            if i:
+                sep = QtWidgets.QLabel(" \u203a ")
+                if _theme is not None:
+                    _theme.set_role(sep, "muted")
+                self._box.addWidget(sep)
+            b = QtWidgets.QToolButton()
+            b.setText(label)
+            b.setAutoRaise(True)
+            b.setCursor(QtCore.Qt.PointingHandCursor)
+            b.setToolTip("Open %s" % (prefix + target if target else prefix))
+            b.clicked.connect(lambda _c=False, t=target: self.picked.emit(t))
+            self._box.addWidget(b)
+        self._box.addStretch(1)
+
+    def mousePressEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.edit.emit()
+        super().mousePressEvent(event)
 
 
 class _ListThread(QtCore.QThread):
@@ -313,6 +428,7 @@ class FileBrowserWidget(QtWidgets.QWidget):
 
     checked_changed = QtCore.pyqtSignal(int)
     selected = QtCore.pyqtSignal(str, bool)        # rel, is_dir: what the related panel describes
+    SEARCH_LIMIT = 5000
     sizing = QtCore.pyqtSignal(int, int)           # folders added up, folders in all
     # A right-click choice the window acts on: (action, [(rel, is_dir), ...]).
     context_action = QtCore.pyqtSignal(str, object)
@@ -332,6 +448,12 @@ class FileBrowserWidget(QtWidgets.QWidget):
         self._sizer = None
         self._back: List[str] = []                   # folders visited before this one
         self._forward: List[str] = []
+        # Folder sizes are added up when asked (Folder sizes), or on every folder when the
+        # examiner turned "Add up sizes automatically" on - a live C: root is the whole drive.
+        self.auto_size = False
+        self._sizing_rels = set()
+        self._pending_select = None
+        self._search = None
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         bar = QtWidgets.QHBoxLayout()
@@ -348,15 +470,32 @@ class FileBrowserWidget(QtWidgets.QWidget):
         self.path_edit = QtWidgets.QLineEdit()
         self.path_edit.setPlaceholderText("The full path, e.g. C:\\Users\\name\\AppData")
         self.path_edit.setToolTip("The full path of the open folder; type one and press Enter to go there")
+        self.crumbs = _Breadcrumb()
+        self.path_stack = QtWidgets.QStackedWidget()
+        self.path_stack.addWidget(self.crumbs)
+        self.path_stack.addWidget(self.path_edit)
+        self.path_stack.setMinimumWidth(120)
+        self.path_stack.setFixedHeight(max(self.path_edit.sizeHint().height(), 34))
         self.filter_edit = QtWidgets.QLineEdit()
         self.filter_edit.setPlaceholderText("Filter this folder...")
-        self.filter_edit.setMaximumWidth(260)
-        bar.setSpacing(8)
+        self.filter_edit.setToolTip("Show only the entries of this folder whose name holds this (Ctrl+F)")
+        self.filter_edit.setMaximumWidth(200)
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("Search below here...")
+        self.search_edit.setToolTip("Search this folder and every folder below it by name (Enter): text is "
+                                    "found anywhere in the name; * and ? are wildcards (*.lnk, report??.docx). "
+                                    "Links are never followed. Ctrl+Shift+F")
+        self.search_edit.setMaximumWidth(220)
+        for b in (self.back_btn, self.forward_btn, self.up_btn):
+            b.setText(b.text().split("  ")[0] if b is not self.forward_btn else "\u2192")
+            b.setMinimumWidth(40)
+        bar.setSpacing(6)
         bar.addWidget(self.back_btn)
         bar.addWidget(self.forward_btn)
         bar.addWidget(self.up_btn)
-        bar.addWidget(self.path_edit, 1)
+        bar.addWidget(self.path_stack, 1)
         bar.addWidget(self.filter_edit)
+        bar.addWidget(self.search_edit)
         v.addLayout(bar)
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         split.setChildrenCollapsible(False)
@@ -382,18 +521,22 @@ class FileBrowserWidget(QtWidgets.QWidget):
         # The name keeps a readable width of its own (a stretched column is the first to give way
         # when the panel narrows); the last column takes what is left.
         hdr.setSectionResizeMode(0, QtWidgets.QHeaderView.Interactive)
-        self.table.setColumnWidth(0, 300)
+        self.table.setColumnWidth(0, 240)
         for col in (1, 3, 4):
             hdr.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(5, QtWidgets.QHeaderView.Stretch)
         hdr.setMinimumSectionSize(60)
         hdr.setSectionResizeMode(SHARE_COL, QtWidgets.QHeaderView.Fixed)
-        self.table.setColumnWidth(SHARE_COL, 170)
+        self.table.setColumnWidth(SHARE_COL, 120)
+        self.table.horizontalHeaderItem(SHARE_COL).setText("Share")
+        self.table.horizontalHeaderItem(SHARE_COL).setToolTip("Its share of everything this folder holds; "
+                                                               "~ until every folder in it is added up")
+        self.tree.setMinimumWidth(140)
         split.addWidget(self.tree)
         split.addWidget(self.table)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 5)
-        split.setSizes([300, 760])
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 4)
+        split.setSizes([220, 880])
         self.pages = QtWidgets.QStackedWidget()
         self.empty = empty = QtWidgets.QLabel("Nothing open yet. Pick a source above - this machine, a forensic image, "
                                               "one of its shadow copies or the case's saved listing - and press Open.")
@@ -409,8 +552,45 @@ class FileBrowserWidget(QtWidgets.QWidget):
         self.pages.addWidget(self.loading)
         self._list_token = 0
         self._list_threads = []
+        found_page = QtWidgets.QWidget()
+        fl = QtWidgets.QVBoxLayout(found_page)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(6)
+        fh = QtWidgets.QHBoxLayout()
+        self.found_label = QtWidgets.QLabel("")
+        self.found_label.setWordWrap(True)
+        self.found_cancel = QtWidgets.QPushButton("Stop")
+        self.found_back = QtWidgets.QPushButton("Back to the folder")
+        for b in (self.found_cancel, self.found_back):
+            if _theme is not None:
+                _theme.set_variant(b, "ghost")
+        fh.addWidget(self.found_label, 1)
+        fh.addWidget(self.found_cancel)
+        fh.addWidget(self.found_back)
+        fl.addLayout(fh)
+        self.found = QtWidgets.QTableWidget(0, 5)
+        self.found.setHorizontalHeaderLabels(["Name", "Folder", "Size", "Modified (UTC)", "Status"])
+        self.found.verticalHeader().hide()
+        self.found.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.found.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.found.setAlternatingRowColors(True)
+        self.found.setShowGrid(False)
+        self.found.setWordWrap(False)
+        self.found.setTextElideMode(QtCore.Qt.ElideMiddle)
+        self.found.verticalHeader().setDefaultSectionSize(28)
+        fhd = self.found.horizontalHeader()
+        fhd.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        fhd.setSectionResizeMode(0, QtWidgets.QHeaderView.Interactive)
+        fhd.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        for col in (2, 3):
+            fhd.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
+        self.found.setColumnWidth(0, 220)
+        self.found.setSortingEnabled(True)
+        self.found.setToolTip("Double-click (or Enter) to open the folder with the entry selected")
+        fl.addWidget(self.found, 1)
+        self.pages.addWidget(found_page)               # index 3
         v.addWidget(self.pages, 1)
-        self.note = QtWidgets.QLabel("")
+        self.note = _NoteLabel("")
         if _theme is not None:
             _theme.set_role(self.note, "muted")
         v.addWidget(self.note)
@@ -418,20 +598,36 @@ class FileBrowserWidget(QtWidgets.QWidget):
         self.up_btn.clicked.connect(self.go_up)
         self.back_btn.clicked.connect(self.go_back)
         self.forward_btn.clicked.connect(self.go_forward)
+        # Click a column's header to sort by it (again to reverse); folders stay above files.
+        self._sort = (0, QtCore.Qt.AscendingOrder)
+        hdr.setSectionsClickable(True)
+        hdr.setSortIndicatorShown(True)
+        hdr.setSortIndicator(0, QtCore.Qt.AscendingOrder)
+        hdr.sectionClicked.connect(self._sort_by)
         for keys, fn in (("Alt+Left", self.go_back), ("Alt+Right", self.go_forward), ("Alt+Up", self.go_up),
-                         ("Backspace", self.go_up)):
+                         ("Backspace", self.go_up), ("F5", self.refresh), ("Ctrl+L", self._focus_path),
+                         ("Ctrl+F", self._focus_filter), ("Ctrl+Shift+F", self._focus_search),
+                         ("Escape", self._escape)):
             sc = QtWidgets.QShortcut(QtGui.QKeySequence(keys), self)
             sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.viewport().installEventFilter(self)
+        self.table.installEventFilter(self)
         self.tree.viewport().installEventFilter(self)
-        self.path_edit.returnPressed.connect(lambda: self.open(self._typed_path()))
+        self.path_edit.returnPressed.connect(self._path_entered)
+        self.path_edit.editingFinished.connect(lambda: self.path_stack.setCurrentIndex(0))
+        self.crumbs.picked.connect(lambda rel: self.open(rel))
+        self.crumbs.edit.connect(self._focus_path)
+        self.search_edit.returnPressed.connect(lambda: self.search(self.search_edit.text()))
+        self.found_cancel.clicked.connect(self.cancel_search)
+        self.found_back.clicked.connect(self._close_search)
+        self.found.cellDoubleClicked.connect(lambda r, _c: self.open_result(r))
+        self.found.installEventFilter(self)
         self.filter_edit.textChanged.connect(lambda *_: self._fill())
         self.tree.itemExpanded.connect(self._expand)
-        self.tree.itemClicked.connect(lambda item, _c: (self.open(item.data(0, _REL)),
-                                                        self.selected.emit(item.data(0, _REL) or "", True)))
+        self.tree.itemClicked.connect(self._tree_clicked)
         self.table.currentCellChanged.connect(self._current_changed)
         self.table.cellDoubleClicked.connect(self._double_clicked)
         self.table.itemChanged.connect(self._tick_changed)
@@ -451,6 +647,216 @@ class FileBrowserWidget(QtWidgets.QWidget):
         if self.current:
             self.open(self.current.rpartition("\\")[0])
 
+    def refresh(self):
+        """F5: read the open folder again, and forget what the tree read below it, so a folder made
+        (or a parse finished) since it was first expanded shows."""
+        if self.source is None:
+            return
+        node = self._tree_node(self.current)
+        if node is not None and node.data(0, _LOADED):
+            node.setData(0, _LOADED, False)
+            expanded = node.isExpanded()
+            node.takeChildren()
+            node.addChild(QtWidgets.QTreeWidgetItem(["..."]))
+            if expanded:
+                self._expand(node)
+        self.folder_sizes = {k: v for k, v in self.folder_sizes.items()
+                             if not k.startswith(self.current.lower())}
+        self.open(self.current, record=False)
+
+    def _tree_node(self, rel):
+        """The tree's node for ``rel``, when the tree has read that far."""
+        root = self.tree.topLevelItem(0)
+        node = root
+        if node is None or not rel:
+            return node
+        for part in rel.split("\\"):
+            nxt = None
+            for i in range(node.childCount()):
+                child = node.child(i)
+                if (child.data(0, _REL) or "").rsplit("\\", 1)[-1].lower() == part.lower():
+                    nxt = child
+                    break
+            if nxt is None:
+                return None
+            node = nxt
+        return node
+
+    def _focus_path(self):
+        self.path_edit.setText(self.full_path(self.current))
+        self.path_stack.setCurrentIndex(1)
+        self.path_edit.setFocus()
+        self.path_edit.selectAll()
+
+    def _path_entered(self):
+        self.path_stack.setCurrentIndex(0)
+        self.open(self._typed_path())
+
+    def _focus_search(self):
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
+    def _escape(self):
+        if self.path_stack.currentIndex() == 1:
+            self.path_stack.setCurrentIndex(0)
+        elif self.pages is not None and self.pages.currentIndex() == 3:
+            self.cancel_search()
+            self._close_search()
+        else:
+            win = self.window()
+            if isinstance(win, QtWidgets.QDialog):
+                win.reject()                     # Escape still closes the window, as before
+
+    # -- search ------------------------------------------------------------
+    def search(self, pattern):
+        """Search the open folder and everything below it by name, off the GUI thread."""
+        pattern = (pattern or "").strip()
+        if self.source is None or not pattern:
+            return
+        self.cancel_search()
+        base = self.current
+        t = _SearchThread(self.source, self.lock, pattern, base, self.SEARCH_LIMIT, self)
+        self._search = t
+        self._search_what = (pattern, base)
+        self.found.setSortingEnabled(False)
+        self.found.setRowCount(0)
+        self.found_label.setText("Searching %s for \"%s\"..." % (self.full_path(base), pattern))
+        self.found_cancel.show()
+        self.pages.setCurrentIndex(3)
+        t.progress.connect(lambda f, n, cur, t=t: self._search_progress(t, f, n, cur))
+        t.done.connect(lambda res, t=t: self._search_done(t, res))
+        t.start()
+
+    def _search_progress(self, t, folders, found, cur):
+        if t is not self._search:
+            return
+        pattern, base = self._search_what
+        what = "reading every name the case's MFT holds" if getattr(self.source, "kind", "") == "saved" \
+            else ("%s folders read" % "{:,}".format(folders))
+        self.found_label.setText("Searching %s for \"%s\"... %s%s" % (
+            self.full_path(base), pattern, what, ("; now in %s" % self.full_path(cur)) if cur else ""))
+
+    def _search_done(self, t, res):
+        if t is not self._search:
+            return
+        self._search = None
+        self.found_cancel.hide()
+        pattern, base = self._search_what
+        if res.get("cancelled"):
+            self.found_label.setText("Search for \"%s\" stopped." % pattern)
+            return
+        if res.get("error"):
+            self.found_label.setText("The search for \"%s\" failed: %s" % (pattern, res["error"]))
+            return
+        found = res["found"]
+        # Off while the rows go in (it is off since the search began, unless
+        # something turned it on meanwhile): a sorted fill moves a row under
+        # the cells still being written to it.
+        self.found.setSortingEnabled(False)
+        self.found.setRowCount(len(found))
+        folder_icon = self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon)
+        file_icon = self.style().standardIcon(QtWidgets.QStyle.SP_FileIcon)
+        for r, (folder, e) in enumerate(found):
+            name = QtWidgets.QTableWidgetItem(folder_icon if e["is_dir"] else file_icon, e["name"])
+            name.setData(_REL, (folder, e["name"]))
+            where = QtWidgets.QTableWidgetItem(self.full_path(folder))
+            where.setToolTip(self.full_path(folder))
+            cells = [name, where, QtWidgets.QTableWidgetItem("" if e["is_dir"] else _human(e.get("size"))),
+                     QtWidgets.QTableWidgetItem(_when(e.get("modified"))),
+                     QtWidgets.QTableWidgetItem(_status_text(e))]
+            for c, cell in enumerate(cells):
+                if e.get("deleted"):
+                    cell.setForeground(QtGui.QColor("#64748B"))
+                self.found.setItem(r, c, cell)
+        self.found.setSortingEnabled(True)
+        n = len(found)
+        msg = "%s found for \"%s\" in %s" % ("{:,}".format(n) if n else "Nothing", pattern, self.full_path(base))
+        if res.get("more"):
+            msg += " - the first %s; narrow the search to see the rest" % "{:,}".format(n)
+        if res.get("unreadable"):
+            msg += " - %d folder(s) could not be read" % res["unreadable"]
+        self.found_label.setText(msg + ".")
+
+    def cancel_search(self):
+        t = self._search
+        if t is not None:
+            t.cancelled = True
+
+    def wait_search(self, ms=10000):
+        t = self._search
+        if t is not None:
+            t.cancelled = True
+            t.wait(ms)
+
+    def _close_search(self):
+        if self.source is not None:
+            self.pages.setCurrentIndex(1)
+
+    def open_result(self, row):
+        item = self.found.item(row, 0)
+        if item is None or not item.data(_REL):
+            return
+        folder, name = item.data(_REL)
+        self._pending_select = name.lower()
+        self.pages.setCurrentIndex(1)
+        self.open(folder)
+
+    def _focus_filter(self):
+        self.filter_edit.setFocus()
+        self.filter_edit.selectAll()
+
+    def _sort_by(self, col):
+        """Sort the open folder by a column; the same column again reverses it."""
+        old_col, old_order = self._sort
+        order = (QtCore.Qt.DescendingOrder if (col == old_col and old_order == QtCore.Qt.AscendingOrder)
+                 else QtCore.Qt.AscendingOrder)
+        self._sort = (col, order)
+        self.table.horizontalHeader().setSortIndicator(col, order)
+        self._rows = self._sorted(self._rows)
+        self._fill()
+
+    def _sorted(self, rows):
+        col, order = getattr(self, "_sort", (0, QtCore.Qt.AscendingOrder))
+        base = self.current
+
+        def key(e):
+            rel = (base + "\\" + e["name"]) if base else e["name"]
+            if col in (SIZE_COL, SHARE_COL):
+                v = self._size_of(rel, e)[0]
+                v = -1 if v is None else v
+            elif col == 3:
+                v = e.get("modified") or ""
+            elif col == 4:
+                v = e.get("created") or ""
+            elif col == 5:
+                v = _status_text(e)
+            else:
+                v = e["name"].lower()
+            return v
+        desc = order == QtCore.Qt.DescendingOrder
+        out = sorted(rows, key=lambda e: (key(e), e["name"].lower()), reverse=desc)
+        # Folders first either way, as Explorer keeps them; the orphans folder first of all.
+        return sorted(out, key=lambda e: (not e.get("virtual"), not e["is_dir"]))
+
+    def _tree_clicked(self, item, _col=0):
+        rel = item.data(0, _REL) or ""
+        e = item.data(0, _ENTRY) or {}
+        self.follow(rel, e)
+        self.selected.emit(rel, True)
+
+    def follow(self, rel, e=None):
+        """Open a folder, or follow a link to where it points: All Users opens C:\\ProgramData, as
+        Explorer does. A link whose target this source cannot place (none recorded, another
+        volume) is opened as itself, which lists through it where the source can."""
+        from Artifacts_Collectors.app_acquisition.sources import link_target_rel
+        e = e or {}
+        target = link_target_rel(e.get("link") or "") if e.get("link") else None
+        if target is not None and target.lower() != (rel or "").lower():
+            self._pending_note = "Followed the link %s -> %s.  " % (self.full_path(rel), e["link"])
+            self.open(target)
+            return
+        self.open(rel)
+
     def _nav_state(self):
         self.back_btn.setEnabled(bool(self._back))
         self.forward_btn.setEnabled(bool(self._forward))
@@ -461,6 +867,16 @@ class FileBrowserWidget(QtWidgets.QWidget):
             self.forward_btn.setToolTip("Forward to %s (Alt+Right)" % self.full_path(self._forward[-1]))
 
     def eventFilter(self, obj, event):
+        # Enter on a row opens it (a folder, or a link followed), as a double-click does.
+        if obj is self.table and event.type() == QtCore.QEvent.KeyPress and                 event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            if self.table.currentRow() >= 0:
+                self._double_clicked(self.table.currentRow(), 0)
+                return True
+        if obj is self.found and event.type() == QtCore.QEvent.KeyPress and \
+                event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            if self.found.currentRow() >= 0:
+                self.open_result(self.found.currentRow())
+                return True
         # The mouse's own back and forward buttons, over the list or the tree.
         if event.type() == QtCore.QEvent.MouseButtonPress:
             if event.button() == QtCore.Qt.BackButton:
@@ -499,8 +915,8 @@ class FileBrowserWidget(QtWidgets.QWidget):
             return
         one = picks[0] if len(picks) == 1 else None
         what = ("\"%s\"" % one[0].rsplit("\\", 1)[-1]) if one else "%d items" % len(picks)
-        if one and one[1]:
-            menu.addAction("Open %s" % what).triggered.connect(lambda: self.open(one[0]))
+        if one and one[1] and row >= 0:
+            menu.addAction("Open %s" % what).triggered.connect(lambda: self._double_clicked(row, 0))
             menu.addSeparator()
         can_copy = bool(self.source and self.source.can_copy)
         if can_copy:
@@ -553,6 +969,8 @@ class FileBrowserWidget(QtWidgets.QWidget):
     # ── source ───────────────────────────────────────────────────────
     def set_source(self, source):
         self._stop_sizing()
+        self.cancel_search()
+        self._sizing_rels = set()
         self._back, self._forward = [], []
         self.source = source
         self.folder_sizes = {}
@@ -594,13 +1012,26 @@ class FileBrowserWidget(QtWidgets.QWidget):
         item.setData(0, _LOADED, True)
         item.takeChildren()
         rel = item.data(0, _REL) or ""
-        for e in sorted((e for e in self._entries(rel) if e["is_dir"]), key=lambda e: e["name"].lower())[:_MAX_ROWS]:
+        # The orphans folder is read on demand (the whole MFT): never by expanding the root.
+        entries = [] if (item.data(0, _ENTRY) or {}).get("virtual") else self._entries(rel)
+        link_icon = self.style().standardIcon(QtWidgets.QStyle.SP_DirLinkIcon)
+        for e in sorted((e for e in entries if e["is_dir"]),
+                        key=lambda e: (not e.get("virtual"), e["name"].lower()))[:_MAX_ROWS]:
             child = QtWidgets.QTreeWidgetItem([e["name"]])
             child.setData(0, _REL, (rel + "\\" + e["name"]) if rel else e["name"])
-            child.addChild(QtWidgets.QTreeWidgetItem(["..."]))
-            if e.get("deleted"):
-                child.setForeground(0, QtGui.QColor("#64748B"))
-                child.setToolTip(0, "Deleted: still in the MFT, not in use")
+            child.setData(0, _ENTRY, {k: e[k] for k in ("link", "link_kind", "virtual") if k in e})
+            if not e.get("virtual"):
+                child.addChild(QtWidgets.QTreeWidgetItem(["..."]))
+            tip = _status_text(e)
+            if "link" in e:
+                child.setIcon(0, link_icon)
+            if e.get("deleted") or e.get("virtual") or "link" in e:
+                child.setForeground(0, QtGui.QColor("#64748B" if e.get("deleted") else "#A5B4FC"))
+                f = child.font(0)
+                f.setItalic(True)
+                child.setFont(0, f)
+            if tip:
+                child.setToolTip(0, tip[0].upper() + tip[1:])
             item.addChild(child)
 
     def _entries(self, rel):
@@ -628,7 +1059,7 @@ class FileBrowserWidget(QtWidgets.QWidget):
             t.start()
             return
         rows = self._entries(rel)
-        if rel and not rows and not self.source.isdir(rel):
+        if rel and not rows and not self.source.isdir(rel) and not self._refused(rel):
             self.note.setText("Not found: %s" % self.full_path(rel))
             return
         self._show_folder(rel, rows, record)
@@ -638,10 +1069,16 @@ class FileBrowserWidget(QtWidgets.QWidget):
         token, rel, rows, isdir = res
         if token != self._list_token:
             return
-        if rel and not rows and not isdir:
+        if rel and not rows and not isdir and not self._refused(rel):
             self.note.setText("Not found: %s" % self.full_path(rel))
             return
         self._show_folder(rel, rows, record)
+
+    def _refused(self, rel):
+        try:
+            return self.source.refusal(rel) if self.source is not None else None
+        except Exception:
+            return None
 
     def _show_folder(self, rel, rows, record):
         self._stop_sizing()
@@ -649,19 +1086,72 @@ class FileBrowserWidget(QtWidgets.QWidget):
             self._back.append(self.current)
             self._forward = []
         self.current = rel
-        self._rows = sorted(rows, key=lambda e: (not e["is_dir"], e["name"].lower()))
+        self._rows = self._sorted(rows)
         self.path_edit.setText(self.full_path(rel))
+        self.crumbs.set_path(root_prefix(self.source), rel)
         self._nav_state()
+        if self.pages is not None and self.pages.currentIndex() == 3:
+            self.pages.setCurrentIndex(1)
         self._fill()
-        self._start_sizing()
+        self._select_pending()
+        self._sync_tree(rel)
+        if self.auto_size:
+            self._start_sizing()
+
+    def start_sizing(self):
+        """Add up the open folder's folders now (the Folder sizes button)."""
+        self._start_sizing(force=True)
+
+    def _select_pending(self):
+        name, self._pending_select = self._pending_select, None
+        if not name:
+            return
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 0)
+            if item is not None and item.text().lower() == name:
+                self.table.selectRow(r)
+                self.table.scrollToItem(item, QtWidgets.QAbstractItemView.PositionAtCenter)
+                self.table.setFocus()
+                return
+
+    def _sync_tree(self, rel):
+        """Expand the tree down to the open folder and select it, as Explorer does. A source whose
+        listing reads an image is only followed as far as the tree has already read."""
+        root = self.tree.topLevelItem(0)
+        if root is None:
+            return
+        node = root
+        reads = getattr(self.source, "kind", "") not in ("image", "image_shadow", "hidden_shadow")
+        for part in [p for p in (rel or "").split("\\") if p]:
+            if not node.data(0, _LOADED):
+                if not reads:
+                    break
+                self._expand(node)
+            node.setExpanded(True)
+            nxt = None
+            for i in range(node.childCount()):
+                child = node.child(i)
+                if (child.data(0, _REL) or "").rsplit("\\", 1)[-1].lower() == part.lower():
+                    nxt = child
+                    break
+            if nxt is None:
+                break
+            node = nxt
+        self.tree.blockSignals(True)
+        self.tree.setCurrentItem(node)
+        self.tree.blockSignals(False)
+        self.tree.scrollToItem(node)
 
     # ── sizes: added up in the background, shares from them ─────────────
-    def _start_sizing(self):
+    def _start_sizing(self, force=False):
         if self.source is None or getattr(self.source, "kind", "") == "saved" and not hasattr(self.source, "walk_files"):
             return
+        if not (force or self.auto_size):
+            return
         base = self.current
+        # A link is not added up (its target is counted where it lives), nor the orphans folder.
         folders = [((base + "\\" + e["name"]) if base else e["name"]) for e in self._rows
-                   if e["is_dir"] and not e.get("deleted")
+                   if e["is_dir"] and not e.get("deleted") and "link" not in e and not e.get("virtual")
                    and ((base + "\\" + e["name"]) if base else e["name"]).lower() not in self.folder_sizes]
         files = [((base + "\\" + e["name"]) if base else e["name"]) for e in self._rows
                  if not e["is_dir"] and e.get("size") is None and not e.get("deleted")]
@@ -669,6 +1159,7 @@ class FileBrowserWidget(QtWidgets.QWidget):
             return
         self._sizing_total = len(folders)
         self._sizing_done = 0
+        self._sizing_rels.update(f.lower() for f in folders[:_MAX_ROWS])
         t = _SizesThread(self.source, self.lock, folders[:_MAX_ROWS], files[:_MAX_ROWS], self)
         t.folder.connect(self._folder_sized)
         t.file_size.connect(self._file_sized)
@@ -714,10 +1205,15 @@ class FileBrowserWidget(QtWidgets.QWidget):
 
     def _size_of(self, rel, e):
         """(bytes or None, text, final) for one entry."""
+        if "link" in e:
+            return None, "link", True                  # where it points: Status and the tooltip
+        if e.get("virtual"):
+            return None, "-", True
         if e["is_dir"]:
             fs = self.folder_sizes.get(rel.lower())
             if fs is None:
-                return None, "adding up...", False
+                # Not added up: on request (Folder sizes), unless sizes are added up automatically.
+                return None, ("adding up..." if rel.lower() in self._sizing_rels else ""), False
             total, files, final = fs[:3]
             unreadable = fs[3] if len(fs) > 3 else 0
             if total is None:
@@ -771,6 +1267,8 @@ class FileBrowserWidget(QtWidgets.QWidget):
             if item is None:
                 continue
             frac = (b / total) if (total and b is not None) else (0.0 if total else None)
+            if "link" in e or e.get("virtual"):
+                frac = None                  # not counted here: a link's target is counted where it lives
             item.setData(_SHARE, (frac, bool(pending)))
             item.setToolTip("%s of %s in this folder%s" % (_human(b or 0), _human(total),
                                                            "; %d folder(s) still being added up" % pending
@@ -788,16 +1286,24 @@ class FileBrowserWidget(QtWidgets.QWidget):
         was_sorting = self.table.isSortingEnabled()
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(shown))
-        folder_icon = self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon)
-        file_icon = self.style().standardIcon(QtWidgets.QStyle.SP_FileIcon)
+        style = self.style()
+        folder_icon = style.standardIcon(QtWidgets.QStyle.SP_DirIcon)
+        file_icon = style.standardIcon(QtWidgets.QStyle.SP_FileIcon)
+        dir_link_icon = style.standardIcon(QtWidgets.QStyle.SP_DirLinkIcon)
+        file_link_icon = style.standardIcon(QtWidgets.QStyle.SP_FileLinkIcon)
         can_tick = bool(self.source and self.source.can_copy)
         for r, e in enumerate(shown):
             rel = (self.current + "\\" + e["name"]) if self.current else e["name"]
             self._row_of[rel.lower()] = r
-            name = QtWidgets.QTableWidgetItem(folder_icon if e["is_dir"] else file_icon, e["name"])
+            linked = "link" in e
+            icon = ((dir_link_icon if linked else folder_icon) if e["is_dir"] else
+                    (file_link_icon if linked else file_icon))
+            name = QtWidgets.QTableWidgetItem(icon, e["name"])
             name.setData(_REL, (rel, e["is_dir"]))
-            name.setToolTip(self.full_path(rel))
-            if can_tick:
+            name.setData(_ENTRY, {k: e[k] for k in ("link", "link_kind", "virtual") if k in e})
+            status = _status_text(e)
+            name.setToolTip(self.full_path(rel) + ("\n" + status[0].upper() + status[1:] if status else ""))
+            if can_tick and not linked and not e.get("virtual"):
                 name.setFlags(name.flags() | QtCore.Qt.ItemIsUserCheckable)
                 name.setCheckState(QtCore.Qt.Checked if rel in self._checked else QtCore.Qt.Unchecked)
             _b, size_text, final = self._size_of(rel, e)
@@ -807,8 +1313,11 @@ class FileBrowserWidget(QtWidgets.QWidget):
             cells = [name, size_item, QtWidgets.QTableWidgetItem(""),
                      QtWidgets.QTableWidgetItem(_when(e.get("modified"))),
                      QtWidgets.QTableWidgetItem(_when(e.get("created"))),
-                     QtWidgets.QTableWidgetItem("deleted (in the MFT only)" if e.get("deleted") else "")]
+                     QtWidgets.QTableWidgetItem(status)]
+            cells[-1].setToolTip(status)
             for c, cell in enumerate(cells):
+                if linked or e.get("virtual"):
+                    cell.setForeground(QtGui.QColor("#A5B4FC"))
                 if e.get("deleted"):
                     cell.setForeground(QtGui.QColor("#64748B"))
                     font = cell.font()
@@ -825,6 +1334,17 @@ class FileBrowserWidget(QtWidgets.QWidget):
         deleted = sum(1 for e in rows if e.get("deleted"))
         if deleted:
             msg += " - %d deleted entr%s the MFT still holds" % (deleted, "y" if deleted == 1 else "ies")
+        links = sum(1 for e in rows if "link" in e)
+        if links:
+            msg += " - %d link%s (double-click to follow)" % (links, "" if links == 1 else "s")
+        refused = self._refused(self.current) if not self._rows else None
+        if refused:
+            # Not an empty folder: Windows (or the image) would not list it, and says why.
+            msg = "%s could not be listed: %s" % (self.full_path(self.current), refused)
+            if "denied" in refused.lower():
+                msg += " - run Crow-Eye as administrator to read it"
+        msg = getattr(self, "_pending_note", "") + msg
+        self._pending_note = ""
         self._note_base = msg
         self.note.setText(msg)
 
@@ -842,8 +1362,9 @@ class FileBrowserWidget(QtWidgets.QWidget):
     def _double_clicked(self, row, _col):
         item = self.table.item(row, 0)
         rel, is_dir = item.data(_REL)
-        if is_dir:
-            self.open(rel)
+        e = item.data(_ENTRY) or {}
+        if is_dir or e.get("link"):
+            self.follow(rel, e)
 
     def _tick_changed(self, item):
         if item.column() != 0 or not item.data(_REL):
@@ -894,7 +1415,12 @@ class FileBrowserDialog(QtWidgets.QDialog):
 
     def _card(self, caption, hint=None):
         if _theme is not None:
-            return _theme.section_card(caption, hint)
+            card, body, head = _theme.section_card(caption, hint)
+            for i in range(1, head.count()):
+                w = head.itemAt(i).widget()
+                if isinstance(w, QtWidgets.QLabel):
+                    w.setWordWrap(True)          # a hint wraps rather than widening the window
+            return card, body, head
         box = QtWidgets.QGroupBox(caption)
         v = QtWidgets.QVBoxLayout(box)
         head = QtWidgets.QHBoxLayout()
@@ -968,16 +1494,19 @@ class FileBrowserDialog(QtWidgets.QDialog):
         self.image_path.setPlaceholderText("E01, VHD/VHDX, VMDK, raw ...")
         self.image_browse = self._variant(QtWidgets.QPushButton("Browse..."), "ghost")
         self.partition_combo = QtWidgets.QComboBox()
-        self.partition_combo.setMinimumWidth(220)
+        self.partition_combo.setMinimumWidth(160)
+        self.partition_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.image_copy_combo = QtWidgets.QComboBox()
-        self.image_copy_combo.setMinimumWidth(220)
+        self.image_copy_combo.setMinimumWidth(160)
+        self.image_copy_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.image_copy_combo.setToolTip("The partition as it is, or one of its own shadow copies")
         self.saved_radio = QtWidgets.QRadioButton("Saved listing (this case's MFT)")
         self.volume_combo = QtWidgets.QComboBox()
         self.volume_combo.setMinimumWidth(110)
         self.shadow_radio = QtWidgets.QRadioButton("Shadow copy of this machine")
         self.shadow_combo = QtWidgets.QComboBox()
-        self.shadow_combo.setMinimumWidth(420)
+        self.shadow_combo.setMinimumWidth(240)
+        self.shadow_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.shadow_find_btn = self._variant(QtWidgets.QPushButton("Find copies"), "ghost",
                                              "List every shadow copy of this machine, hidden ones too")
         self.shadow_window_btn = self._variant(QtWidgets.QPushButton("Shadow Copies..."), "ghost",
@@ -989,8 +1518,8 @@ class FileBrowserDialog(QtWidgets.QDialog):
         g.addWidget(self.live_radio, 0, 0)
         g.addWidget(self.drive_combo, 0, 1)
         g.addWidget(self.image_radio, 1, 0)
-        g.addWidget(self.image_path, 1, 1, 1, 2)
-        g.addWidget(self.image_browse, 1, 3)
+        g.addWidget(self.image_path, 1, 1, 1, 3)
+        g.addWidget(self.image_browse, 1, 4)
         pick = QtWidgets.QHBoxLayout()
         pick.setSpacing(8)
         pick.addWidget(self._field("Partition"))
@@ -998,20 +1527,21 @@ class FileBrowserDialog(QtWidgets.QDialog):
         pick.addSpacing(6)
         pick.addWidget(self._field("View"))
         pick.addWidget(self.image_copy_combo, 1)
-        g.addLayout(pick, 1, 4)
-        g.addWidget(self.saved_radio, 2, 0)
-        g.addWidget(self.volume_combo, 2, 1)
-        g.addWidget(self.shadow_radio, 3, 0)
-        g.addWidget(self.shadow_combo, 3, 1, 1, 2)
+        # Partition and View on a row of their own: beside the path they set the window's minimum.
+        g.addLayout(pick, 2, 1, 1, 4)
+        g.addWidget(self.saved_radio, 3, 0)
+        g.addWidget(self.volume_combo, 3, 1)
+        g.addWidget(self.shadow_radio, 4, 0)
+        g.addWidget(self.shadow_combo, 4, 1, 1, 2)
         buttons = QtWidgets.QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addWidget(self.shadow_find_btn)
         buttons.addWidget(self.shadow_window_btn)
         buttons.addStretch(1)
-        g.addLayout(buttons, 3, 3, 1, 2)
-        g.addWidget(self.open_btn, 0, 5, 4, 1, QtCore.Qt.AlignVCenter)
+        g.addLayout(buttons, 4, 3, 1, 2)
+        g.addWidget(self.open_btn, 0, 5, 5, 1, QtCore.Qt.AlignVCenter)
         g.setColumnStretch(2, 1)
-        g.setColumnStretch(4, 1)
+        g.setColumnStretch(3, 1)
         sv.addLayout(g)
         if live:
             # The form's live and shadow rows still drive the opening; the chips stand in for them.
@@ -1081,7 +1611,9 @@ class FileBrowserDialog(QtWidgets.QDialog):
         body.addWidget(side_card)
         body.setStretchFactor(0, 3)
         body.setStretchFactor(1, 1)
-        body.setSizes([1020, 520])
+        side_card.setMinimumWidth(220)
+        self._body = body
+        self._body_shared = False
         root.addWidget(body, 1)
         self._related_timer = QtCore.QTimer(self)
         self._related_timer.setSingleShot(True)
@@ -1123,9 +1655,19 @@ class FileBrowserDialog(QtWidgets.QDialog):
         self.app_btn.setEnabled(False)
         self.export_btn.setEnabled(False)
         self.collect_btn.setEnabled(False)
+        self.auto_sizes = QtWidgets.QCheckBox("Add up sizes automatically")
+        self.auto_sizes.setToolTip("Add up every folder's size as soon as it is opened. Off: sizes are added "
+                                   "up when you press Folder sizes (a live C:\\ root is the whole drive). "
+                                   "Remembered for you.")
+        self.auto_sizes.setChecked(self._remembered_auto_size())
+        self.browser.auto_size = self.auto_sizes.isChecked()
+        self.sizes_btn.setToolTip("Add up the size and file count of every folder in this one")
+        self.export_btn.setText("Export CSV")
+        for w in (self.auto_sizes, self.sizes_btn, self.export_btn):
+            self._fs_head.addWidget(w)
         row.addWidget(self.count_label)
         row.addStretch(1)
-        for b in (self.sizes_btn, self.export_btn, self.open_folder_btn, self.cancel_btn):
+        for b in (self.open_folder_btn, self.cancel_btn):
             row.addWidget(b)
         row.addSpacing(16)
         for b in (self.app_btn, self.recover_btn, self.collect_btn):
@@ -1143,6 +1685,10 @@ class FileBrowserDialog(QtWidgets.QDialog):
         self.partition_combo.activated.connect(lambda *_: self._list_image_copies())
         self.browser.selected.connect(self._selected)
         self.sizes_btn.clicked.connect(self._folder_sizes)
+        self.auto_sizes.toggled.connect(self._auto_sizes_toggled)
+        # One message line: the browser's note shows on the window's status line.
+        self.browser.note.hide()
+        self.browser.note.changed.connect(self._note)
         self.recover_btn.clicked.connect(self._recover)
         self.app_btn.clicked.connect(self._recover_app)
         self.image_browse.clicked.connect(self._browse_image)
@@ -1317,28 +1863,104 @@ class FileBrowserDialog(QtWidgets.QDialog):
 
     # ── case ─────────────────────────────────────────────────────────
     def set_case(self, case_root):
+        changed = case_root != self.case_root
         self.case_root = case_root
+        if changed and self._source is not None and getattr(self._source, "kind", "") == "saved":
+            # The other case's listing is not this one's.
+            self._source.close()
+            self._source = None
+            self.browser.set_source(None)
         self._refresh_saved()
 
     def _artifacts_dir(self):
         return os.path.join(self.case_root, "Target_Artifacts") if self.case_root else None
 
     def _refresh_saved(self):
+        """Whether the case's saved listing (its parsed MFT) can be opened - asked again every time
+        the window is shown or comes back to the front, because the MFT is often parsed while it is
+        open. When it cannot, the window says exactly why: which file, where it looked, and what
+        stopped it being read (absent, still being written, an online-only OneDrive copy...)."""
+        vols, problem = [], None
+        try:
+            from Artifacts_Collectors.app_acquisition.sources import SavedSource
+            vols, problem = SavedSource.availability(self._artifacts_dir())
+        except Exception as exc:
+            problem = "The case's saved listing could not be checked: %s" % exc
+        state = (tuple(vols), problem, self.case_root)
+        if state == getattr(self, "_saved_state", None):
+            return False
+        was = getattr(self, "_saved_state", None)
+        self._saved_state = state
+        keep = self.volume_combo.currentData()
         self.volume_combo.clear()
-        vols = []
-        if self.case_root:
-            try:
-                from Artifacts_Collectors.app_acquisition.sources import SavedSource
-                vols = SavedSource.volumes(self._artifacts_dir())
-            except Exception:
-                vols = []
         for v in vols:
             self.volume_combo.addItem("%s:" % v, v)
+        if keep in vols:
+            self.volume_combo.setCurrentIndex(vols.index(keep))
         self.saved_radio.setEnabled(bool(vols))
         if vols and self.mode == self.OFFLINE and self._source is None:
             self.saved_radio.setChecked(True)
-        self.saved_radio.setToolTip("" if vols else "This case has no parsed MFT yet: parse the MFT and "
-                                                     "the file listing is saved with the case.")
+        self.saved_radio.setToolTip(problem or "")
+        if problem and self.mode == self.OFFLINE and self._source is None:
+            self._say(problem)
+        elif vols and was is not None and not was[0] and self.mode == self.OFFLINE:
+            self._say("The case's saved listing is ready: %s." % ", ".join("%s:" % v for v in vols), ok=True)
+        return True
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if event.spontaneous():
+            return                       # restored from the taskbar: leave it where it is
+        # Centred on the main window's screen, sized for it - every time it opens, not where Qt
+        # puts a parented dialog (over the middle of the main window, which sat low when that
+        # window was not maximised). Once more after the first paint, when the frame is known.
+        if _theme is not None and hasattr(_theme, "centre_on_screen"):
+            _theme.centre_on_screen(self, 1560, 1120)
+            QtCore.QTimer.singleShot(0, lambda: _theme.centre_on_screen(self, 1560, 1120))
+        if self._source is None and self.browser.source is not None:
+            # Closed last time: its source was closed with it. Start from a live one again.
+            self.browser.set_source(None)
+        self._refresh_saved()
+        if self._source is None:
+            QtCore.QTimer.singleShot(0, self._auto_open)
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_hooked", False):
+            handle.screenChanged.connect(self._screen_changed)
+            self._screen_hooked = True
+        if not self._body_shared:
+            self._body_shared = True
+            w = max(600, self._body.width() or self.width())
+            self._body.setSizes([int(w * 0.72), w - int(w * 0.72)])
+
+    def _screen_changed(self, _screen):
+        """Windows moved the window to another screen (a display removed, Win+Shift+Arrow, a DPI
+        change): centre it there, sized for that screen. While the examiner drags it across, the
+        mouse button is down - then it goes where they put it, only made to fit."""
+        if not self.isVisible() or _theme is None or not hasattr(_theme, "centre_on_screen"):
+            return
+        if QtWidgets.QApplication.mouseButtons() & QtCore.Qt.LeftButton:
+            QtCore.QTimer.singleShot(400, self._fit_after_drag)
+            return
+        _theme.centre_on_screen(self, 1560, 1120)
+
+    def _fit_after_drag(self):
+        if QtWidgets.QApplication.mouseButtons() & QtCore.Qt.LeftButton:
+            QtCore.QTimer.singleShot(400, self._fit_after_drag)
+            return
+        handle = self.windowHandle()
+        if handle is None or handle.screen() is None:
+            return
+        geo = handle.screen().availableGeometry()
+        fg = self.frameGeometry()
+        if fg.width() > geo.width() or fg.height() > geo.height():
+            _theme.centre_on_screen(self, 1560, 1120)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.ActivationChange and self.isActiveWindow():
+            # Back from the main window, where the MFT may have just been parsed.
+            if self._refresh_saved() and self._source is None:
+                self._auto_open()
 
     # ── source ───────────────────────────────────────────────────────
     def _kind_changed(self, *_):
@@ -1705,6 +2327,52 @@ class FileBrowserDialog(QtWidgets.QDialog):
 
     # -- folder sizes -----------------------------------------------------
     def _folder_sizes(self):
+        """Add up the open folder's folders, now: in the list, one by one, each as it is known."""
+        if self._source is None:
+            return
+        self.browser.start_sizing()
+
+    @staticmethod
+    def _settings():
+        return QtCore.QSettings("CrowEye", "FileBrowser")
+
+    def _remembered_auto_size(self):
+        try:
+            return str(self._settings().value("auto_folder_sizes", "false")).lower() in ("true", "1")
+        except Exception:
+            return False
+
+    def _auto_sizes_toggled(self, on):
+        self.browser.auto_size = bool(on)
+        try:
+            self._settings().setValue("auto_folder_sizes", bool(on))
+        except Exception:
+            pass
+        if on:
+            self.browser.start_sizing()
+
+    def _note(self, text):
+        """The browser's note on the window's one message line - after a result the examiner
+        has just been given (collected, failed...) has had a few seconds to be read."""
+        import time as _t
+        wait = getattr(self, "_said_until", 0) - _t.time()
+        self._pending_note = text
+        if wait > 0:
+            QtCore.QTimer.singleShot(int(wait * 1000) + 50, self._flush_note)
+            return
+        self._flush_note()
+
+    def _flush_note(self):
+        import time as _t
+        if getattr(self, "_said_until", 0) > _t.time() + 0.01:
+            return
+        text = getattr(self, "_pending_note", None)
+        if text:
+            self.status.setText(text)
+            if _theme is not None:
+                _theme.set_status(self.status, "neutral")
+
+    def _old_folder_sizes(self):
         src, here = self._source, self.browser.current
         folders = [rel for rel, e in self.browser.visible_rows() if e["is_dir"]]
         if src is None or not folders:
@@ -1944,12 +2612,16 @@ class FileBrowserDialog(QtWidgets.QDialog):
             os.startfile(self._last_folder)
 
     def _say(self, text, error=False, ok=False):
+        import time as _t
+        # A result (or a failure) holds the line for a few seconds before the folder's note returns.
+        self._said_until = _t.time() + (6 if (error or ok) else 0)
         self.status.setText(text)
         if _theme is not None:
             _theme.set_status(self.status, "bad" if error else ("ok" if ok else "neutral"))
 
     def closeEvent(self, event):
         self.browser.wait_sizing()
+        self.browser.wait_search()
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancelled = True
             self._worker.wait(15000)

@@ -84,15 +84,15 @@ from Artifacts_Collectors.SRUM_Claw import (auto_inc_id_of, ensure_auto_inc_id_c
                                             ensure_timeline_build_columns)
 from utils.dedupe_insert import Tally
 
-# Try to import Registry library for registry hive parsing
+# Crow-Eye's own hive reader, for SID -> user from ProfileList
 try:
-    from Registry import Registry
+    from Artifacts_Collectors.crow_regf import Registry
     REGISTRY_AVAILABLE = True
 except ImportError:
     REGISTRY_AVAILABLE = False
     # `logger` is defined further down; this runs at import, before it.
     logging.getLogger(__name__).warning(
-        "Registry library not available - registry hive SID resolution will be disabled")
+        "Registry hive reader not available - registry hive SID resolution will be disabled")
 
 # ============================================================================
 # LOGGING CONFIGURATION
@@ -373,6 +373,83 @@ def _auto_inc_id(record):
         pass
     return None
 
+class _PyeByName(object):
+    """A pyesedb record read by column name exactly as dissect.esedb gives it
+    (round UBA-R4, revisions 3b and 3c): the column found by its name, never
+    a fixed position (the real order could not be checked); an integer
+    column as its integer; an ESE DateTime (TimeStamp, an OLE Automation
+    double) as the integer of its 8 bytes, the form the dissect branch
+    decodes; anything else as its stored value (IdBlob's bytes). A missing
+    column gives `default`, as dissect's record.get does."""
+
+    __slots__ = ("record", "index")
+
+    def __init__(self, record, index):
+        self.record, self.index = record, index
+
+    def get(self, name, default=None):
+        i = self.index.get(name)
+        if i is None:
+            return default
+        record = self.record
+        try:
+            v = record.get_value_data_as_integer(i)
+            if v is not None:
+                return v
+        except Exception:
+            pass
+        try:
+            f = record.get_value_data_as_floating_point(i)
+            if f is not None:
+                import struct
+                return int.from_bytes(struct.pack('<d', float(f)), byteorder='little')
+        except Exception:
+            pass
+        try:
+            raw = record.get_value_data(i)
+        except Exception:
+            return None
+        if name in _DATETIME_COLUMNS and isinstance(raw, bytes) and len(raw) == 8:
+            return int.from_bytes(raw, byteorder='little')
+        return raw
+
+
+# The ESE DateTime columns the SRUM tables carry (an OLE Automation double)
+_DATETIME_COLUMNS = frozenset(("TimeStamp",))
+
+
+def _column_index(table, record=None):
+    """{column name: index} of a pyesedb table, built once per table from
+    the table's columns, else from a record's column names."""
+    out = {}
+    try:
+        for i in range(table.get_number_of_columns()):
+            out[table.get_column(i).name] = i
+    except Exception:
+        out = {}
+    if not out and record is not None:
+        try:
+            for i in range(record.get_number_of_values()):
+                out[record.get_column_name(i)] = i
+        except Exception:
+            pass
+    return out
+
+
+def _pye_int(record, index):
+    """An integer column of a pyesedb record, as the integer (round UBA-R4,
+    revision 3, d): pyesedb's get_value_data gives the value's raw bytes,
+    which stored as they are hold no number. None for a NULL value; a column
+    pyesedb cannot read as an integer keeps its raw value."""
+    try:
+        return record.get_value_data_as_integer(index)
+    except Exception:
+        try:
+            return record.get_value_data(index)
+        except Exception:
+            return None
+
+
 class SRUMParsingError(Exception):
     """Base exception for SRUM parsing errors."""
     pass
@@ -564,7 +641,7 @@ class IDResolver:
         Requirements: 5.3
         """
         if not REGISTRY_AVAILABLE:
-            logger.warning("Registry library not available - skipping registry hive loading")
+            logger.warning("Registry hive reader not available - skipping registry hive loading")
             return
         
         for hive_path in hive_paths:
@@ -575,10 +652,11 @@ class IDResolver:
                 
                 logger.info(f"Loading registry hive: {hive_path}")
                 
-                # Open registry hive, recovered if its logs apply
+                # Open registry hive, recovered if its logs apply. Mapped,
+                # not read whole: let go once ProfileList has been read.
                 reg = Registry.Registry(
                     registry_transaction_log.hive_for_reading(hive_path))
-                
+
                 # Try to find ProfileList key (typically in SOFTWARE hive)
                 profile_list_path = "Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
                 
@@ -622,7 +700,12 @@ class IDResolver:
                 
                 except Exception as e:
                     logger.debug(f"ProfileList not found in hive {hive_path}: {e}")
-            
+                finally:
+                    try:
+                        reg.close()
+                    except Exception:
+                        pass
+
             except Exception as e:
                 logger.error(f"Error loading registry hive {hive_path}: {e}")
                 continue
@@ -1078,9 +1161,10 @@ class ESEDatabaseParser:
             
             logger.info("Parsing SruDbIdMapTable for ID resolution")
             
-            if ESEDB_LIBRARY == "dissect":
-                # dissect.esedb uses records() iterator
-                for record in table.records():
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
+                # each record by column name: dissect's own, or pyesedb's
+                # read the same way (round UBA-R4, revisions 3b and 3c)
+                for record in self._records_by_name(table):
                     try:
                         id_index = record.get('IdIndex')
                         id_blob = record.get('IdBlob')
@@ -1088,25 +1172,9 @@ class ESEDatabaseParser:
 
                         if id_index and id_blob:
                             id_map[id_index] = classify_id_blob(id_blob, id_type)
-                    
+
                     except Exception as e:
                         logger.debug(f"Error parsing ID map record: {e}")
-                        continue
-                        
-            elif ESEDB_LIBRARY == "pyesedb":
-                num_records = table.get_number_of_records()
-                for i in range(num_records):
-                    try:
-                        record = table.get_record(i)
-                        id_index = record.get_value_data(0)  # IdIndex column
-                        id_type = record.get_value_data(1)   # IdType column
-                        id_blob = record.get_value_data(2)   # IdBlob column
-
-                        if id_index and id_blob:
-                            id_map[id_index] = classify_id_blob(id_blob, id_type)
-                    
-                    except Exception as e:
-                        logger.debug(f"Error parsing ID map record {i}: {e}")
                         continue
             
             logger.info(f"Loaded {len(id_map)} ID mappings from SruDbIdMapTable")
@@ -1143,15 +1211,16 @@ class ESEDatabaseParser:
 
             logger.info(f"Parsing Application Resource Usage table (GUID: {table_guid})")
 
-            if ESEDB_LIBRARY == "dissect":
-                # dissect.esedb uses records() iterator with column names
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
+                # each record by column name: dissect's own, or pyesedb's
+                # read the same way (round UBA-R4, revisions 3b and 3c)
                 record_count = 0
-                for record in table.records():
+                for record in self._records_by_name(table):
                     try:
                         # Extract timestamp
                         timestamp_raw = record.get('TimeStamp')
                         timestamp = self._convert_filetime_to_datetime(timestamp_raw) if timestamp_raw else None
-                        
+
                         # Skip records with NULL timestamps (required field)
                         if not timestamp:
                             continue
@@ -1197,80 +1266,6 @@ class ESEDatabaseParser:
                         continue
                 
                 logger.info(f"Found {record_count} records in Application Resource Usage table")
-                
-            elif ESEDB_LIBRARY == "pyesedb":
-                num_records = table.get_number_of_records()
-                logger.info(f"Found {num_records} records in Application Resource Usage table")
-
-                for i in range(num_records):
-                    try:
-                        record = table.get_record(i)
-
-                        # Extract timestamp (column 1)
-                        timestamp_raw = record.get_value_data(1)
-                        timestamp = self._convert_filetime_to_datetime(timestamp_raw) if timestamp_raw else None
-                        
-                        # Skip records with NULL timestamps (required field)
-                        if not timestamp:
-                            continue
-
-                        # Extract App ID (column 2)
-                        app_id = record.get_value_data(2)
-
-                        # Extract User ID (column 3)
-                        user_id = record.get_value_data(3)
-
-                        # Resolve App ID and User SID
-                        app_name, app_path = resolver.resolve_app_id(app_id) if app_id else ("Unknown", "Unknown")
-                        user_sid, user_name = resolver.resolve_sid(user_id) if user_id else ("Unknown", "Unknown")
-
-                        # Extract resource usage metrics
-                        foreground_cycle_time = record.get_value_data(4)  # ForegroundCycleTime
-                        background_cycle_time = record.get_value_data(5)  # BackgroundCycleTime
-                        face_time = record.get_value_data(6)  # FaceTime
-                        foreground_context_switches = record.get_value_data(7)  # ForegroundContextSwitches
-                        background_context_switches = record.get_value_data(8)  # BackgroundContextSwitches
-                        foreground_bytes_read = record.get_value_data(9)  # ForegroundBytesRead
-                        foreground_bytes_written = record.get_value_data(10)  # ForegroundBytesWritten
-                        foreground_num_read_ops = record.get_value_data(11)  # ForegroundNumReadOperations
-                        foreground_num_write_ops = record.get_value_data(12)  # ForegroundNumWriteOperations
-                        foreground_num_flushes = record.get_value_data(13)  # ForegroundNumberOfFlushes
-                        background_bytes_read = record.get_value_data(14)  # BackgroundBytesRead
-                        background_bytes_written = record.get_value_data(15)  # BackgroundBytesWritten
-                        background_num_read_ops = record.get_value_data(16)  # BackgroundNumReadOperations
-                        background_num_write_ops = record.get_value_data(17)  # BackgroundNumWriteOperations
-                        background_num_flushes = record.get_value_data(18)  # BackgroundNumberOfFlushes
-
-                        # Create record dictionary
-                        parsed_record = {
-                            'timestamp': format_forensic_timestamp(timestamp),
-                            'app_name': app_name,
-                            'app_path': app_path,
-                            'user_sid': user_sid,
-                            'user_name': user_name,
-                            'foreground_cycle_time': foreground_cycle_time,
-                            'background_cycle_time': background_cycle_time,
-                            'face_time': face_time,
-                            'foreground_context_switches': foreground_context_switches,
-                            'background_context_switches': background_context_switches,
-                            'foreground_bytes_read': foreground_bytes_read,
-                            'foreground_bytes_written': foreground_bytes_written,
-                            'foreground_num_read_operations': foreground_num_read_ops,
-                            'foreground_num_write_operations': foreground_num_write_ops,
-                            'foreground_number_of_flushes': foreground_num_flushes,
-                            'background_bytes_read': background_bytes_read,
-                            'background_bytes_written': background_bytes_written,
-                            'background_num_read_operations': background_num_read_ops,
-                            'background_num_write_operations': background_num_write_ops,
-                            'background_number_of_flushes': background_num_flushes
-                        }
-
-                        parsed_record['auto_inc_id'] = _auto_inc_id(record)
-                        records.append(parsed_record)
-
-                    except Exception as e:
-                        logger.debug(f"Error parsing Application Resource Usage record {i}: {e}")
-                        continue
 
             logger.info(f"Successfully parsed {len(records)} Application Resource Usage records")
 
@@ -1306,10 +1301,11 @@ class ESEDatabaseParser:
 
             logger.info(f"Parsing Network Connectivity table (GUID: {table_guid})")
 
-            if ESEDB_LIBRARY == "dissect":
-                # dissect.esedb uses records() iterator with column names
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
+                # each record by column name: dissect's own, or pyesedb's
+                # read the same way (round UBA-R4, revisions 3b and 3c)
                 record_count = 0
-                for record in table.records():
+                for record in self._records_by_name(table):
                     try:
                         # Extract timestamp
                         timestamp_raw = record.get('TimeStamp')
@@ -1353,61 +1349,6 @@ class ESEDatabaseParser:
                         continue
                 
                 logger.info(f"Found {record_count} records in Network Connectivity table")
-                
-            elif ESEDB_LIBRARY == "pyesedb":
-                num_records = table.get_number_of_records()
-                logger.info(f"Found {num_records} records in Network Connectivity table")
-
-                for i in range(num_records):
-                    try:
-                        record = table.get_record(i)
-
-                        # Extract timestamp (column 1)
-                        timestamp_raw = record.get_value_data(1)
-                        timestamp = self._convert_filetime_to_datetime(timestamp_raw) if timestamp_raw else None
-                        
-                        # Skip records with NULL timestamps (required field)
-                        if not timestamp:
-                            continue
-
-                        # Extract App ID (column 2)
-                        app_id = record.get_value_data(2)
-
-                        # Extract User ID (column 3)
-                        user_id = record.get_value_data(3)
-
-                        # Resolve App ID and User SID
-                        app_name, app_path = resolver.resolve_app_id(app_id) if app_id else ("Unknown", "Unknown")
-                        user_sid, user_name = resolver.resolve_sid(user_id) if user_id else ("Unknown", "Unknown")
-
-                        # Extract network connectivity metrics
-                        interface_luid = record.get_value_data(4)  # InterfaceLuid
-                        l2_profile_id = record.get_value_data(5)  # L2ProfileId
-                        l2_profile_flags = record.get_value_data(6)  # L2ProfileFlags
-                        connected_time = record.get_value_data(7)  # ConnectedTime
-                        connect_start_time_raw = record.get_value_data(8)  # ConnectStartTime
-                        connect_start_time = self._convert_int64_filetime(connect_start_time_raw)
-
-                        # Create record dictionary
-                        parsed_record = {
-                            'timestamp': format_forensic_timestamp(timestamp),
-                            'app_name': app_name,
-                            'app_path': app_path,
-                            'user_sid': user_sid,
-                            'user_name': user_name,
-                            'interface_luid': interface_luid,
-                            'l2_profile_id': l2_profile_id,
-                            'l2_profile_flags': l2_profile_flags,
-                            'connected_time': connected_time,
-                            'connect_start_time': format_forensic_timestamp(connect_start_time) if connect_start_time else None
-                        }
-
-                        parsed_record['auto_inc_id'] = _auto_inc_id(record)
-                        records.append(parsed_record)
-
-                    except Exception as e:
-                        logger.debug(f"Error parsing Network Connectivity record {i}: {e}")
-                        continue
 
             logger.info(f"Successfully parsed {len(records)} Network Connectivity records")
 
@@ -1452,8 +1393,11 @@ class ESEDatabaseParser:
                 logger.debug(f"Unknown timestamp type: {type(filetime)}")
                 return None
 
-            # Determine which library we're using and convert accordingly
-            if ESEDB_LIBRARY == "dissect":
+            # TimeStamp is an ESE DateTime (an OLE Automation double) in
+            # either library: the pyesedb fallback reads it by name into the
+            # dissect form (_PyeByName), so both decode it alike (round
+            # UBA-R4, revision 3b)
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
                 # dissect.esedb stores DateTime columns as OLE Automation Date
                 # OLE Date is a double (8 bytes) representing days since 1899-12-30
                 import struct
@@ -1496,6 +1440,22 @@ class ESEDatabaseParser:
             return None
         return srum_filetime(value)
 
+    def _records_by_name(self, table):
+        """A table's records, each read by column name as dissect.esedb
+        gives it: dissect's own records, or pyesedb's through _PyeByName
+        with one name-to-index map per table (round UBA-R4, revisions 3b and
+        3c), so the fallback's record equals the dissect path's."""
+        if ESEDB_LIBRARY == "dissect":
+            for record in table.records():
+                yield record
+            return
+        index = None
+        for i in range(table.get_number_of_records()):
+            record = table.get_record(i)
+            if index is None:
+                index = _column_index(table, record)
+            yield _PyeByName(record, index)
+
     def _get_record_value(self, record, column_name_or_index, default=None):
         """
         Get a value from a record, handling both dissect.esedb and pyesedb APIs.
@@ -1514,7 +1474,9 @@ class ESEDatabaseParser:
                 return record.get(column_name_or_index, default)
             else:
                 # pyesedb uses column indices
-                return record.get_value_data(column_name_or_index) if hasattr(record, 'get_value_data') else default
+                # an integer column as the integer, never pyesedb's raw
+                # bytes (round UBA-R4, revision 3, d)
+                return _pye_int(record, column_name_or_index) if hasattr(record, 'get_value_data') else default
         except Exception:
             return default
 
@@ -1545,10 +1507,11 @@ class ESEDatabaseParser:
 
             logger.info(f"Parsing Network Data Usage table (GUID: {table_guid})")
 
-            if ESEDB_LIBRARY == "dissect":
-                # dissect.esedb uses records() iterator with column names
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
+                # each record by column name: dissect's own, or pyesedb's
+                # read the same way (round UBA-R4, revisions 3b and 3c)
                 record_count = 0
-                for record in table.records():
+                for record in self._records_by_name(table):
                     try:
                         # Extract timestamp
                         timestamp_raw = record.get('TimeStamp')
@@ -1590,58 +1553,6 @@ class ESEDatabaseParser:
                         continue
                 
                 logger.info(f"Found {record_count} records in Network Data Usage table")
-                
-            elif ESEDB_LIBRARY == "pyesedb":
-                num_records = table.get_number_of_records()
-                logger.info(f"Found {num_records} records in Network Data Usage table")
-
-                for i in range(num_records):
-                    try:
-                        record = table.get_record(i)
-
-                        # Extract timestamp (column 1)
-                        timestamp_raw = record.get_value_data(1)
-                        timestamp = self._convert_filetime_to_datetime(timestamp_raw) if timestamp_raw else None
-                        
-                        # Skip records with NULL timestamps (required field)
-                        if not timestamp:
-                            continue
-
-                        # Extract App ID (column 2)
-                        app_id = record.get_value_data(2)
-
-                        # Extract User ID (column 3)
-                        user_id = record.get_value_data(3)
-
-                        # Resolve App ID and User SID
-                        app_name, app_path = resolver.resolve_app_id(app_id) if app_id else ("Unknown", "Unknown")
-                        user_sid, user_name = resolver.resolve_sid(user_id) if user_id else ("Unknown", "Unknown")
-
-                        # Extract network data usage metrics
-                        interface_luid = record.get_value_data(4)  # InterfaceLuid
-                        l2_profile_id = record.get_value_data(5)  # L2ProfileId
-                        bytes_sent = record.get_value_data(6)  # BytesSent
-                        bytes_received = record.get_value_data(7)  # BytesRecvd
-
-                        # Create record dictionary
-                        parsed_record = {
-                            'timestamp': format_forensic_timestamp(timestamp),
-                            'app_name': app_name,
-                            'app_path': app_path,
-                            'user_sid': user_sid,
-                            'user_name': user_name,
-                            'interface_luid': interface_luid,
-                            'l2_profile_id': l2_profile_id,
-                            'bytes_sent': bytes_sent,
-                            'bytes_received': bytes_received
-                        }
-
-                        parsed_record['auto_inc_id'] = _auto_inc_id(record)
-                        records.append(parsed_record)
-
-                    except Exception as e:
-                        logger.debug(f"Error parsing Network Data Usage record {i}: {e}")
-                        continue
 
             logger.info(f"Successfully parsed {len(records)} Network Data Usage records")
 
@@ -1677,10 +1588,11 @@ class ESEDatabaseParser:
 
             logger.info(f"Parsing Energy Usage table (GUID: {table_guid})")
 
-            if ESEDB_LIBRARY == "dissect":
-                # dissect.esedb uses records() iterator with column names
+            if ESEDB_LIBRARY in ("dissect", "pyesedb"):
+                # each record by column name: dissect's own, or pyesedb's
+                # read the same way (round UBA-R4, revisions 3b and 3c)
                 record_count = 0
-                for record in table.records():
+                for record in self._records_by_name(table):
                     try:
                         # Extract timestamp
                         timestamp_raw = record.get('TimeStamp')
@@ -1726,60 +1638,6 @@ class ESEDatabaseParser:
                         continue
                 
                 logger.info(f"Found {record_count} records in Energy Usage table")
-                
-            elif ESEDB_LIBRARY == "pyesedb":
-                num_records = table.get_number_of_records()
-                logger.info(f"Found {num_records} records in Energy Usage table")
-
-                for i in range(num_records):
-                    try:
-                        record = table.get_record(i)
-
-                        # Extract timestamp (column 1)
-                        timestamp_raw = record.get_value_data(1)
-                        timestamp = self._convert_filetime_to_datetime(timestamp_raw) if timestamp_raw else None
-                        
-                        # Skip records with NULL timestamps (required field)
-                        if not timestamp:
-                            continue
-
-                        # Extract App ID (column 2)
-                        app_id = record.get_value_data(2)
-
-                        # Extract User ID (column 3)
-                        user_id = record.get_value_data(3)
-
-                        # Resolve App ID and User SID
-                        app_name, app_path = resolver.resolve_app_id(app_id) if app_id else ("Unknown", "Unknown")
-                        user_sid, user_name = resolver.resolve_sid(user_id) if user_id else ("Unknown", "Unknown")
-
-                        # Extract energy usage metrics
-                        event_timestamp_raw = record.get_value_data(4)  # EventTimestamp
-                        event_timestamp = self._convert_int64_filetime(event_timestamp_raw)
-
-                        state_transition = record.get_value_data(5)  # StateTransition
-                        charge_level = record.get_value_data(6)  # ChargeLevel
-                        cycle_count = record.get_value_data(7)  # CycleCount
-
-                        # Create record dictionary
-                        parsed_record = {
-                            'timestamp': format_forensic_timestamp(timestamp),
-                            'app_name': app_name,
-                            'app_path': app_path,
-                            'user_sid': user_sid,
-                            'user_name': user_name,
-                            'event_timestamp': format_forensic_timestamp(event_timestamp) if event_timestamp else None,
-                            'state_transition': state_transition if state_transition is not None else 0,
-                            'charge_level': charge_level if charge_level is not None else 0,
-                            'cycle_count': cycle_count if cycle_count is not None else 0
-                        }
-
-                        parsed_record['auto_inc_id'] = _auto_inc_id(record)
-                        records.append(parsed_record)
-
-                    except Exception as e:
-                        logger.debug(f"Error parsing Energy Usage record {i}: {e}")
-                        continue
 
             logger.info(f"Successfully parsed {len(records)} Energy Usage records")
 
@@ -1841,28 +1699,12 @@ class ESEDatabaseParser:
 
             logger.info(f"Parsing Application Timeline table (GUID: {table_guid})")
 
-            if ESEDB_LIBRARY == "dissect":
-                rows = table.records()
-            else:
-                rows = (table.get_record(i) for i in range(table.get_number_of_records()))
-
-            # pyesedb addresses columns positionally, so build a name to index
-            # map from the table itself rather than hardcoding offsets that
-            # differ between Windows builds.
-            column_index = {}
-            if ESEDB_LIBRARY != "dissect":
-                try:
-                    for i in range(table.get_number_of_columns()):
-                        column_index[table.get_column(i).name] = i
-                except Exception as e:
-                    logger.debug(f"Could not map Application Timeline columns: {e}")
+            # every library's record read by column name, as dissect gives it
+            # (round UBA-R4, revisions 3b and 3c: _records_by_name)
+            rows = self._records_by_name(table)
 
             def value_of(record, name):
-                if ESEDB_LIBRARY == "dissect":
-                    return record.get(name)
-                if name not in column_index:
-                    return None
-                return record.get_value_data(column_index[name])
+                return record.get(name)
 
             for record in rows:
                 try:

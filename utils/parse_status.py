@@ -153,7 +153,8 @@ ARTIFACTS: Dict[str, tuple] = {
     "srum":                ("SRUM", ("srum_data.db",)),
     "browser":             ("Browsers", ("browser_analysis.db",)),
     "ai_agents":           ("AI Agents", ("ai_agents.db",)),
-    "mft":                 ("MFT", ("mft_claw_analysis.db",)),
+    "processes":           ("Running processes", ("processes.db",)),
+    "mft":                ("MFT", ("mft_claw_analysis.db",)),
     "usn":                 ("USN Journal", ("USN_journal.db",)),
     "mft_usn_correlation": ("MFT-USN Correlation", ("mft_usn_correlated_analysis.db",)),
 }
@@ -174,6 +175,7 @@ _TYPE_ALIASES = {
     "srum": "srum",
     "browser": "browser",
     "ai_agents": "ai_agents", "aiagents": "ai_agents", "ai_agent": "ai_agents",
+    "processes": "processes", "process": "processes",
     "mft": "mft",
     "usn": "usn",
     "mft_usn_correlation": "mft_usn_correlation", "correlation": "mft_usn_correlation",
@@ -327,6 +329,12 @@ ISSUE_CATALOG: Dict[str, tuple] = {
                          "is present can be parsed; anything beyond it reads as nothing.",
                          "Re-acquire if the missing range matters, and note the coverage in the "
                          "case."),
+    "image_chunks_unchecked": ("warning", "Some of the image's chunks were not checked",
+                               "libewf returns a chunk whose checksum fails as zeros. Crow-Eye "
+                               "checked the chunks it read; the chunks not checked - and so a "
+                               "corrupt one among them - are not known to be sound.",
+                               "Verify the image against its stored acquisition hash: a "
+                               "corrupt chunk changes the hash."),
     "image_no_stored_hash": ("warning", "The image carries no acquisition hash",
                              "There is no MD5/SHA-1 inside the image to verify it against, so "
                              "its integrity rests on the hash recorded when it was acquired.",
@@ -536,8 +544,8 @@ def db_table_counts(db_path: str) -> Dict[str, int]:
         return counts
     conn = None
     try:
-        uri = "file:%s?mode=ro" % db_path.replace("\\", "/")
-        conn = sqlite3.connect(uri, uri=True, timeout=5)
+        from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+        conn = _evidence_connect(db_path, timeout=5)
         names = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT LIKE 'sqlite_%'")]
@@ -571,8 +579,8 @@ def table_row_count(db_path: str, table: str) -> Optional[int]:
         return None
     conn = None
     try:
-        uri = "file:%s?mode=ro" % db_path.replace("\\", "/")
-        conn = sqlite3.connect(uri, uri=True, timeout=5)
+        from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+        conn = _evidence_connect(db_path, timeout=5)
         try:
             return int(conn.execute('SELECT COUNT(*) FROM "%s"'
                                     % table.replace('"', '""')).fetchone()[0])
@@ -599,8 +607,8 @@ def db_has_rows(db_path: str) -> bool:
         return False
     conn = None
     try:
-        uri = "file:%s?mode=ro" % db_path.replace("\\", "/")
-        conn = sqlite3.connect(uri, uri=True, timeout=5)
+        from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+        conn = _evidence_connect(db_path, timeout=5)
         names = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT LIKE 'sqlite_%'")]
@@ -691,8 +699,8 @@ def artifact_last_activity(case_root: str, artifact: str) -> Optional[str]:
             continue
         conn = None
         try:
-            uri = "file:%s?mode=ro" % path.replace("\\", "/")
-            conn = sqlite3.connect(uri, uri=True, timeout=5)
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(path, timeout=5)
             names = [r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' "
                 "AND name NOT LIKE 'sqlite_%'")]
@@ -994,30 +1002,32 @@ def _offline_system_values(hive_path: Optional[str]) -> Dict[str, Optional[int]]
     """EnablePrefetcher and the SRUM service's Start, read from a SYSTEM hive.
 
     {"enable_prefetcher": int|None, "srum_start": int|None}; every value is
-    None when the hive or the key cannot be read. The hive library is
-    imported here, not at module level: this module stays stdlib-only for
-    the headless agent."""
+    None when the hive or the key cannot be read. The hive reader (crow_regf,
+    Crow-Eye's own, standard library only) is imported here, not at module
+    level: this module stays importable without the engine for the headless
+    agent. A dirty SYSTEM is read as its logs leave it; one whose logs cannot
+    be replayed is read as collected, and crow_regf says so in a warning."""
     out: Dict[str, Optional[int]] = {"enable_prefetcher": None, "srum_start": None}
     if not hive_path:
         return out
     try:
-        from Registry import Registry  # python-registry
-        reg = Registry.Registry(hive_path)
-        try:
-            current = int(reg.open("Select").value("Current").value())
-        except Exception:
-            current = 1
-        cs = "ControlSet%03d" % current
-
-        def value(path, name):
+        from Artifacts_Collectors.crow_regf import Registry
+        with Registry.Registry(hive_path) as reg:
             try:
-                return int(reg.open(cs + "\\" + path).value(name).value())
+                current = int(reg.open("Select").value("Current").value())
             except Exception:
-                return None
-        out["enable_prefetcher"] = value(
-            r"Control\Session Manager\Memory Management\PrefetchParameters",
-            "EnablePrefetcher")
-        out["srum_start"] = value("Services\\" + SRUM_SERVICE, "Start")
+                current = 1
+            cs = "ControlSet%03d" % current
+
+            def value(path, name):
+                try:
+                    return int(reg.open(cs + "\\" + path).value(name).value())
+                except Exception:
+                    return None
+            out["enable_prefetcher"] = value(
+                r"Control\Session Manager\Memory Management\PrefetchParameters",
+                "EnablePrefetcher")
+            out["srum_start"] = value("Services\\" + SRUM_SERVICE, "Start")
     except Exception:
         pass
     return out
@@ -1071,6 +1081,12 @@ def probe_sources(artifact: str, mode: str = "live", windows_partition: str = "C
     for this type; an empty list means the evidence does not contain it.
     """
     if mode != "live":
+        if artifact == "processes":
+            # A process list exists only on the running machine: collected
+            # evidence and images hold none.
+            return {"sources": [], "status": ParseStatus.SOURCE_NOT_FOUND,
+                    "message": "A process list is read from a running system only; "
+                               "collected evidence and images hold none."}
         paths = list(scanned_paths or [])
         if artifact == "browser" and not paths and case_root:
             # Browser trees are collected as folders, one Users tree per source.
@@ -1254,6 +1270,11 @@ def probe_sources(artifact: str, mode: str = "live", windows_partition: str = "C
             status = ParseStatus.SOURCE_NOT_FOUND
             message = ("No AI agent session folders (Claude Code, Gemini CLI, Codex) were "
                        "found for any user.")
+
+    elif artifact == "processes":
+        # Windows' own process list (NtQuerySystemInformation): always there
+        # on a running system; what a process refuses is recorded per row.
+        sources = [_src("live process list", True, "NtQuerySystemInformation")]
 
     elif artifact in ("mft", "usn", "mft_usn_correlation"):
         fs = _filesystem_name(root)
@@ -1546,7 +1567,16 @@ def prefetch_failed_files(case_root: str, since: Optional[float] = None) -> List
                 if not ln.strip():
                     continue
                 name, _tab, reason = ln.partition("\t")
-                if reason.startswith("partly parsed"):
+                if reason.startswith("recovered past its valid data length"):
+                    # Parsed from the file's own clusters past its valid data
+                    # length (the copy is zeros there), the row flagged.
+                    # The reason says whether the row was stored (flagged
+                    # recovered_beyond_valid_length = 1) or already there.
+                    out.append("Prefetch file %s - its copy is zeros past its valid data length; "
+                               "parsed from the bytes recovered from its own clusters: %s" % (
+                                   name.strip(), reason[len("recovered past its valid data length"):]
+                                   .lstrip(" -") or "recovered"))
+                elif reason.startswith("partly parsed"):
                     out.append("Prefetch file only partly parsed: %s (%s)" % (
                         name.strip(), reason[len("partly parsed - "):] or "body unreadable"))
                 else:

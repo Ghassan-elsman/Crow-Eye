@@ -75,6 +75,40 @@ except Exception:  # pragma: no cover - the raw copy helper is Windows-only
 
 logger = logging.getLogger(__name__)
 
+
+def _source_read():
+    """Crow-Claw's shared reader (crow_claw/core/source_read.py). Every live
+    read of a browser file goes through it, so reading the profile does not
+    stamp the files' last-access times (D152-FIX D1). Imported on first use:
+    loading this parser does not load Crow-Claw, but the first call does
+    (importing source_read runs the crow_claw.core package, its collector
+    and copy rungs included)."""
+    try:
+        from Artifacts_Collectors.crow_claw.core import source_read
+    except ImportError:                     # Artifacts_Collectors on sys.path
+        from crow_claw.core import source_read
+    return source_read
+
+
+def _read_bytes(path: str, size: int = -1) -> bytes:
+    """The bytes of a profile file (the first `size` when given), read with
+    its last-access time held. Raises OSError as open() would."""
+    return _source_read().read_source(path, size)
+
+
+def _read_text(path: str, size: int = -1) -> str:
+    """A profile file's text (UTF-8, errors replaced, "\\n" line ends), read
+    with its last-access time held. Raises OSError as open() would."""
+    return _source_read().read_source_text(path, "utf-8", "replace", size)
+
+
+def _shared_read_copy(src: str, dst: str) -> None:
+    """The plain ("copy:shared_read") rung's copy of one file: read sharing
+    read, write and delete, its last-access time held; the copy takes the
+    source's times, as shutil.copy2 gave it. Raises OSError (a locked file's
+    PermissionError) for the next rung."""
+    _source_read().copy_source(src, dst)
+
 # Optional decompressors. All three ship in the Crow-Eye venv; guard the
 # imports so a trimmed environment degrades gracefully instead of aborting.
 try:
@@ -157,8 +191,15 @@ _ELECTRON_DENY = {
     "naver", "360chrome", "comodo", "packages", "temp", "microsoft edge",
 }
 
-# Profile directory names inside a Chromium "User Data" root. `Snapshots\*`
-# holds versioned mini-profiles (Edge) each with their own Default.
+# Profile directory names inside a Chromium "User Data" root (or, for a vendor
+# with no "User Data" folder - Opera - inside the vendor folder itself).
+# `Snapshots\<version>\<profile>` is the copy Chromium takes of a profile at a
+# browser upgrade: mostly the same visits again (one workstation: Edge Profile 2's
+# 914 visits three times), and sometimes visits the live profile has since
+# expired, which only the copy still holds. A forensic tool never drops
+# evidence, so each copy is parsed as a profile of its own with `snapshot` set
+# to its version, every history row it gives is marked with it, and the
+# copies are left out of COUNTS only (UBA, the Workday).
 CHROMIUM_PROFILE_GLOBS = ["Default", "Profile *", "System Profile", "Guest Profile"]
 
 # Gecko (Firefox-family) vendors, relative to AppData\Roaming; each holds a
@@ -209,7 +250,10 @@ class ProfileSource:
     profile: str
     root_dir: str
     local_state_path: Optional[str] = None
-    cache_dir: Optional[str] = None  # Gecko keeps its cache under LocalAppData
+    # Gecko keeps its cache under LocalAppData (the cache2 folder); a Chromium
+    # vendor with no User Data (Opera) keeps each profile's cache at the
+    # profile's mirror folder there (this is that folder).
+    cache_dir: Optional[str] = None
     # The preserved route (Sentinel P3): ``root_dir`` / ``cache_dir`` are a
     # COLLECTED copy of the profile, and these are the live folders it was
     # copied from. Every path a row records (source_path, original_path, a
@@ -223,6 +267,10 @@ class ProfileSource:
     # given and the copy keeps Chromium's layout (Local State the copied
     # profile's sibling), it is the live profile's sibling (_original_roots).
     original_local_state_path: Optional[str] = None
+    # A Chromium `Snapshots\<version>\<profile>` copy: its version, written
+    # on every browser_history row it gives (`snapshot`); None for a live
+    # profile.
+    snapshot: Optional[str] = None
 
 
 def _live_user_roots() -> List[Tuple[str, str]]:
@@ -274,32 +322,74 @@ def _sid_for_path(user_path: str) -> str:
 
 
 def _chromium_profiles_in(user_data_dir: str, browser: str, user_name: str,
-                          sid: str) -> List[ProfileSource]:
-    """Enumerate every profile directory inside a Chromium 'User Data' root."""
+                          sid: str, cache_root: Optional[str] = None,
+                          flat: bool = False) -> List[ProfileSource]:
+    r"""Enumerate every profile directory inside a Chromium 'User Data' root.
+
+    ``flat``: ``user_data_dir`` is a vendor folder that holds its profiles
+    itself, with ``Local State`` beside them and no ``User Data`` folder (Opera
+    and Opera GX: ``Roaming\Opera Software\Opera Stable\Default``). An older
+    install whose ``History`` sits in the vendor folder itself is one profile
+    rooted there, labelled by the folder.
+
+    ``cache_root``: the mirror of ``user_data_dir`` under AppData\Local, where
+    such a vendor keeps each profile's cache; a profile's ``cache_dir`` is its
+    mirror folder when that exists.
+
+    Each ``Snapshots\<version>\<profile>`` copy is listed too, after the
+    live profiles, with ``snapshot`` its version and its profile labelled
+    ``Snapshots/<version>/<profile>`` (see CHROMIUM_PROFILE_GLOBS).
+    """
     out: List[ProfileSource] = []
     local_state = os.path.join(user_data_dir, "Local State")
     local_state = local_state if os.path.isfile(local_state) else None
-    # Normal profiles, plus Snapshots\<version>\<profile> (Edge keeps a full
-    # mini-profile tree per browser version under Snapshots).
-    search_globs = [os.path.join(user_data_dir, p) for p in CHROMIUM_PROFILE_GLOBS]
-    search_globs += [os.path.join(user_data_dir, "Snapshots", "*", p)
-                     for p in CHROMIUM_PROFILE_GLOBS]
-    for pattern in search_globs:
-        for prof_dir in glob.glob(pattern):
-            if not os.path.isdir(prof_dir):
-                continue
-            # A real profile has a History or Preferences file; skip stray dirs.
-            if not (os.path.isfile(os.path.join(prof_dir, "History"))
-                    or os.path.isfile(os.path.join(prof_dir, "Preferences"))):
-                continue
-            # Label a snapshot profile distinctly so two do not look the same.
-            rel = os.path.relpath(prof_dir, user_data_dir).replace("\\", "/")
-            profile_label = os.path.basename(prof_dir) if "Snapshots/" not in rel else rel
-            out.append(ProfileSource(
-                browser=browser, vendor="chromium", user_name=user_name,
-                sid=sid, profile=profile_label, root_dir=prof_dir,
-                local_state_path=local_state))
+    candidates: List[str] = []
+    for pattern in CHROMIUM_PROFILE_GLOBS:
+        candidates += glob.glob(os.path.join(user_data_dir, pattern))
+    if flat and os.path.isfile(os.path.join(user_data_dir, "History")):
+        candidates.append(user_data_dir)
+    for pattern in CHROMIUM_PROFILE_GLOBS:
+        candidates += glob.glob(os.path.join(user_data_dir, "Snapshots", "*", pattern))
+    for prof_dir in candidates:
+        if not os.path.isdir(prof_dir):
+            continue
+        # A real profile has a History or Preferences file; skip stray dirs.
+        if not (os.path.isfile(os.path.join(prof_dir, "History"))
+                or os.path.isfile(os.path.join(prof_dir, "Preferences"))):
+            continue
+        own_root = prof_dir == user_data_dir
+        snapshot = _snapshot_version(prof_dir, user_data_dir)
+        cache_dir = None
+        if cache_root:
+            mirror = cache_root if own_root else os.path.join(cache_root, os.path.basename(prof_dir))
+            if (os.path.isdir(mirror) and os.path.normcase(os.path.realpath(mirror))
+                    != os.path.normcase(os.path.realpath(prof_dir))):
+                cache_dir = mirror
+        label = os.path.basename(prof_dir.rstrip("\\/"))
+        if snapshot:
+            # Two copies of one profile must not read the same.
+            label = "Snapshots/%s/%s" % (snapshot, label)
+        out.append(ProfileSource(
+            browser=browser, vendor="chromium", user_name=user_name,
+            sid=sid, profile=label, root_dir=prof_dir,
+            local_state_path=local_state, cache_dir=cache_dir, snapshot=snapshot))
     return out
+
+
+def _snapshot_version(root_dir: str, below: str) -> Optional[str]:
+    r"""The version of the ``Snapshots\<version>\`` folder ``root_dir`` sits
+    in, judged on the path below ``below`` only (so an evidence tree kept
+    under a folder that happens to be called Snapshots is not one); None
+    for a live profile."""
+    try:
+        rel = os.path.relpath(root_dir, below)
+    except ValueError:
+        return None
+    parts = rel.replace("/", os.sep).split(os.sep)
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() == "snapshots" and parts[i + 1] not in ("", ".", ".."):
+            return parts[i + 1]
+    return None
 
 
 def _gecko_profile_dirs(vendor_root: str, remap_abs=None):
@@ -434,9 +524,16 @@ def discover_profiles(user_roots, remaps=None) -> List[ProfileSource]:
     """
     sources: List[ProfileSource] = []
     seen_roots = set()
+    # Vendor folders read as Chromium with no User Data (Opera), and their
+    # cache mirrors under Local: never an Electron app as well.
+    vendor_roots = set()
     remaps = remaps or {}
 
-    def _add(ps: ProfileSource):
+    def _add(ps: ProfileSource, owner_path: str):
+        # A Chromium Snapshots copy is read and marked: one
+        # found by any route carries its version.
+        if ps.vendor == "chromium" and not ps.snapshot:
+            ps.snapshot = _snapshot_version(ps.root_dir, owner_path)
         # By REAL path: Local\Application Data is a junction back to Local, and
         # a glob through it found the same profile a second time.
         key = os.path.normcase(os.path.realpath(ps.root_dir))
@@ -451,12 +548,28 @@ def discover_profiles(user_roots, remaps=None) -> List[ProfileSource]:
             "Roaming": os.path.join(user_path, "AppData", "Roaming"),
         }
 
-        # 1) Named Chromium vendors.
+        # 1) Named Chromium vendors. Most keep their profiles in "User Data";
+        #    a vendor with none keeps them in its own folder (Opera and Opera GX
+        #    under Roaming, Local State beside Default, the cache at the mirror
+        #    path under Local), and an older one's History is in the folder.
         for browser, base, rel in CHROMIUM_VENDORS:
-            user_data = os.path.join(appdata[base], rel, "User Data")
+            vendor_dir = os.path.join(appdata[base], rel)
+            user_data = os.path.join(vendor_dir, "User Data")
             if os.path.isdir(user_data):
                 for ps in _chromium_profiles_in(user_data, browser, user_name, sid):
-                    _add(ps)
+                    _add(ps, user_path)
+            elif os.path.isdir(vendor_dir):
+                mirror = os.path.join(appdata["Local"], rel) if base != "Local" else None
+                found = _chromium_profiles_in(
+                    vendor_dir, browser, user_name, sid,
+                    cache_root=mirror if mirror and os.path.isdir(mirror) else None,
+                    flat=True)
+                if found:
+                    vendor_roots.add(os.path.normcase(os.path.realpath(vendor_dir)))
+                    if mirror:
+                        vendor_roots.add(os.path.normcase(os.path.realpath(mirror)))
+                for ps in found:
+                    _add(ps, user_path)
 
         # 2) Glob fallback: any User Data\<profile>\History anywhere under
         #    AppData\Local, zero to two vendor folders deep (Google\Chrome,
@@ -476,7 +589,7 @@ def discover_profiles(user_roots, remaps=None) -> List[ProfileSource]:
                 if vendor_folder.lower() == "local":
                     vendor_folder = "Chromium"
                 for ps in _chromium_profiles_in(user_data, vendor_folder, user_name, sid):
-                    _add(ps)
+                    _add(ps, user_path)
         except Exception as exc:
             logger.debug("Chromium glob fallback failed for %s: %s", user_name, exc)
 
@@ -492,7 +605,7 @@ def discover_profiles(user_roots, remaps=None) -> List[ProfileSource]:
                 _add(ProfileSource(
                     browser=browser, vendor="gecko", user_name=user_name,
                     sid=sid, profile=name, root_dir=prof_dir,
-                    cache_dir=cache_dir if os.path.isdir(cache_dir) else None))
+                    cache_dir=cache_dir if os.path.isdir(cache_dir) else None), user_path)
 
         # 4) Electron / Chromium-storage desktop apps. Adaptive: scan AppData for
         #    ANY app directory holding a Chromium `Local Storage\leveldb` or
@@ -521,13 +634,16 @@ def discover_profiles(user_roots, remaps=None) -> List[ProfileSource]:
                 # handled above; skip it here.
                 if os.path.isdir(os.path.join(app_root, "User Data")):
                     continue
+                # Nor one read above from its own vendor folder (Opera).
+                if os.path.normcase(os.path.realpath(app_root)) in vendor_roots:
+                    continue
                 rel_from_base = os.path.relpath(app_root, base)
                 label = (electron_labels.get(os.path.normcase(rel_from_base))
                          or electron_labels.get(top)
                          or os.path.basename(app_root))
                 _add(ProfileSource(
                     browser=label, vendor="electron", user_name=user_name,
-                    sid=sid, profile="default", root_dir=app_root))
+                    sid=sid, profile="default", root_dir=app_root), user_path)
 
     return sources
 
@@ -551,7 +667,8 @@ TABLE_SCHEMAS: Dict[str, str] = {
     "browser_history": (
         f"{_PROV}, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, "
         "last_visit_time TEXT, visit_time TEXT, transition TEXT, from_visit_url TEXT, "
-        "visit_id INTEGER, "
+        "visit_id INTEGER, visit_source TEXT, visit_source_raw INTEGER, "
+        "transition_raw INTEGER, transition_qualifiers TEXT, snapshot TEXT, "
         "UNIQUE(source_path, visit_id)"
     ),
     "browser_downloads": (
@@ -586,7 +703,7 @@ TABLE_SCHEMAS: Dict[str, str] = {
         "UNIQUE(source_path, text, url)"
     ),
     "browser_network_predictor": (
-        f"{_PROV}, user_text TEXT, url_id INTEGER, hit_count INTEGER, miss_count INTEGER, "
+        f"{_PROV}, user_text TEXT, url_id TEXT, hit_count INTEGER, miss_count INTEGER, "
         "UNIQUE(source_path, user_text, url_id)"
     ),
     "browser_favicons": (
@@ -600,7 +717,7 @@ TABLE_SCHEMAS: Dict[str, str] = {
     ),
     "browser_extensions": (
         f"{_PROV}, extension_id TEXT, name TEXT, version TEXT, description TEXT, "
-        "permissions TEXT, install_time TEXT, from_webstore INTEGER, state INTEGER, "
+        "permissions TEXT, install_time TEXT, from_webstore INTEGER, state TEXT, "
         "manifest_path TEXT, "
         "UNIQUE(source_path, extension_id)"
     ),
@@ -618,18 +735,20 @@ TABLE_SCHEMAS: Dict[str, str] = {
     ),
     "browser_indexeddb": (
         f"{_PROV}, origin TEXT, database_name TEXT, object_store TEXT, "
-        "key TEXT, value TEXT, blob_path TEXT, is_deleted INTEGER"
+        "key TEXT, value TEXT, blob_path TEXT, is_deleted INTEGER, "
+        "index_id INTEGER, key_hex TEXT, seq INTEGER"
     ),
     "browser_service_worker": (
         f"{_PROV}, scope TEXT, resource_url TEXT, response_time TEXT, "
         "content_length INTEGER, extracted_body_path TEXT, request_method TEXT, "
         "http_status INTEGER, content_type TEXT, content_encoding TEXT, "
-        "server_headers TEXT"
+        "server_headers TEXT, cache_name TEXT"
     ),
     "browser_cache": (
         f"{_PROV}, url TEXT, request_time TEXT, response_time TEXT, http_status INTEGER, "
         "content_type TEXT, content_length INTEGER, content_encoding TEXT, "
-        "server_headers TEXT, extracted_body_path TEXT, cache_format TEXT"
+        "server_headers TEXT, extracted_body_path TEXT, cache_format TEXT, "
+        "cache_key TEXT"
     ),
     "browser_push": (
         f"{_PROV}, app_id TEXT, origin TEXT, registration_id TEXT, sender_id TEXT, source_key TEXT"
@@ -672,7 +791,7 @@ TABLE_SCHEMAS: Dict[str, str] = {
     ),
     "browser_extension_storage": (
         f"{_PROV}, extension_id TEXT, store_kind TEXT, key TEXT, value TEXT, "
-        "is_deleted INTEGER, seq INTEGER"
+        "is_deleted INTEGER, seq INTEGER, key_hex TEXT"
     ),
     "browser_reading_list": (
         f"{_PROV}, title TEXT, url TEXT, date_added TEXT, date_last_opened TEXT, "
@@ -680,7 +799,8 @@ TABLE_SCHEMAS: Dict[str, str] = {
         "UNIQUE(source_path, url)"
     ),
     "browser_network_state": (
-        f"{_PROV}, source TEXT, host_or_key TEXT, detail TEXT, expiry TEXT"
+        f"{_PROV}, source TEXT, host_or_key TEXT, detail TEXT, expiry TEXT, "
+        "partition_key TEXT, key_hex TEXT, seq INTEGER"
     ),
     "browser_dips": (
         f"{_PROV}, site TEXT, first_site_storage_time TEXT, last_site_storage_time TEXT, "
@@ -741,17 +861,54 @@ TABLE_SCHEMAS: Dict[str, str] = {
 _IDENTITY_INDEX = {
     "browser_sessions": ["session_file", "window_index", "tab_index", "url"],
     "browser_local_storage": ["origin", "key", "seq"],
-    "browser_indexeddb": ["origin", "database_name", "object_store", "key"],
+    # Round PR-B: the raw LevelDB key and the entry's own sequence (one raw
+    # record, one identity), the whole cache key, the network partition. The
+    # display column (key, url, host_or_key) stays: Sentinel's identity is
+    # these columns, and an agent before the round sends none of the new ones.
+    "browser_indexeddb": ["origin", "database_name", "object_store", "index_id",
+                          "key", "key_hex", "seq"],
     "browser_service_worker": ["resource_url", "response_time"],
-    "browser_cache": ["url", "response_time"],
+    "browser_cache": ["url", "cache_key", "response_time"],
     "browser_push": ["app_id", "origin"],
     "browser_media_router": ["device_name", "last_seen"],
-    "browser_extension_storage": ["extension_id", "key", "seq"],
-    "browser_network_state": ["host_or_key", "source"],
+    "browser_extension_storage": ["extension_id", "key", "key_hex", "seq"],
+    "browser_network_state": ["source", "host_or_key", "partition_key", "key_hex", "seq"],
     "browser_dips": ["site"],
     "browser_gecko_localstorage": ["origin", "key"],
     "browser_gecko_sessions": ["window_index", "tab_index", "url"],
 }
+
+# The identity index's name, per table whose identity changed after cases
+# were made with the "_v2" one: a new name builds the new index in an older
+# case (ensure_identity_index never rebuilds an index it finds by name).
+_IDENTITY_INDEX_NAME = {
+    "browser_indexeddb": "idx_browser_indexeddb_identity_v3",
+    "browser_cache": "idx_browser_cache_identity_v3",
+    "browser_extension_storage": "idx_browser_extension_storage_identity_v3",
+    "browser_network_state": "idx_browser_network_state_identity_v3",
+}
+
+
+def _add_missing_columns(cur, name: str, cols: str) -> None:
+    """Add the columns a case parsed by an older Crow-Eye is missing.
+
+    CREATE TABLE IF NOT EXISTS leaves an existing table as it was, so a column
+    added to TABLE_SCHEMAS later (browser_history.visit_source, round UA round
+    12) would make every INSERT into an older case's table fail. The column
+    list is read from the schema string itself, so a later addition needs no
+    change here; existing rows keep NULL until a re-parse fills them in.
+    """
+    import re as _re
+    have = {c[1] for c in cur.execute(f"PRAGMA table_info({name})")}
+    body = _re.sub(r"\b(UNIQUE|PRIMARY\s+KEY)\s*\([^)]*\)", "", cols, flags=_re.I)
+    for part in body.split(","):
+        bits = part.split()
+        if len(bits) >= 2 and bits[0] not in have and _re.match(r"^[A-Za-z_]\w*$", bits[0]):
+            try:
+                cur.execute(f"ALTER TABLE {name} ADD COLUMN {bits[0]} {bits[1]}")
+                have.add(bits[0])
+            except sqlite3.Error as e:
+                logger.warning("[Browser] could not add %s.%s: %s", name, bits[0], e)
 
 
 def create_schema(conn: sqlite3.Connection) -> None:
@@ -761,23 +918,31 @@ def create_schema(conn: sqlite3.Connection) -> None:
     re-parse checks (source_path + the first data column); and on every table,
     its first time column - the browser dashboard and the timeline read by
     time, and the database had no secondary index at all.
+
+    The columns added since a table was first made are ALTERed in before any
+    index is built, so an older case's identity index covers them too.
     """
     cur = conn.cursor()
     for name, cols in TABLE_SCHEMAS.items():
         cur.execute(f"CREATE TABLE IF NOT EXISTS {name} ({cols})")
+        _add_missing_columns(cur, name, cols)
         names = [c[1] for c in cur.execute(f"PRAGMA table_info({name})")]
         upper = cols.upper()
         if "UNIQUE" not in upper and "PRIMARY KEY" not in upper and "source_path" in names:
             data = [c for c in names if c not in _PROV_COLS]
             ident = [c for c in _IDENTITY_INDEX.get(name, data[:1]) if c in names] or data[:1]
-            # A new name: cases parsed before keep their old, two-column
-            # index (harmless); the planner takes the more selective one.
+            # A new name: cases parsed before keep their old index (harmless);
+            # the planner takes the more selective one.
             ensure_identity_index(conn, name, ["source_path"] + ident,
-                                  name="idx_%s_identity_v2" % name)
+                                  name=_IDENTITY_INDEX_NAME.get(
+                                      name, "idx_%s_identity_v2" % name))
         when = next((c for c in names if c.endswith("_time") or c.startswith("date_")
                      or c in ("timestamp", "last_visit_time")), None)
         if when:
             cur.execute(f'CREATE INDEX IF NOT EXISTS "idx_{name}_{when}" ON {name} ("{when}")')
+    # An older case's browser_history gains its later columns (visit_source,
+    # visit_source_raw, transition_raw, transition_qualifiers, snapshot) in
+    # _add_missing_columns above, read from TABLE_SCHEMAS, its rows kept.
     conn.commit()
 
 
@@ -883,7 +1048,7 @@ def _take_group(files: List[str], dst_dir: str, rung: str) -> bool:
         dst = os.path.join(dst_dir, os.path.basename(f))
         try:
             if rung == "copy:shared_read":
-                shutil.copy2(f, dst)
+                _shared_read_copy(f, dst)
             elif not _copy_locked(f, dst):
                 return False
         except (PermissionError, OSError):
@@ -1110,6 +1275,72 @@ def _transition_text(raw) -> str:
         return ""
 
 
+# The qualifier bits above the core type, as Chromium names them
+# (ui/base/page_transition_types.h, PageTransition), lower case. They say HOW a
+# visit started: typed into the address bar, opened by another program
+# (FROM_API, an extension, an app, an automation - not a person's click or
+# typing), the back button, the end of a redirect.
+TRANSITION_QUALIFIERS = {
+    0x00800000: "blocked",
+    0x01000000: "forward_back",
+    0x02000000: "from_address_bar",
+    0x04000000: "home_page",
+    0x08000000: "from_api",
+    0x10000000: "chain_start",
+    0x20000000: "chain_end",
+    0x40000000: "client_redirect",
+    0x80000000: "server_redirect",
+}
+_TRANSITION_QUALIFIERS = tuple(sorted(TRANSITION_QUALIFIERS.items()))
+
+
+def _transition_raw(raw) -> Optional[int]:
+    """The whole transition mask as unsigned 32-bit: older Histories stored
+    it as a signed integer, so a server redirect read negative."""
+    try:
+        return int(raw) & 0xFFFFFFFF
+    except (TypeError, ValueError):
+        return None
+
+
+def _transition_qualifiers_text(raw) -> str:
+    """The transition's qualifier bits by name, in ascending bit order,
+    comma-separated with no space; '' for none."""
+    value = _transition_raw(raw)
+    if value is None:
+        return ""
+    return ",".join(name for bit, name in _TRANSITION_QUALIFIERS if value & bit)
+
+
+# Chromium's VisitSource (components/history/core/browser/history_types.h),
+# stored in the History DB's visit_source table. A visit the person browsed
+# has NO row there; every other source writes one. 6 is SOURCE_ACTOR, a visit
+# made by the browser's own AI agent (Gemini in Chrome). browser_history keeps
+# the word in visit_source and Chromium's number in visit_source_raw (round
+# UBX: UA's words, UB2's number beside them).
+_VISIT_SOURCE = {
+    0: "synced", 1: "browsed", 2: "extension", 3: "imported_firefox",
+    4: "imported_ie", 5: "imported_safari", 6: "agent",
+    7: "imported_os_migration",
+}
+VISIT_SOURCES = _VISIT_SOURCE
+# The value a History with a visit_source table means by no row for a visit.
+_VISIT_SOURCE_BROWSED = 1
+
+
+def _visit_source_text(raw, table_present=True) -> str:
+    """The visit's source by name: 'browsed' for a visit with no visit_source
+    row, '' when the History DB has no visit_source table at all (nothing is
+    known), 'source_<n>' for a value Chromium added after this list."""
+    if raw is None:
+        return "browsed" if table_present else ""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return ""
+    return _VISIT_SOURCE.get(n, f"source_{n}")
+
+
 class _Writer:
     """Batched writer against the output DB: only rows not stored yet.
 
@@ -1184,7 +1415,7 @@ class _Writer:
         Crow-Claw copies a live profile to <case>\\live_acquisition\\Browser\\
         live\\Users\\...; parsing the live profile and then that copy (or the
         other way round) read the same evidence twice, and because the identity
-        includes the path every row of the copy looked new - case 7.10.2026
+        includes the path every row of the copy looked new - a large test case
         held ~113k Brave rows twice (all of its downloads, autofill and
         credentials). A row is already present when the same row, with every
         path below the copy root moved to the original volume (or back), is
@@ -1338,7 +1569,7 @@ class _Writer:
 # lookup of the profile's owner - the live parse resolves it from this
 # machine's ProfileList, an offline parse only from a SOFTWARE hive collected
 # with the case (and leaves it empty without one). Crow-Claw's copy of a
-# profile parsed after the live profile (case 7.10.2026: no SOFTWARE hive in
+# profile parsed after the live profile (a large test case: no SOFTWARE hive in
 # the collection) therefore differed in the SID alone and was stored again,
 # whole. The owner stays identified by user_name and the profile path.
 _NOT_IDENTITY = ("parsed_at", "sid")
@@ -1422,24 +1653,38 @@ def _parse_chromium_history(ps, writer, now, tmp_dir):
         prov = _prov_tuple(ps, src, now)
 
         # Visits joined to urls, with the referrer URL resolved through
-        # from_visit -> visits -> urls.
+        # from_visit -> visits -> urls, and the browser's own record of who
+        # navigated: the visit_source row (none = browsed) and the whole
+        # transition mask with its qualifier bits.
         if _has_table(conn, "urls") and _has_table(conn, "visits"):
             rows = []
+            has_source = _has_table(conn, "visit_source")
             q = (
                 "SELECT v.id AS visit_id, u.url, u.title, u.visit_count, u.typed_count, "
                 "u.last_visit_time, v.visit_time, v.transition, "
-                "(SELECT u2.url FROM visits v2 JOIN urls u2 ON u2.id=v2.url "
+                + ("s.source AS visit_source, " if has_source else "NULL AS visit_source, ")
+                + "(SELECT u2.url FROM visits v2 JOIN urls u2 ON u2.id=v2.url "
                 " WHERE v2.id=v.from_visit) AS from_url "
                 "FROM visits v JOIN urls u ON u.id=v.url"
+                + (" LEFT JOIN visit_source s ON s.id=v.id" if has_source else "")
             )
             for r in conn.execute(q):
+                source = r["visit_source"]
+                if has_source and source is None:
+                    source = _VISIT_SOURCE_BROWSED
+                mask = _transition_raw(r["transition"])
                 rows.append(prov + (
                     r["url"], r["title"], r["visit_count"], r["typed_count"],
                     _fmt_webkit(r["last_visit_time"]), _fmt_webkit(r["visit_time"]),
-                    _transition_text(r["transition"]), r["from_url"], r["visit_id"]))
+                    _transition_text(r["transition"]), r["from_url"], r["visit_id"],
+                    _visit_source_text(source, has_source), source, mask,
+                    _transition_qualifiers_text(mask),
+                    getattr(ps, "snapshot", None) or None))
             writer.add("browser_history", _PROV_COLS + [
                 "url", "title", "visit_count", "typed_count", "last_visit_time",
-                "visit_time", "transition", "from_visit_url", "visit_id"], rows)
+                "visit_time", "transition", "from_visit_url", "visit_id",
+                "visit_source", "visit_source_raw", "transition_raw",
+                "transition_qualifiers", "snapshot"], rows)
 
         # Downloads (source URL chain via downloads_url_chains).
         if _has_table(conn, "downloads"):
@@ -1852,8 +2097,7 @@ def _encode_secret(blob) -> Tuple[Optional[str], str]:
 
 def _load_json(path: str):
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            return json.load(fh)
+        return json.loads(_read_text(path))
     except (OSError, ValueError) as exc:
         logger.debug("JSON load failed for %s: %s", path, exc)
         return None
@@ -1940,9 +2184,12 @@ def _ext_install_time(meta):
 
 
 def _ext_state(meta):
-    """There is no "state" key; Chromium records disable_reasons (0 = enabled)."""
+    """There is no "state" key; Chromium records disable_reasons (0 = enabled).
+
+    Always text (browser_extensions.state is TEXT since round PR-B): a word,
+    `disabled:<n>`, or an older profile's own state value as text."""
     if "state" in meta and meta.get("state") is not None:
-        return meta.get("state")
+        return str(meta.get("state"))
     dr = meta.get("disable_reasons")
     if dr is None:
         return ""
@@ -2008,8 +2255,7 @@ def _chromium_last_version(ps):
     if ps.local_state_path:
         candidate = os.path.join(os.path.dirname(ps.local_state_path), "Last Version")
         try:
-            with open(candidate, "r", encoding="utf-8", errors="replace") as handle:
-                text = handle.read(128).strip()
+            text = _read_text(candidate, 512)[:128].strip()
             # Guard the shape: a version string, not whatever else landed there.
             if text and len(text) < 64 and text[0].isdigit():
                 return text
@@ -2090,8 +2336,7 @@ def _read_varint(buf, pos):
 def _leveldb_iter_log(path):
     """Yield (key, value, is_deleted, seq) from a LevelDB .log file."""
     try:
-        with open(path, "rb") as fh:
-            data = fh.read()
+        data = _read_bytes(path)
     except OSError:
         return
     # Reassemble physical records into logical batches.
@@ -2126,13 +2371,19 @@ def _leveldb_iter_log(path):
 
 
 def _leveldb_parse_batch(batch):
-    """Parse a WriteBatch payload: seq(8) count(4) then entries."""
+    """Parse a WriteBatch payload: seq(8) count(4) then entries.
+
+    The header's sequence is the batch's BASE: LevelDB gives its i-th entry
+    (a delete counts) the sequence base + i, the number that entry's internal
+    key carries once a compaction writes it to a table. Giving every entry
+    the base made two versions of one key in one batch indistinguishable."""
     if len(batch) < 12:
         return
-    seq = struct.unpack_from("<Q", batch, 0)[0]
+    base = struct.unpack_from("<Q", batch, 0)[0]
     count = struct.unpack_from("<I", batch, 8)[0]
     pos = 12
-    for _ in range(count):
+    for i in range(count):
+        seq = base + i
         if pos >= len(batch):
             break
         tag = batch[pos]
@@ -2157,8 +2408,7 @@ def _leveldb_parse_batch(batch):
 def _leveldb_iter_table(path):
     """Yield (key, value, is_deleted, seq) from a LevelDB .ldb/.sst table."""
     try:
-        with open(path, "rb") as fh:
-            data = fh.read()
+        data = _read_bytes(path)
     except OSError:
         return
     if len(data) < 48:
@@ -2292,9 +2542,11 @@ def _printable(raw: bytes, limit: int = 2048) -> str:
 # ---------------------------------------------------------------------------
 
 def _sha1_file(path: str) -> str:
+    """SHA-1 of a payload, read with its last-access time held (a live cache
+    body or one of the case's own copies alike)."""
     try:
         h = hashlib.sha1()
-        with open(path, "rb") as fh:
+        with _source_read().open_source(path) as fh:
             for chunk in iter(lambda: fh.read(1024 * 1024), b""):
                 h.update(chunk)
         return h.hexdigest()
@@ -2337,7 +2589,8 @@ def _copy_payload(src: str, dest: str) -> str:
     """Copy ``src`` to ``dest`` (or its versioned name); returns the path used."""
     dest = _versioned_dest(dest, _sha1_file(src))
     if not os.path.exists(dest):
-        shutil.copy2(src, dest)
+        # Through the shared reader: a live payload's access time is kept.
+        _source_read().copy_source(src, dest)
     return dest
 
 
@@ -2467,19 +2720,23 @@ def _parse_chromium_indexeddb(ps, writer, now, extract_root):
         store_names = _idb_store_names([(k, v) for k, v, _d, _s in entries])
         for key, value, is_deleted, seq in entries:
             value_text = _printable(value)
-            db_id = store_id = None
+            db_id = store_id = index_id = None
             decoded = _idb_decode_prefix(key)
             if decoded:
-                db_id, store_id = decoded[0], decoded[1]
+                db_id, store_id, index_id = decoded[0], decoded[1], decoded[2]
             store = store_names.get((db_id, store_id), "")
             if not store and store_id:
                 store = "store_%d" % store_id
             database = "db_%d" % db_id if db_id else ""
+            # `key` is the display (non-printable bytes as dots, cut at 2048);
+            # `key_hex` is the whole raw key and `seq` the entry's own sequence,
+            # which together tell every LevelDB record apart.
             rows.append(_prov_tuple(ps, ldb, now) + (
-                origin, database, store, _printable(key), value_text, None, is_deleted))
+                origin, database, store, _printable(key), value_text, None, is_deleted,
+                index_id, bytes(key).hex(), seq))
         writer.add("browser_indexeddb", _PROV_COLS + [
             "origin", "database_name", "object_store", "key", "value",
-            "blob_path", "is_deleted"], rows)
+            "blob_path", "is_deleted", "index_id", "key_hex", "seq"], rows)
         # Full extraction: copy any associated .blob store for this origin.
         blob_src = os.path.join(idb_root, entry.replace(".leveldb", ".blob"))
         if os.path.isdir(blob_src):
@@ -2525,11 +2782,34 @@ def _cache_key_url(key):
     handled by splitting on the first colon - turning a bare `https://host/x`
     into `//host/x`. Cutting from the last scheme in the string covers both
     browsers and that case.
+
+    Chromium writes more marks in front (round PR-B): `Range_` for a
+    byte-range request's entry, a `<n>/<n>/` prefix (the upload id and a
+    flag word, `1/0/_dk_...`), `_sk_` for a single-keyed entry (the URL
+    follows), and after `_dk_` an `s_` (a subframe document resource) or
+    `cn_` (a cross-site main-frame navigation). A URL that starts with its
+    scheme is kept whole, its own query included: only a prefix glued on
+    with no scheme of its own (Gecko's `a,:`) is cut at the last scheme. Left in, the first field was not an origin and the url came
+    out empty, so every blockfile entry of one second shared one identity.
+    The whole key is kept in browser_cache.cache_key; this is only its url.
     """
     text = (key or "").strip()
     if not text:
         return ""
+    # A byte-range request's entry is `Range_` + the key; then the
+    # `<n>/<n>/` prefix; then `_dk_` (double-keyed) or `_sk_` (single-keyed,
+    # the key is the URL itself).
+    if text.startswith("Range_"):
+        text = text[len("Range_"):]
+    text = _CACHE_KEY_PREFIX_RE.sub("", text, count=1)
     if text.startswith("_dk_"):
+        text = text[4:]
+        for mark in ("s_", "cn_"):
+            if text.startswith(mark) and _CACHE_SCHEME_RE.match(text[len(mark):]):
+                text = text[len(mark):]
+                break
+        text = text.strip()
+    elif text.startswith("_sk_"):
         text = text[4:].strip()
     fields = text.split()
     if not fields:
@@ -2561,6 +2841,12 @@ def _cache_key_url(key):
     return unwrapped if _is_clean_cache_url(unwrapped) else ""
 
 
+def _cache_key_text(key_bytes):
+    """A cache key's bytes as the text browser_cache.cache_key keeps: UTF-8,
+    up to the first NUL (a blockfile key is NUL-padded in its block)."""
+    return bytes(key_bytes or b"").split(b"\x00")[0].decode("utf-8", "replace")
+
+
 def _is_clean_cache_url(value):
     """`scheme://host...` with nothing in it that only a header would carry."""
     if not value or not _CACHE_URL_RE.match(value):
@@ -2569,32 +2855,45 @@ def _is_clean_cache_url(value):
 
 
 _CACHE_SCHEME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://")
+# Chromium's `<upload id>/<flags>/` in front of a cache key (`1/0/_dk_...`).
+_CACHE_KEY_PREFIX_RE = re.compile(r"^\d+/\d+/")
 # No `<>"` and no comma in the host: those come from `Link:` headers and
 # `Permissions-Policy` values, never from a cache key.
 _CACHE_URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://[^/\s?#<>\",]+")
 
 
-def _simple_cache_key(path):
-    """Read the URL key out of a Simple Cache entry file (<hash>_0).
+def _simple_cache_key_bytes(path):
+    """The whole key of a Simple Cache entry file (<hash>_0), as bytes, or
+    b"" when the file is not one.
 
     Layout: SimpleFileHeader { u64 magic, u32 version, u32 key_length,
-    u32 key_hash } followed by the key bytes. The key itself is run through
-    `_cache_key_url`, because it is a cache key and not a URL.
+    u32 key_hash } followed by key_length bytes of key. Read as the header
+    says, never a fixed first block: reading the file's first 1,024 bytes
+    cut every key past 1,004 bytes (a long query string; 1,556 bytes on a
+    real profile), and cache_key held a fragment, url a truncated URL.
     """
     try:
-        with open(path, "rb") as fh:
-            head = fh.read(4096)
+        head = _read_bytes(path, 20)
+        if len(head) < 20:
+            return b""
+        magic, _version, key_len, _key_hash = struct.unpack_from("<QIII", head, 0)
+        if magic != _SIMPLE_CACHE_MAGIC64 or not (0 < key_len <= _SIMPLE_CACHE_KEY_MAX):
+            return b""
+        return _read_bytes(path, 20 + key_len)[20:]
     except OSError:
-        return ""
-    if len(head) < 20:
-        return ""
-    magic, _version, key_len, _key_hash = struct.unpack_from("<QIII", head, 0)
-    if magic != _SIMPLE_CACHE_MAGIC64 or not (0 < key_len < 4096):
-        return ""
-    return _cache_key_url(head[20:20 + key_len].decode("utf-8", "replace"))
+        return b""
+
+
+def _simple_cache_key(path):
+    """The URL out of a Simple Cache entry file's key. The key itself is run
+    through `_cache_key_url`, because it is a cache key and not a URL."""
+    return _cache_key_url(_cache_key_text(_simple_cache_key_bytes(path)))
 
 
 _SIMPLE_CACHE_EOF_MAGIC64 = 0xF4FA6F45970D41D8
+# A key longer than this is a damaged header, not a key: Chromium's own cap on
+# a URL is 2 MB, and a cache key is that URL and two sites at most.
+_SIMPLE_CACHE_KEY_MAX = 4 * 1024 * 1024
 _SIMPLE_CACHE_EOF_PACKED = struct.pack("<Q", _SIMPLE_CACHE_EOF_MAGIC64)
 # SimpleFileEOF { u64 magic, u32 flags, u32 data_crc32, i32 stream_size }
 _SIMPLE_CACHE_EOF_SIZE = 20
@@ -2722,16 +3021,15 @@ def _parse_chromium_service_worker(ps, writer, now, extract_root):
     sw_root = os.path.join(ps.root_dir, "Service Worker", "CacheStorage")
     if not os.path.isdir(sw_root):
         return
-    entries = []                      # (scope, entry path), in directory order
+    entries = []          # (scope, cache name, entry path), in directory order
     for scope_dir in glob.glob(os.path.join(sw_root, "*")):
         if not os.path.isdir(scope_dir):
             continue
-        scope = ""
+        scope, cache_names = "", {}
         idx = os.path.join(scope_dir, "index.txt")
         if os.path.isfile(idx):
             try:
-                with open(idx, "r", encoding="utf-8", errors="replace") as fh:
-                    scope = fh.read().strip()
+                scope, cache_names = _cachestorage_index(_read_bytes(idx))
             except OSError:
                 pass
         for cache_dir in glob.glob(os.path.join(scope_dir, "*")):
@@ -2741,29 +3039,29 @@ def _parse_chromium_service_worker(ps, writer, now, extract_root):
                 names = os.listdir(cache_dir)
             except OSError:
                 continue
-            entries.extend((scope, os.path.join(cache_dir, name)) for name in names
+            cache_name = cache_names.get(os.path.basename(cache_dir), "")
+            entries.extend((scope, cache_name, os.path.join(cache_dir, name)) for name in names
                            if len(name) >= 18 and name[16:18] == "_0")
 
     def _one(item):
-        scope, entry = item
+        scope, cache_name, entry = item
         try:
-            with open(entry, "rb") as handle:
-                blob = handle.read()
+            blob = _read_bytes(entry)
         except OSError:
             return None
         if len(blob) < 24:
             return None
         magic, _version, key_len, _key_hash = struct.unpack_from("<QIII", blob, 0)
-        if magic != _SIMPLE_CACHE_MAGIC64 or not (0 < key_len < 4096):
+        if magic != _SIMPLE_CACHE_MAGIC64 or not (0 < key_len <= _SIMPLE_CACHE_KEY_MAX):
             return None
-        url = blob[20:20 + key_len].decode("utf-8", "replace")
+        url = blob[20:20 + key_len].decode("utf-8", "replace").replace("\x00", "")
         if not url:
             return None
         method, status, ctype, cenc, clen, headers = _cachestorage_meta(
             _simple_cache_stream0(blob, key_len))
         return _prov_tuple(ps, entry, now) + (
             scope, url, "", clen if clen is not None else len(blob), "",
-            method, status, ctype, cenc, headers)
+            method, status, ctype, cenc, headers, cache_name)
 
     # The cost is the first open of each file (on-access antivirus scanning),
     # not the reading: measured 8.7 ms per cold open one at a time, 1.2 ms with
@@ -2775,7 +3073,51 @@ def _parse_chromium_service_worker(ps, writer, now, extract_root):
     writer.add("browser_service_worker", _PROV_COLS + [
         "scope", "resource_url", "response_time", "content_length",
         "extracted_body_path", "request_method", "http_status", "content_type",
-        "content_encoding", "server_headers"], rows)
+        "content_encoding", "server_headers", "cache_name"], rows)
+
+
+def _cachestorage_index(blob):
+    """Decode CacheStorage's `index.txt`, the CacheStorageIndex protobuf of
+    content/browser/cache_storage/cache_storage.proto:
+
+        1 repeated Cache { 1 name, 2 cache_dir, 3 size, ... }
+        2 origin
+        3 storage key
+
+    Returns (scope, {cache_dir: cache name}): the scope is the origin, the
+    storage key when there is no origin. The file was read as UTF-8 text
+    before round PR-B, and `scope` held the whole protobuf, NULs and field
+    tags included (PostgreSQL refuses a NUL in text). Anything that does not
+    decode gives ("", {}), never raw bytes."""
+    origin = storage_key = ""
+    caches = {}
+    try:
+        for field, wire, value in _pb_fields(blob or b""):
+            if wire != 2:
+                continue
+            if field == 1:
+                name = cache_dir = ""
+                for f2, w2, v2 in _pb_fields(value):
+                    if w2 != 2:
+                        continue
+                    if f2 == 1 and not name:
+                        name = _clean_text(v2)
+                    elif f2 == 2 and not cache_dir:
+                        cache_dir = _clean_text(v2)
+                if cache_dir:
+                    caches[cache_dir] = name
+            elif field == 2 and not origin:
+                origin = _clean_text(value)
+            elif field == 3 and not storage_key:
+                storage_key = _clean_text(value)
+    except Exception:                     # a damaged index: what was read
+        pass
+    return origin or storage_key, caches
+
+
+def _clean_text(raw):
+    """UTF-8 text of a protobuf string field, NULs removed."""
+    return bytes(raw).decode("utf-8", "replace").replace("\x00", "").strip()
 
 
 def _gcm_split_key(ktext):
@@ -2984,8 +3326,7 @@ def _parse_chromium_sessions(ps, writer, now):
     for full in files:
         fname = os.path.basename(full)
         try:
-            with open(full, "rb") as fh:
-                data = fh.read()
+            data = _read_bytes(full)
         except OSError:
             continue
         if data[:4] != b"SNSS":
@@ -3077,8 +3418,7 @@ class _BlockfileReader:
             blob = b""
             path = os.path.join(self.dir, "data_%d" % selector)
             try:
-                with open(path, "rb") as handle:
-                    blob = handle.read()
+                blob = _read_bytes(path)
             except OSError:
                 blob = b""
             if len(blob) < 4 or struct.unpack_from("<I", blob, 0)[0] != _BLOCKFILE_DATA_MAGIC:
@@ -3094,8 +3434,7 @@ class _BlockfileReader:
         if file_type == 0:
             path = os.path.join(self.dir, "f_%06x" % block_number)
             try:
-                with open(path, "rb") as handle:
-                    return handle.read()
+                return _read_bytes(path)
             except OSError:
                 return b""
         size = _BLOCKFILE_BLOCK_SIZE.get(file_type)
@@ -3211,8 +3550,7 @@ def _blockfile_entries(cache_dir):
     """
     index_path = os.path.join(cache_dir, "index")
     try:
-        with open(index_path, "rb") as handle:
-            index = handle.read()
+        index = _read_bytes(index_path)
     except OSError:
         return
     if len(index) < 0x30 or struct.unpack_from("<I", index, 0)[0] != _BLOCKFILE_INDEX_MAGIC:
@@ -3243,13 +3581,15 @@ def _blockfile_entries(cache_dir):
             key_bytes = record[0x60:0x60 + key_len] if 0 < key_len < 4096 else b""
         # The blockfile cache double-keys its entries the same way the Simple
         # Cache does, so this is a cache key, not a URL.
-        url = _cache_key_url(key_bytes.split(b"\x00")[0].decode("utf-8", "replace"))
+        cache_key = _cache_key_text(key_bytes)
+        url = _cache_key_url(_cache_key_text(key_bytes))
         stream0 = struct.unpack_from("<I", record, 0x38)[0]
         status, ctype, cenc, clen, headers, req_time, rsp_time = (
             _http_info_from_stream0(reader.read(stream0)) if stream0 else
             (None, "", "", None, "", "", ""))
         yield {
             "url": url,
+            "cache_key": cache_key,
             "status": status,
             "content_type": ctype,
             "content_encoding": cenc,
@@ -3260,11 +3600,22 @@ def _blockfile_entries(cache_dir):
         }
 
 
+def _chromium_cache_dir(ps) -> Optional[str]:
+    r"""The profile's HTTP cache folder: under its cache mirror first (Opera
+    keeps it under AppData\Local), else under the profile itself."""
+    for root in (ps.cache_dir, ps.root_dir):
+        if not root:
+            continue
+        for rel in (os.path.join("Cache", "Cache_Data"), "Cache"):
+            path = os.path.join(root, rel)
+            if os.path.isdir(path):
+                return path
+    return None
+
+
 def _parse_chromium_cache(ps, writer, now, extract_root, tmp_dir):
-    cache_dir = os.path.join(ps.root_dir, "Cache", "Cache_Data")
-    if not os.path.isdir(cache_dir):
-        cache_dir = os.path.join(ps.root_dir, "Cache")
-    if not os.path.isdir(cache_dir):
+    cache_dir = _chromium_cache_dir(ps)
+    if not cache_dir:
         return
     files = os.listdir(cache_dir)
     simple = [f for f in files if len(f) >= 18 and f[16:18] == "_0"]
@@ -3276,22 +3627,16 @@ def _parse_chromium_cache(ps, writer, now, extract_root, tmp_dir):
         cache_format = "simple"
         for f in simple:
             src = os.path.join(cache_dir, f)
-            try:
-                with open(src, "rb") as fh:
-                    head = fh.read(1024)
-            except OSError:
+            if not os.path.isfile(src):
                 continue
-            url = ""
-            if len(head) >= 20 and struct.unpack_from("<Q", head, 0)[0] == _SIMPLE_CACHE_MAGIC64:
-                key_len = struct.unpack_from("<I", head, 12)[0]
-                key_bytes = head[20:20 + key_len] if 0 < key_len < 4096 else b""
-                url = _cache_key_url(key_bytes.decode("utf-8", "replace"))
+            # The whole key, as its header says (never the first 1,024 bytes).
+            key_bytes = _simple_cache_key_bytes(src)
+            cache_key = _cache_key_text(key_bytes)
+            url = _cache_key_url(_cache_key_text(key_bytes))
             rows.append(prov(src) + (
-                url, "", "", None, "", os.path.getsize(src), "", "", "", cache_format))
-        writer.add("browser_cache", _PROV_COLS + [
-            "url", "request_time", "response_time", "http_status", "content_type",
-            "content_length", "content_encoding", "server_headers",
-            "extracted_body_path", "cache_format"], rows)
+                url, "", "", None, "", os.path.getsize(src), "", "", "", cache_format,
+                cache_key))
+        writer.add("browser_cache", _PROV_COLS + _CACHE_COLS, rows)
         return
 
     # Blockfile: scavenge URLs from block files, and full-extract external
@@ -3329,19 +3674,26 @@ def _parse_chromium_cache(ps, writer, now, extract_root, tmp_dir):
     try:
         for entry in _blockfile_entries(cache_dir):
             indexed.add(entry["url"])
+            # The scan below starts each string at a scheme, so a key's tail
+            # from any of its schemes on is this entry again, not a new string.
+            key = entry["cache_key"] or ""
+            for m in _CACHE_SCHEME_RE.finditer(key):
+                indexed.add(key[m.start():])
             rows.append(prov(cache_dir) + (
                 entry["url"], entry["request_time"], entry["response_time"],
                 entry["status"], entry["content_type"],
                 entry["content_length"], entry["content_encoding"],
-                entry["headers"], "", cache_format))
+                entry["headers"], "", cache_format, entry["cache_key"]))
     except (OSError, struct.error, ValueError):
         pass
 
     for u in sorted(urls):
         if u in indexed:
             continue
+        # A recovered string, not an entry: cache_key keeps it whole; url is
+        # its resource when it reads as a cache key, else the string itself.
         rows.append(prov(cache_dir) + (
-            u, "", "", None, "", None, "", "", "", "blockfile_scan"))
+            _cache_key_url(u) or u, "", "", None, "", None, "", "", "", "blockfile_scan", u))
 
     # External bodies -> full extraction.
     for f in files:
@@ -3363,12 +3715,16 @@ def _parse_chromium_cache(ps, writer, now, extract_root, tmp_dir):
             head = b""
         rows.append(prov(src) + (
             "", "", "", None, "", os.path.getsize(dest), _detect_encoding(head),
-            "", dest, cache_format))
+            "", dest, cache_format, ""))
         _record_extracted(writer, ps, now, "cache_body", src, dest)
-    writer.add("browser_cache", _PROV_COLS + [
-        "url", "request_time", "response_time", "http_status", "content_type",
-        "content_length", "content_encoding", "server_headers",
-        "extracted_body_path", "cache_format"], rows)
+    writer.add("browser_cache", _PROV_COLS + _CACHE_COLS, rows)
+
+
+# browser_cache's columns behind the provenance, as every cache writer adds
+# them; cache_key is the entry's whole key as stored (round PR-B).
+_CACHE_COLS = ["url", "request_time", "response_time", "http_status", "content_type",
+               "content_length", "content_encoding", "server_headers",
+               "extracted_body_path", "cache_format", "cache_key"]
 
 
 # ---------------------------------------------------------------------------
@@ -3408,11 +3764,13 @@ def _parse_chromium_extension_storage(ps, writer, now, extract_root):
             if not has_leveldb:
                 continue
             for key, value, is_deleted, seq in iter_leveldb(ldb):
+                # key is the display; key_hex the raw key, never cut.
                 rows.append(_prov_tuple(ps, ldb, now) + (
                     ext_id, store_kind, _printable(key),
-                    _printable(value) if not is_deleted else "", is_deleted, seq))
+                    _printable(value) if not is_deleted else "", is_deleted, seq,
+                    bytes(key).hex()))
     writer.add("browser_extension_storage", _PROV_COLS + [
-        "extension_id", "store_kind", "key", "value", "is_deleted", "seq"], rows)
+        "extension_id", "store_kind", "key", "value", "is_deleted", "seq", "key_hex"], rows)
 
 
 def _parse_chromium_reading_list(ps, writer, now):
@@ -3447,12 +3805,14 @@ def _parse_chromium_network_state(ps, writer, now):
             if isinstance(server, dict):
                 rows.append(_prov_tuple(ps, nps, now) + (
                     "alt_svc", server.get("server", ""),
-                    json.dumps(server.get("alternative_service", ""))[:400], ""))
+                    json.dumps(server.get("alternative_service", ""))[:400], "",
+                    _network_partition(server), None, None))
         for bh in (net.get("http_server_properties") or {}).get("broken_alternative_services", []) or []:
             if isinstance(bh, dict):
                 rows.append(_prov_tuple(ps, nps, now) + (
                     "broken_alt_svc", bh.get("host", ""),
-                    json.dumps(bh)[:400], _fmt_unix(bh.get("broken_until"))))
+                    json.dumps(bh)[:400], _fmt_unix(bh.get("broken_until")),
+                    _network_partition(bh), None, None))
 
     ts = os.path.join(net_dir, "TransportSecurity")
     if not os.path.isfile(ts):
@@ -3464,7 +3824,7 @@ def _parse_chromium_network_state(ps, writer, now):
                 rows.append(_prov_tuple(ps, ts, now) + (
                     "hsts", host_hash,
                     json.dumps({k: meta.get(k) for k in ("mode", "sts_include_subdomains") if k in meta})[:300],
-                    _fmt_unix(meta.get("expiry"))))
+                    _fmt_unix(meta.get("expiry")), None, None, None))
 
     nel = os.path.join(net_dir, "Reporting and NEL")
     if os.path.isdir(nel) and any(f.endswith((".ldb", ".log")) for f in os.listdir(nel)):
@@ -3472,10 +3832,63 @@ def _parse_chromium_network_state(ps, writer, now):
             ktext = _printable(key)
             if ktext:
                 rows.append(_prov_tuple(ps, nel, now) + (
-                    "reporting_nel", ktext, _printable(value)[:400], ""))
+                    "reporting_nel", ktext, _printable(value)[:400], "",
+                    None, bytes(key).hex(), seq))
 
     writer.add("browser_network_state", _PROV_COLS + [
-        "source", "host_or_key", "detail", "expiry"], rows)
+        "source", "host_or_key", "detail", "expiry", "partition_key", "key_hex", "seq"], rows)
+
+
+def _pickled_site(item):
+    """A SchemefulSite as Network Persistent State stores it inside an
+    `anonymization` list: base64 of a base::Pickle (a uint32 payload size,
+    then the string as a uint32 length and its bytes padded to 4). A plain
+    `scheme://host` string (older profiles) is returned as it is; anything
+    that decodes to neither is kept as the stored text, so two partitions
+    never merge."""
+    if not isinstance(item, str):
+        return json.dumps(item)
+    if _CACHE_SCHEME_RE.match(item):
+        return item
+    try:
+        raw = base64.b64decode(item, validate=True)
+        if len(raw) >= 8:
+            payload = struct.unpack_from("<I", raw, 0)[0]
+            size = struct.unpack_from("<I", raw, 4)[0]
+            if payload <= len(raw) - 4 and 0 < size <= payload - 4:
+                text = raw[8:8 + size].decode("utf-8")
+                if text and all(ch.isprintable() for ch in text):
+                    return text
+    except (ValueError, struct.error, UnicodeDecodeError):
+        pass
+    return item
+
+
+def _network_partition(entry):
+    """The network partition a Network Persistent State entry sits under,
+    readable: its top-frame site, `(cross-site)` when the key's cross-site
+    flag is set (`anonymization`: [site pickle, is_cross_site, ...]); or the
+    older `isolation` list's sites, space-separated. None when the entry has
+    no partition. Chromium keeps one entry per host AND partition, so without
+    this one host under two sites was two rows the reader could not tell
+    apart (round PR-B)."""
+    anon = entry.get("anonymization")
+    if isinstance(anon, list) and anon:
+        text = _pickled_site(anon[0])
+        if len(anon) > 1 and anon[1] is True:
+            text += " (cross-site)"
+        extra = [x for x in anon[2:] if x not in (0, None, "", False, [], {})]
+        if extra:
+            text += " " + json.dumps(extra)
+        return text
+    iso = entry.get("isolation")
+    if isinstance(iso, list) and iso:
+        return " ".join(_pickled_site(x) for x in iso)
+    for key in ("network_anonymization_key", "network_isolation_key"):
+        value = entry.get(key)
+        if value:
+            return value if isinstance(value, str) else json.dumps(value)
+    return None
 
 
 def _parse_chromium_dips(ps, writer, now, tmp_dir):
@@ -3706,8 +4119,7 @@ def _parse_gecko_logins(ps, writer, now):
 def _mozlz4_decompress(path):
     """Decompress a mozLz40 file (sessionstore.jsonlz4). Returns text or None."""
     try:
-        with open(path, "rb") as fh:
-            raw = fh.read()
+        raw = _read_bytes(path)
     except OSError:
         return None
     if raw[:8] != b"mozLz40\x00" or _lz4 is None:
@@ -3833,11 +4245,12 @@ def _parse_gecko_storage_idb(ps, writer, now, extract_root, tmp_dir):
                 if _has_table(conn, "object_data"):
                     for r in conn.execute("SELECT * FROM object_data LIMIT 100000"):
                         store_id = _col(r, "object_store_id")
+                        raw_key = _col(r, "key")
                         rows.append(_prov_tuple(ps, sqlite_file, now) + (
                             origin, db_name,
                             store_names.get(store_id, ""),
-                            _printable(_col(r, "key")), _printable(_col(r, "data")),
-                            None, 0))
+                            _printable(raw_key), _printable(_col(r, "data")),
+                            None, 0, None, _raw_hex(raw_key), None))
             except sqlite3.Error:
                 pass
             finally:
@@ -3857,7 +4270,19 @@ def _parse_gecko_storage_idb(ps, writer, now, extract_root, tmp_dir):
                         pass
     writer.add("browser_indexeddb", _PROV_COLS + [
         "origin", "database_name", "object_store", "key", "value",
-        "blob_path", "is_deleted"], rows)
+        "blob_path", "is_deleted", "index_id", "key_hex", "seq"], rows)
+
+
+def _raw_hex(raw):
+    """A stored key, losslessly: its bytes as lower-case hex (a text key as
+    its UTF-8). None when there is no key."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", "surrogatepass")
+    elif not isinstance(raw, (bytes, bytearray, memoryview)):
+        raw = str(raw).encode("utf-8")
+    return bytes(raw).hex()
 
 
 # CacheFileMetadataHeader, all big-endian uint32:
@@ -4019,13 +4444,12 @@ def _parse_gecko_cache(ps, writer, now, extract_root, tmp_dir):
         if not os.path.isfile(fpath):
             continue
         try:
-            with open(fpath, "rb") as fh:
-                blob = fh.read()
+            blob = _read_bytes(fpath)
         except OSError:
             continue
         if len(blob) < 8:
             continue
-        url = ""
+        url = cache_key = ""
         meta = b""
         try:
             # Last 4 bytes = offset of the metadata block within the file.
@@ -4039,7 +4463,8 @@ def _parse_gecko_cache(ps, writer, now, extract_root, tmp_dir):
                     key_bytes = meta[36:36 + key_size] if 0 < key_size < 8192 else b""
                     # `split(":", 1)[-1]` turned a bare `https://host/x` into
                     # `//host/x`; the helper cuts from the last scheme instead.
-                    url = _cache_key_url(key_bytes.decode("utf-8", "replace"))
+                    cache_key = _cache_key_text(key_bytes)
+                    url = _cache_key_url(_cache_key_text(key_bytes))
                     body = blob[:meta_off]
                 else:
                     body = blob
@@ -4064,11 +4489,8 @@ def _parse_gecko_cache(ps, writer, now, extract_root, tmp_dir):
             url, req_time, rsp_time, status, ctype,
             clen if clen is not None else len(body),
             cenc or _detect_encoding(body_head),
-            headers, dest, "firefox_cache2"))
-    writer.add("browser_cache", _PROV_COLS + [
-        "url", "request_time", "response_time", "http_status", "content_type",
-        "content_length", "content_encoding", "server_headers",
-        "extracted_body_path", "cache_format"], rows)
+            headers, dest, "firefox_cache2", cache_key))
+    writer.add("browser_cache", _PROV_COLS + _CACHE_COLS, rows)
 
 
 def _gecko_last_version(ps):
@@ -4085,21 +4507,34 @@ def _gecko_last_version(ps):
     """
     path = os.path.join(ps.root_dir, "compatibility.ini")
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                name, sep, value = line.partition("=")
-                if sep and name.strip().lower() == "lastversion":
-                    version = value.strip().split("_")[0]
-                    if version and version[0].isdigit():
-                        return version
+        for line in _read_text(path).splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip().lower() == "lastversion":
+                version = value.strip().split("_")[0]
+                if version and version[0].isdigit():
+                    return version
     except OSError:
         pass
     return ""
 
 
 def _parse_gecko_metadata(ps, writer, now, extract_root):
-    """Record a Firefox profile row and preserve the NSS key material
-    (key4.db, cert9.db, logins.json) for later decryption of logins.json."""
+    """Record a Firefox profile row (the history part). The NSS key material
+    is copied by _parse_gecko_key_material, in the heavy part, which fills
+    this row's key columns: each part writes only its own columns, so a part
+    parsed alone never blanks the other's."""
+    writer.add("browser_metadata", [
+        "browser", "vendor", "user_name", "sid", "profile", "source_path",
+        "version", "profile_created", "parsed_at"],
+        [(ps.browser, ps.vendor, ps.user_name, ps.sid, ps.profile, _original_path(ps.root_dir),
+          _gecko_last_version(ps), "", now)])
+
+
+def _parse_gecko_key_material(ps, writer, now, extract_root):
+    """Preserve the NSS key material (key4.db, cert9.db, logins.json) for
+    later decryption of logins.json, and name key4.db's copy on the profile's
+    browser_metadata row. A heavy step: it extracts files (browser_files), and
+    every table only the heavy part writes is HEAVY_TABLES."""
     key_dir = _extract_dir_for(ps, extract_root, "gecko_keys")
     kept = []
     for name in ("key4.db", "cert9.db", "logins.json", "key3.db", "signons.sqlite"):
@@ -4109,32 +4544,64 @@ def _parse_gecko_metadata(ps, writer, now, extract_root):
             try:
                 d = _copy_payload(s, d)
                 _record_extracted(writer, ps, now, "gecko_key_material", s, d)
-                kept.append(name)
+                kept.append((name, d))
             except OSError:
                 pass
-    key_ref = os.path.join(key_dir, "key4.db") if "key4.db" in kept else None
+    key_ref = next((d for name, d in kept if name == "key4.db"), None)
     writer.add("browser_metadata", [
         "browser", "vendor", "user_name", "sid", "profile", "source_path",
-        "version", "os_crypt_key_b64", "key_scheme", "profile_created", "parsed_at"],
+        "os_crypt_key_b64", "key_scheme", "parsed_at"],
         [(ps.browser, ps.vendor, ps.user_name, ps.sid, ps.profile, _original_path(ps.root_dir),
-          _gecko_last_version(ps), key_ref,
-          "nss_key4" if key_ref else "", "", now)])
+          key_ref, "nss_key4" if key_ref else "", now)])
 
 
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
 
+# The browser is parsed in two parts (round UB2). The HISTORY part is every
+# parser that is not heavy: history, downloads, cookies, bookmarks, sessions,
+# top sites, preferences and the rest - small databases, read in seconds. The
+# HEAVY part is the caches and the site storage (LevelDB, IndexedDB), which on
+# a busy profile run to millions of rows: another workstation's Edge Default held
+# 1.65 M IndexedDB rows, and its parse reached 1,535 of its 1,536 MB budget on
+# them and lost the history of every profile with it. A part may be parsed on
+# its own (Crow-Eye Sentinel's agent runs each in a child of its own and keeps
+# the history whatever happens to the heavy part); a whole parse reads every
+# profile's history, and commits it, before the first heavy parser starts.
+PARTS = ("history", "heavy")
+
+# The run() labels of the heavy parsers (_parse_one_profile). Chromium and
+# Electron: cache, service_worker, local_storage, indexeddb, extension_storage;
+# Gecko: cache, storage_idb, localstorage, and key_material (it extracts files).
+HEAVY_STEPS = ("cache", "service_worker", "local_storage", "indexeddb",
+               "extension_storage", "storage_idb", "localstorage", "key_material")
+
+# The tables only the heavy part writes. A run that stopped in the heavy part
+# kept its history and has none of these: Sentinel's server reads such a run
+# as a part not collected, never as a whole read of the family.
+HEAVY_TABLES = ("browser_cache", "browser_indexeddb", "browser_local_storage",
+                "browser_service_worker", "browser_extension_storage",
+                "browser_files", "browser_gecko_localstorage")
+
+# How the status line names each part when a call parses more than one.
+_PART_WORDS = {"history": "history", "heavy": "cache and storage"}
+
+
 def _parse_one_profile(ps, writer, now, tmp_dir, extract_root, warnings,
-                       include_cache=True):
+                       include_cache=True, part=None):
     """Dispatch every applicable artifact parser for a single profile,
     isolating each so one failure never aborts the profile or the run.
 
     ``include_cache=False`` skips the HTTP / Service Worker / Gecko caches -
     the bulk of a profile on disk - for a faster, smaller offline parse.
+    ``part``: "history" runs only the parsers whose label is not in
+    HEAVY_STEPS, "heavy" only those; None runs both, in the order below.
     """
 
     def run(label, fn, *args):
+        if part is not None and (label in HEAVY_STEPS) != (part == "heavy"):
+            return
         try:
             fn(*args)
         except Exception as exc:  # noqa: BLE001 - guarded on purpose
@@ -4182,6 +4649,7 @@ def _parse_one_profile(ps, writer, now, tmp_dir, extract_root, warnings,
         if include_cache:
             run("cache", _parse_gecko_cache, ps, writer, now, extract_root, tmp_dir)
         run("metadata", _parse_gecko_metadata, ps, writer, now, extract_root)
+        run("key_material", _parse_gecko_key_material, ps, writer, now, extract_root)
 
 
 def _forget_profile_rows(conn, ps: ProfileSource) -> None:
@@ -4205,7 +4673,7 @@ def _forget_profile_rows(conn, ps: ProfileSource) -> None:
 
 def parse_browser_data(case_artifacts_dir, progress_callback=None,
                        windows_partition="C:", offline_mode=False,
-                       source_roots=None, include_cache=True):
+                       source_roots=None, include_cache=True, part=None):
     """Parse browser artifacts into browser_analysis.db.
 
     Args:
@@ -4222,10 +4690,18 @@ def parse_browser_data(case_artifacts_dir, progress_callback=None,
             discover_offline_profiles). When None, live profiles are
             discovered on this host.
         include_cache: False skips the HTTP / Service Worker / Gecko caches.
+        part: "history" or "heavy" (PARTS) parses that part of every profile
+            only; None parses both, every profile's history first and
+            committed before the first heavy parser starts. Anything else
+            raises ValueError before anything is written.
 
     Returns:
-        dict with success / statistics / errors / warnings / output_db.
+        dict with success / statistics / errors / warnings / output_db, and
+        ``part`` (as given) and ``profiles`` ([{browser, user_name,
+        profile}], one per profile parsed).
     """
+    if part is not None and part not in PARTS:
+        raise ValueError("part must be one of %s or None, not %r" % (", ".join(PARTS), part))
     def status(msg):
         # User / profile names come from the evidence and may be any script;
         # a cp1252 console would abort the whole parse on them.
@@ -4237,7 +4713,7 @@ def parse_browser_data(case_artifacts_dir, progress_callback=None,
                 pass
 
     result = {"success": False, "statistics": {}, "errors": [], "warnings": [],
-              "output_db": ""}
+              "output_db": "", "part": part, "profiles": []}
 
     os.makedirs(case_artifacts_dir, exist_ok=True)
     output_db = os.path.join(case_artifacts_dir, OUTPUT_DB_NAME)
@@ -4278,13 +4754,18 @@ def parse_browser_data(case_artifacts_dir, progress_callback=None,
     warnings: List[str] = []
 
     tmp_dir = tempfile.mkdtemp(prefix="crow_browser_")
+    passes = PARTS if part is None else (part,)
     try:
-        for i, ps in enumerate(sources, 1):
-            status(f"[{i}/{len(sources)}] {ps.browser} - {ps.user_name}\\{ps.profile}")
-            # Earlier runs' rows are KEPT; the writer adds only what is new.
-            _parse_one_profile(ps, writer, now, tmp_dir, extract_root, warnings,
-                               include_cache=include_cache)
-            conn.commit()
+        for this_part in passes:
+            for i, ps in enumerate(sources, 1):
+                status(f"[{i}/{len(sources)}] {ps.browser} - {ps.user_name}\\{ps.profile}"
+                       f" ({_PART_WORDS[this_part]})")
+                # Earlier runs' rows are KEPT; the writer adds only what is new.
+                _parse_one_profile(ps, writer, now, tmp_dir, extract_root, warnings,
+                                   include_cache=include_cache, part=this_part)
+                # Committed per profile: when the heavy part starts, every
+                # profile's history is already on disk.
+                conn.commit()
     finally:
         conn.commit()
         conn.close()
@@ -4308,6 +4789,8 @@ def parse_browser_data(case_artifacts_dir, progress_callback=None,
                             "between reads, or was damaged after recovery): %s" % path)
     result["warnings"] = warnings
     result["sources_not_read"] = unread
+    result["profiles"] = [{"browser": ps.browser, "user_name": ps.user_name,
+                           "profile": ps.profile} for ps in sources]
     result["success"] = True
     tot = writer.tally.totals()
     result["records"] = tot["parsed"]

@@ -1,10 +1,14 @@
-"""One python-registry object per hive file for the length of a parse.
+"""One opened hive object per hive file for the length of a parse.
 
-``Registry.Registry(path)`` reads the WHOLE hive into memory (its constructor
-does ``self._buf = f.read()``). The offline registry parser called it once per
-lookup - 70 helper calls, several inside loops, and the ControlSet fallback
-re-opened the hive for every path it tried - so a 127 MB SOFTWARE hive was
-read from disk over and over: 226 s on case 7.10.2026.
+The hives are read with crow_regf, Crow-Eye's own reader,
+through its python-registry-shaped adapter ``crow_regf.Registry``. The reader
+it replaced read the WHOLE hive into memory on every ``Registry.Registry(path)``,
+and the offline registry parser called it once per lookup - 70 helper calls,
+several inside loops, and the ControlSet fallback re-opened the hive for every
+path it tried - so a 127 MB SOFTWARE hive was read from disk over and over:
+226 s on a large test case. crow_regf maps the file instead, but opening one
+still checks the base block and replays a dirty hive's logs, so a parse still
+opens each hive once.
 
 ``open_hive(path)`` hands back the same object for the same file while a
 ``hive_cache()`` block is active on this thread. The key is the absolute path
@@ -14,14 +18,16 @@ replayed copy, a re-collection) is read again. Outside a block it is exactly
 
 The cache is per thread (two parsers in two threads never share objects) and
 bounded by the total size of the files it holds; the least recently used hive
-is dropped first.
+is dropped first. When the outermost block ends, every hive it opened is
+closed (its mapping released, a replayed copy removed), so a parse does not
+hold the case's hive files open after it returns.
 """
 import contextlib
 import os
 import threading
 from collections import OrderedDict
 
-from Registry import Registry as _Registry
+from Artifacts_Collectors.crow_regf import Registry as _Registry
 
 # A parse touches SYSTEM, SOFTWARE, COMPONENTS, the user hives and their
 # replayed copies; the largest seen is 127 MB. 768 MB holds a whole machine's
@@ -38,6 +44,25 @@ class _Cache:
         self.size = 0
         self.opened = 0                     # files actually read (for tests / stats)
         self.hits = 0
+        # Every hive opened in this block, evicted ones too: an evicted hive
+        # may still be in a caller's hands, so it is closed only when the
+        # block ends, never when it leaves the LRU.
+        self.everything = []
+
+    def close_all(self):
+        for reg in self.everything:
+            close = getattr(reg, "close", None)
+            if close is None:
+                continue
+            try:
+                close()
+            except Exception:
+                # A view of the buffer still held somewhere: the collector
+                # releases it once that goes.
+                pass
+        self.everything = []
+        self.items.clear()
+        self.size = 0
 
     def get(self, key):
         hit = self.items.get(key)
@@ -49,6 +74,7 @@ class _Cache:
 
     def put(self, key, reg, size):
         self.items[key] = (reg, size)
+        self.everything.append(reg)
         self.size += size
         while self.size > self.max_bytes and len(self.items) > 1:
             _old, (_reg, old_size) = self.items.popitem(last=False)
@@ -88,7 +114,8 @@ def hive_cache(max_bytes=MAX_BYTES):
         yield _local.cache
     finally:
         if outer is None:
-            _local.cache = None
+            cache, _local.cache = _local.cache, None
+            cache.close_all()
 
 
 def active():

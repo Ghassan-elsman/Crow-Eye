@@ -180,6 +180,7 @@ _STATIC_SOURCES: Dict[str, Tuple[str, str, str]] = {
     "MFT_file_names_table": ("mft", "mft_claw_analysis.db", "mft_file_names"),
     "MFT_data_attributes_table": ("mft", "mft_claw_analysis.db", "mft_data_attributes"),
     "MFT_integrity_findings_table": ("mft", "mft_claw_analysis.db", "ntfs_integrity_findings"),
+    "MFT_secure_owners_table": ("mft", "mft_claw_analysis.db", "ntfs_secure_owners"),
     "USN_table": ("usn", "USN_journal.db", "journal_events"),
     "Correlated_table": ("mft_usn_correlation", "mft_usn_correlated_analysis.db",
                          "mft_usn_correlated"),
@@ -189,6 +190,13 @@ _STATIC_SOURCES: Dict[str, Tuple[str, str, str]] = {
     "AIAgents_file_versions_table": ("ai_agents", "ai_agents.db", "ai_agent_file_versions"),
     "AIAgents_processes_table": ("ai_agents", "ai_agents.db", "ai_agent_processes"),
     "AIAgents_settings_table": ("ai_agents", "ai_agents.db", "ai_agent_settings"),
+    "AIAgents_memory_table": ("ai_agents", "ai_agents.db", "ai_agent_memory"),
+    "AIAgents_automations_table": ("ai_agents", "ai_agents.db", "ai_agent_automations"),
+    # Processes tab (Crow Eye.py PROCESS_TABS -> create_process_table_tabs)
+    "Processes_processes_table": ("processes", "processes.db", "processes"),
+    "Processes_modules_table": ("processes", "processes.db", "process_modules"),
+    "Processes_connections_table": ("processes", "processes.db", "process_connections"),
+    "Processes_snapshots_table": ("processes", "processes.db", "process_snapshots"),
 }
 
 

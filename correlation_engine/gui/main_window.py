@@ -5,6 +5,7 @@ Primary container for all GUI components with tabbed navigation.
 
 import os
 import json
+import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -31,6 +32,8 @@ from ui.app_theme import set_status, set_role, font as theme_font
 
 from PyQt5.QtCore import QThread
 
+logger = logging.getLogger(__name__)
+
 
 class FeatherBuildWorker(QThread):
     """Builds the feathers off the GUI thread (AutoFeatherGenerator.generate_all_feathers).
@@ -41,6 +44,9 @@ class FeatherBuildWorker(QThread):
     started_one = pyqtSignal(str)
     finished_one = pyqtSignal(str, str, int, int, str)     # name, status, finished, total, detail
     uba_progress = pyqtSignal(int, str)
+    # A feather's copy while it runs: name, done, total - rows n of N, or
+    # (total 0) the milliseconds it has run (D152-CEBAR3)
+    copy_progress = pyqtSignal(str, int, int)
     done = pyqtSignal(object)
     failed = pyqtSignal(str)
 
@@ -63,7 +69,9 @@ class FeatherBuildWorker(QThread):
                 should_cancel=lambda: self.cancelled,
                 started_callback=lambda name: self.started_one.emit(name),
                 only=self.only, register=False,
-                uba_progress=lambda pct, label: self.uba_progress.emit(int(pct), str(label)))
+                uba_progress=lambda pct, label: self.uba_progress.emit(int(pct), str(label)),
+                copy_progress=lambda name, done, total: self.copy_progress.emit(
+                    str(name), int(done), int(total)))
             self.done.emit(results)
         except Exception as e:
             import traceback
@@ -372,9 +380,14 @@ class PipelineManagerTab(QWidget):
                                "", [self._fb_label(n) for n in names])
         self._fb_panel.setToolTip("Built from the case's parsed databases, four at a time. "
                                   "Crow-Eye stays usable while they build.")
-        self._fb_panel.bar.setRange(0, len(names))
+        # On a scale of _FB_SCALE per feather: the feathers finished and the
+        # part of each running one copied so far (D152-CEBAR3)
+        self._fb_total, self._fb_finished, self._fb_running = len(names), 0, {}
+        self._fb_value = 0
+        self._fb_panel.bar.setRange(0, len(names) * self._FB_SCALE)
         self._fb_panel.bar.setValue(0)
         self._fb_result.setText("")
+        self._fb_result.hide()
         self._fb_stop.setText("Stop")
         self._fb_stop.setEnabled(True)
         self._fb_box.show()
@@ -387,6 +400,7 @@ class PipelineManagerTab(QWidget):
         worker.started_one.connect(self._on_feather_started)
         worker.finished_one.connect(self._on_feather_finished)
         worker.uba_progress.connect(self._on_uba_progress)
+        worker.copy_progress.connect(self._on_feather_copy)
         worker.done.connect(lambda results: self._on_feathers_done(results, auto))
         worker.failed.connect(self._on_feathers_failed)
         self._feather_worker = worker
@@ -415,7 +429,7 @@ class PipelineManagerTab(QWidget):
         scroll.setWidget(self._fb_panel)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        # About three rows under the title and bar (Ghassan, 2026-11-02: the
+        # About three rows under the title and bar (the
         # panel was too tall above the pipeline; it took 220-320 px). The row
         # being built is kept in view (_on_feather_started), so the list scrolls
         # by itself.
@@ -428,11 +442,21 @@ class PipelineManagerTab(QWidget):
         self._fb_stop.setToolTip("Stop: the feathers already building finish, the rest are left as they were")
         self._fb_stop.clicked.connect(self._feather_stop_or_hide)
         side.addWidget(self._fb_stop, 0, Qt.AlignRight)
+        # The outcome in a note box (its padding inside the status outline),
+        # as wide as its text up to 280 px. A bare label 280 px wide and one
+        # line tall drew "1 of 1 Feather built" clipped inside the 3 px
+        # QFrame[status] outline, flush with the window's edge (build #6).
         self._fb_result = QLabel("")
         self._fb_result.setWordWrap(True)
-        self._fb_result.setFixedWidth(280)
-        self._fb_result.setAlignment(Qt.AlignRight | Qt.AlignTop)
-        side.addWidget(self._fb_result)
+        self._fb_result.setMaximumWidth(280)
+        self._fb_result.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        try:
+            from ui.app_theme import set_role
+            set_role(self._fb_result, "note")
+        except Exception:
+            pass
+        self._fb_result.hide()                 # shown with an outcome
+        side.addWidget(self._fb_result, 0, Qt.AlignRight)
         side.addStretch(1)
         lay.addLayout(side)
         try:
@@ -442,6 +466,16 @@ class PipelineManagerTab(QWidget):
             pass
         self.layout().insertWidget(1, box)
         self._fb_box = box
+
+    def _show_fb_result(self, text):
+        """The build's outcome in its note box, as wide as the text needs
+        (up to 280 px, then it wraps): a word-wrapped label otherwise takes
+        its narrowest width and stacks one word a line."""
+        label = self._fb_result
+        label.setText(text)
+        room = label.fontMetrics().horizontalAdvance(text) + 2 * (10 + 3) + 6
+        label.setMinimumWidth(min(280, room))
+        label.show()
 
     def _fb_row(self, name):
         label = self._fb_label(name)
@@ -480,8 +514,52 @@ class PipelineManagerTab(QWidget):
                 row.set_state("done", "no source in this case")
             else:
                 row.set_state("failed", detail[:160])
-        self._fb_panel.bar.setRange(0, max(1, total))
-        self._fb_panel.bar.setValue(current)
+        running = getattr(self, "_fb_running", None)
+        if running is not None:
+            running.pop(name, None)
+        self._fb_finished, self._fb_total = int(current), max(1, int(total))
+        self._fb_set_bar()
+
+    # The bar's units per feather; a copy that cannot count its rows is placed
+    # by its time, 1 - e^(-t / _FB_COPY_EXPECTED_S), never past _FB_COPY_CAP.
+    _FB_SCALE = 1000
+    _FB_COPY_EXPECTED_S = 30.0
+    _FB_COPY_CAP = 0.95
+
+    def _on_feather_copy(self, name, done, total):
+        """A running feather's copy (D152-CEBAR3): its row says how far it
+        is, and the bar moves with it - it stood at the feathers finished,
+        "building" for over a minute on the AIAgentSteps feather."""
+        import math
+        label = self._fb_label(name)
+        if total > 0:
+            part = min(max(done / float(total), 0.0), 1.0)
+            text = "%s - building %s / %s rows (%d%%)" % (label, format(int(done), ","),
+                                                          format(int(total), ","), int(part * 100))
+        else:
+            seconds = max(0, done) / 1000.0                 # total 0: done is milliseconds
+            part = self._FB_COPY_CAP * (1.0 - math.exp(-seconds / self._FB_COPY_EXPECTED_S))
+            text = "%s - building (%d:%02d)" % (label, int(seconds) // 60, int(seconds) % 60)
+        row = self._fb_row(name)
+        if row is not None and row.state == "running":
+            row.text.setText(text)
+        running = getattr(self, "_fb_running", None)
+        if running is None:
+            running = self._fb_running = {}
+        running[name] = max(running.get(name, 0.0), min(part, 0.999))
+        self._fb_set_bar()
+
+    def _fb_set_bar(self):
+        """Finished feathers plus the running ones' parts; never back."""
+        total = max(1, int(getattr(self, "_fb_total", 1) or 1))
+        value = int((getattr(self, "_fb_finished", 0) + sum((getattr(self, "_fb_running", None) or {}).values()))
+                    * self._FB_SCALE)
+        value = min(max(value, getattr(self, "_fb_value", 0)), total * self._FB_SCALE)
+        self._fb_value = value
+        bar = self._fb_panel.bar
+        if bar.maximum() != total * self._FB_SCALE:
+            bar.setRange(0, total * self._FB_SCALE)
+        bar.setValue(value)
 
     def _on_feathers_done(self, results, auto):
         self._feather_worker = None
@@ -511,7 +589,7 @@ class PipelineManagerTab(QWidget):
             parts.append("%d failed: %s" % (len(failed), ", ".join(self._fb_label(n) for n, _e in failed[:4])))
         if results.get('cancelled'):
             parts.append("stopped before the end")
-        self._fb_result.setText("; ".join(parts) + ".")
+        self._show_fb_result("; ".join(parts) + ".")
         good = not failed and not results.get('cancelled')
         set_status(self._fb_result, "ok" if good else "warn")
         apply_status_to_label(self.feather_status_label, "OK" if good else "WARN",
@@ -527,7 +605,7 @@ class PipelineManagerTab(QWidget):
         self._feather_worker = None
         self.regenerate_btn.setEnabled(True)
         self._fb_panel.fail(message)
-        self._fb_result.setText("The feather build stopped: %s" % message)
+        self._show_fb_result("The feather build stopped: %s" % message)
         set_status(self._fb_result, "warn")
         apply_status_to_label(self.feather_status_label, "ERROR", "Feather build failed")
         set_status(self.feather_status_label, "bad")
@@ -697,7 +775,7 @@ class MainWindow(QMainWindow):
         # area they keep their size and the page scrolls instead. Results
         # fills the window with its own tables and scrolls itself.
         # Numbered in the order an investigator works through them: build the
-        # pipeline, run it, read what it found (Ghassan, 2026-11-02). The User
+        # pipeline, run it, read what it found. The User
         # Guide's Correlation Engine section uses the same numbers.
         self.tab_widget.addTab(self._scrolling(self.pipeline_manager_tab), "1  Pipeline Manager")
         self.tab_widget.addTab(self._scrolling(self.execution_tab), "2  Execution")
@@ -804,6 +882,15 @@ class MainWindow(QMainWindow):
         
         file_menu.addSeparator()
         
+        # the saved results' dialog (the run window's Load Last Results):
+        # the build #6 test looked for it here, took Load Session, and lost
+        # the stopped run's Wing selection and Resume to a pipeline reload
+        load_results_action = QAction("Load &Results...", self)
+        load_results_action.setToolTip("Open the saved correlation results of this case")
+        load_results_action.triggered.connect(self._open_saved_results)
+        file_menu.addAction(load_results_action)
+        self.load_results_action = load_results_action
+
         load_session_action = QAction("Load &Session...", self)
         load_session_action.triggered.connect(self._load_session)
         file_menu.addAction(load_session_action)
@@ -1031,8 +1118,10 @@ class MainWindow(QMainWindow):
             default_dir = Path(self.default_directory) / "pipelines"
             default_dir.mkdir(parents=True, exist_ok=True)
         else:
-            # Fallback to demo_configs
-            default_dir = Path("demo_configs/pipelines")
+            # Fallback: the configs folder's pipelines/ (per-user in the
+            # installed app), never a relative folder in the working folder
+            from correlation_engine.config.config_manager import resolve_config_directory
+            default_dir = resolve_config_directory() / "pipelines"
             default_dir.mkdir(parents=True, exist_ok=True)
         
         # Show file dialog
@@ -1086,8 +1175,10 @@ class MainWindow(QMainWindow):
             default_dir = Path(self.default_directory) / "pipelines"
             default_dir.mkdir(parents=True, exist_ok=True)
         else:
-            # Fallback to demo_configs
-            default_dir = Path("demo_configs/pipelines")
+            # Fallback: the configs folder's pipelines/ (per-user in the
+            # installed app), never a relative folder in the working folder
+            from correlation_engine.config.config_manager import resolve_config_directory
+            default_dir = resolve_config_directory() / "pipelines"
             default_dir.mkdir(parents=True, exist_ok=True)
         
         # Generate default filename from pipeline name
@@ -1111,6 +1202,22 @@ class MainWindow(QMainWindow):
                 # Save session state
                 self._save_session_state()
     
+    def _open_saved_results(self):
+        """File > Load Results...: the saved results' dialog, as the run
+        window's Load Last Results opens it. The pipeline, its Wing selection
+        and a stopped run's Resume are left as they are."""
+        self.execution_control._load_last_results()
+
+    @staticmethod
+    def _same_file(a, b) -> bool:
+        """Whether two paths name one file (case and separators aside)."""
+        if not a or not b:
+            return False
+        try:
+            return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+        except (TypeError, ValueError):
+            return False
+
     def _load_session(self):
         """Load analysis session"""
         if not hasattr(self, 'default_directory') or not self.default_directory:
@@ -1130,9 +1237,15 @@ class MainWindow(QMainWindow):
             
             # Load last pipeline if available
             last_pipeline = session_data.get('last_pipeline')
-            if last_pipeline and os.path.exists(last_pipeline):
+            if (last_pipeline and self.current_pipeline is not None
+                    and self._same_file(last_pipeline, getattr(self, 'current_pipeline_path', None))):
+                # already open: reloading it would clear its Wing selection
+                # and a stopped run's Resume (build #6)
+                self.tab_widget.setCurrentIndex(session_data.get('last_tab', 0))
+                self.show_notification("Session restored - its pipeline is already open", "success")
+            elif last_pipeline and os.path.exists(last_pipeline):
                 self.load_pipeline(last_pipeline)
-                
+
                 # Restore tab
                 last_tab = session_data.get('last_tab', 0)
                 self.tab_widget.setCurrentIndex(last_tab)
@@ -1371,7 +1484,9 @@ class MainWindow(QMainWindow):
                     pipelines_dir = Path(self.default_directory) / "pipelines"
                     pipelines_dir.mkdir(parents=True, exist_ok=True)
                 else:
-                    pipelines_dir = Path("demo_configs/pipelines")
+                    # The configs folder's pipelines/, never the working folder
+                    from correlation_engine.config.config_manager import resolve_config_directory
+                    pipelines_dir = resolve_config_directory() / "pipelines"
                     pipelines_dir.mkdir(parents=True, exist_ok=True)
                 
                 # Generate filename from pipeline name
@@ -1439,9 +1554,13 @@ class MainWindow(QMainWindow):
         wing_index = wing_summary.get('wing_index', 0)
         total_wings = wing_summary.get('total_wings', 0)
         matches = wing_summary.get('total_matches', 0)
-        print(f"[MainWindow] Wing completed: {wing_name} "
-              f"({wing_index}/{total_wings}, {matches} matches) — "
-              f"results are built when the run finishes")
+        # The app log only: the Execution log already says the wing ended,
+        # once, as completed or stopped (D152-CEBAR3) - this print, through
+        # the redirected stdout, was its second "Wing completed" line, and it
+        # said "completed" for a stopped wing.
+        logger.info(f"[MainWindow] Wing {'stopped' if wing_summary.get('cancelled') else 'completed'}: "
+                    f"{wing_name} ({wing_index}/{total_wings}, {matches} matches) - "
+                    f"results are built when the run finishes")
 
         # A new run starts at wing 1 (the worker always numbers from 1), so that
         # is where the accumulator resets — a previous run's wings must not be
@@ -1459,7 +1578,11 @@ class MainWindow(QMainWindow):
         Builds every result tab for the run in one pass, then updates the
         Summary tab with aggregate statistics across ALL wings.
         """
-        print(f"[MainWindow] All wings completed")
+        # A stopped run did not complete its wings: the log says it stopped
+        if summary.get('cancelled'):
+            print("[MainWindow] Run stopped; its saved results are shown")
+        else:
+            print(f"[MainWindow] All wings completed")
 
         # Build the run's tabs once. Prefer the worker's own list; fall back to
         # what wing_completed collected if a caller emitted only the aggregate.
@@ -1476,6 +1599,18 @@ class MainWindow(QMainWindow):
                            total_matches_all_wings=sum(w.get('total_matches', 0) or 0
                                                        for w in wing_summaries),
                            execution_times=[w.get('execution_time', 0) for w in wing_summaries])
+        elif summary.get('failed_wings') and wing_summaries:
+            # A run with a failed wing (D152-CEBAR3): the run as the results
+            # database lists it - the failed wing once (its partial run, or
+            # its failed rerun, whichever saved more), marked, in its place
+            listed = self._failed_run_from_database(summary)
+            if listed:
+                wing_summaries = listed
+                summary = dict(summary, wing_summaries=wing_summaries,
+                               total_wings_executed=len(wing_summaries),
+                               total_matches_all_wings=sum(w.get('total_matches', 0) or 0
+                                                           for w in wing_summaries),
+                               execution_times=[w.get('execution_time', 0) for w in wing_summaries])
         if wing_summaries:
             # With progress: this is the moment the run ends and the results
             # start loading, and a run's worth of matches takes long enough
@@ -1498,6 +1633,7 @@ class MainWindow(QMainWindow):
         counts, the stored cancel), marked cancelled; a wing it cannot read
         back is kept as it came."""
         out = []
+        in_run = {ws.get('execution_id') for ws in wing_summaries if ws.get('execution_id') is not None}
         for ws in wing_summaries:
             db, eid = ws.get('database_path'), ws.get('execution_id')
             detected = []
@@ -1506,11 +1642,125 @@ class MainWindow(QMainWindow):
                     detected = self.results_viewer._detect_wings_from_execution(db, eid)
                 except Exception as e:
                     print(f"[MainWindow] Could not read stopped wing back: {e}")
+                if not detected and self._superseded_execution(db, eid):
+                    # a partial run superseded by another run (D152-RESUME2
+                    # R7): the wing is read from the run that stands - a
+                    # rerun that lost to the earlier partial run shows the
+                    # earlier run's matches. A run already in this list is
+                    # read there, so the wing is not listed twice.
+                    stands = self._execution_that_stands(db, eid)
+                    if stands is None or stands in in_run:
+                        continue
+                    try:
+                        detected = self.results_viewer._detect_wings_from_execution(db, stands)
+                    except Exception as e:
+                        print(f"[MainWindow] Could not read the run that stands back: {e}")
+                    if not detected:
+                        continue
             for d in detected:
                 d['cancelled'] = True
                 d.setdefault('run_group_id', ws.get('run_group_id'))
             out.extend(detected or [ws])
-        return out
+        return self._one_row_per_stopped_wing(out)
+
+    def _failed_run_from_database(self, summary):
+        """The wings of a run with a failed wing, read back from its run
+        group; [] when it cannot be read."""
+        db, group = summary.get('database_path'), summary.get('run_group_id')
+        if not db or not group:
+            return []
+        try:
+            return self.results_viewer._detect_wings_from_run_group(db, group)
+        except Exception as e:
+            print(f"[MainWindow] Could not read the failed run back: {e}")
+            return []
+
+    @staticmethod
+    def _execution_that_stands(db_path, execution_id):
+        """The execution a SUPERSEDED execution's rows name as superseding it
+        (progress_info.superseded.by_execution_id), followed while that one
+        is SUPERSEDED too - never round a loop. None when the chain ends
+        nowhere. Read only."""
+        try:
+            import json
+            import sqlite3
+            from utils.evidence_db import file_uri      # a network share's path too
+            conn = sqlite3.connect(file_uri(db_path) + "?mode=ro", uri=True)
+        except Exception:
+            return None
+        try:
+            seen, current = set(), execution_id
+            while current is not None and current not in seen:
+                seen.add(current)
+                rows = conn.execute("SELECT status, progress_info FROM results WHERE execution_id = ?",
+                                    (current,)).fetchall()
+                if not rows:
+                    return None
+                if not all(str(r[0] or '').upper() == 'SUPERSEDED' for r in rows):
+                    return current if current != execution_id else None
+                nxt = None
+                for _status, info in rows:
+                    try:
+                        data = json.loads(info) if info else {}
+                        by = ((data.get('superseded') or {}) if isinstance(data, dict) else {}).get('by_execution_id')
+                    except (TypeError, ValueError, AttributeError):
+                        by = None
+                    if by is not None:
+                        nxt = int(by)
+                        break
+                current = nxt
+            return None
+        except Exception:
+            return None
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _superseded_execution(db_path, execution_id):
+        """True when every results row of the execution is SUPERSEDED (a
+        stopped wing's partial run that a Resume ran again from its start)."""
+        try:
+            import sqlite3
+            from utils.evidence_db import file_uri      # a network share's path too
+            conn = sqlite3.connect(file_uri(db_path) + "?mode=ro", uri=True)
+            try:
+                rows = conn.execute("SELECT status FROM results WHERE execution_id = ?",
+                                    (execution_id,)).fetchall()
+            finally:
+                conn.close()
+        except Exception:
+            return False
+        return bool(rows) and all(str(r[0] or '').upper() == 'SUPERSEDED' for r in rows)
+
+    @staticmethod
+    def _one_row_per_stopped_wing(wings):
+        """A stopped wing once (D152-CEBAR3). A run stopped before 0.15.2's
+        fix saved two results rows for its stopped wing - the streamed row
+        and an empty one the cancel added - so the Summary listed the wing
+        twice. Of one execution's rows for one wing, the one with the most
+        matches is kept, in the place of the first - and of a wing's
+        unfinished runs (stopped, failed) across the run group, as the
+        results database lists them (not_skipped_sql). A wing is its id and
+        its name, and which of the run's Wings sharing them it is
+        (run_occurrence): two Wings that share a name stay two. A SUPERSEDED row (a partial run a Resume ran
+        again from its start) is not listed."""
+        kept, order = {}, []
+        for w in wings:
+            if str(w.get('status') or '').upper() == 'SUPERSEDED':
+                continue
+            unfinished = w.get('cancelled') or w.get('failed') or w.get('incomplete')
+            scope = (('group', w.get('run_group_id'), w.get('run_occurrence') or 1)
+                     if unfinished and w.get('run_group_id') and w.get('execution_id') is not None
+                     else w.get('execution_id'))
+            key = (scope, w.get('wing_id') or None, w.get('wing_name'))
+            if key[0] is None or key not in kept:
+                if key[0] is not None:
+                    kept[key] = w
+                order.append(w if key[0] is None else key)
+                continue
+            if (w.get('total_matches') or 0) > (kept[key].get('total_matches') or 0):
+                kept[key] = w
+        return [kept[k] if isinstance(k, tuple) else k for k in order]
 
     def _augment_wings_for_engine(self, pipeline_config, engine_type):
         """Offer the case Wings the newly selected engine runs (Execution tab)."""
@@ -1589,7 +1839,41 @@ class MainWindow(QMainWindow):
                 break
         else:
             wings.append(saved)
+        # a stopped run's Resume belongs to the Wings as they ran
+        self.execution_control._drop_resume_plan()
         self.execution_control._populate_wing_list(keep_checked=True)
+
+    @staticmethod
+    def _selected_runs(selected_executions):
+        """The picked (database, execution, engine) as runs: [(database,
+        [execution ids, oldest first], engine, run group or None)], in the
+        order picked. A live run puts each wing in its own execution and a
+        Resume adds more; they share a run group, and load as one run."""
+        import sqlite3
+        groups, runs, place = {}, [], {}
+        for db_path, execution_id, engine_type in selected_executions:
+            if db_path not in groups:
+                groups[db_path] = {}
+                try:
+                    conn = sqlite3.connect(str(db_path))
+                    try:
+                        if 'run_group_id' in {r[1] for r in conn.execute("PRAGMA table_info(executions)")}:
+                            groups[db_path] = dict(conn.execute(
+                                "SELECT execution_id, run_group_id FROM executions"))
+                    finally:
+                        conn.close()
+                except Exception as e:
+                    print(f"[MainWindow] Run groups not read ({e}); each execution loads alone")
+            group = groups[db_path].get(execution_id) or None
+            key = (db_path, group) if group else (db_path, ('execution', execution_id))
+            if key in place:
+                runs[place[key]][1].append(execution_id)
+            else:
+                place[key] = len(runs)
+                runs.append((db_path, [execution_id], engine_type, group))
+        for run in runs:
+            run[1].sort(key=lambda e: (0, e) if isinstance(e, int) else (1, str(e)))
+        return runs
 
     def _on_load_results_requested(self, request_data: dict):
         """
@@ -1689,8 +1973,12 @@ class MainWindow(QMainWindow):
             # Don't clear existing tabs - add new tabs for selected executions
             tab_widget = self.results_viewer.enhanced_tab_widget.tab_widget
             
-            # Process each selected execution
-            for idx, (db_path, execution_id, engine_type) in enumerate(selected_executions):
+            # Each picked run: its executions (each wing's, each Resume's)
+            # load as one Results tab
+            selected_executions = self._selected_runs(selected_executions)
+            run_tabs = []                       # (its Exec label, its wings) per run loaded
+            for idx, (db_path, execution_ids, engine_type, run_group) in enumerate(selected_executions):
+                execution_id = execution_ids[-1]
                 if progress.wasCanceled():
                     raise InterruptedError("Loading cancelled by user")
                 
@@ -1701,8 +1989,14 @@ class MainWindow(QMainWindow):
                 
                 print(f"[MainWindow] Loading execution {execution_id} from {db_path}")
                 
-                # Detect wings from this execution
-                wing_summaries = self.results_viewer._detect_wings_from_execution(db_path, execution_id)
+                # The run's wings: through its run group (each listed once, in
+                # the order they ran), else this execution's
+                if run_group:
+                    wing_summaries = self.results_viewer._detect_wings_from_run_group(db_path, run_group)
+                else:
+                    wing_summaries = []
+                    for one in execution_ids:
+                        wing_summaries.extend(self.results_viewer._detect_wings_from_execution(db_path, one))
                 
                 if not wing_summaries:
                     print(f"[MainWindow] WARNING: No wings found for execution {execution_id}")
@@ -1711,6 +2005,8 @@ class MainWindow(QMainWindow):
                 # Create ONE Results tab per execution with all wings as sub-tabs
                 exec_id_str = str(execution_id) if isinstance(execution_id, int) else execution_id
                 exec_id_display = exec_id_str[:8] if len(exec_id_str) > 8 else exec_id_str
+                if len(execution_ids) > 1:
+                    exec_id_display = f"{execution_ids[0]}-{execution_ids[-1]}"
                 
                 print(f"[MainWindow] Creating Results tab for execution {exec_id_display} with {len(wing_summaries)} wings")
                 
@@ -1730,13 +2026,24 @@ class MainWindow(QMainWindow):
                 wing_count = len(time_wings) + (1 if identity_wings else 0)
 
                 if behaviour_wings:
+                    # the executions of the wings the run lists, as Load Last
+                    # Results reads them - never one a Resume superseded
+                    b_db, b_ids, b_count = self.results_viewer._behaviour_run_of(behaviour_wings)
                     viewer = self.results_viewer._create_behaviour_viewer(
-                        behaviour_wings[0].get('database_path', db_path), [execution_id])
+                        b_db or behaviour_wings[0].get('database_path', db_path), b_ids or [execution_id])
                     index = combined_viewer.addTab(
-                        viewer, self.results_viewer.behaviour_tab_title(len(behaviour_wings)))
+                        viewer, self.results_viewer.behaviour_tab_title(b_count))
                     icon = self.results_viewer._behaviour_tab_icon()
                     if icon is not None:
                         combined_viewer.setTabIcon(index, icon)
+                    # the case's signal alerts beside it (round CE48-4)
+                    signals = self.results_viewer.create_signals_viewer(
+                        behaviour_wings[0].get('database_path', db_path))
+                    if signals is not None:
+                        from .signals_view import signals_tab_icon
+                        index = combined_viewer.addTab(
+                            signals, self.results_viewer.signals_tab_title(len(signals.alerts)))
+                        combined_viewer.setTabIcon(index, signals_tab_icon())
 
                 if identity_wings:
                     n_wings = len(identity_wings)
@@ -1745,8 +2052,18 @@ class MainWindow(QMainWindow):
                     progress.setLabelText(f"Loading execution {idx + 1}/{len(selected_executions)}: {execution_id}\nIdentity wings (unified view)")
                     QApplication.processEvents()
 
+                    # Only the executions of the identity wings the run lists
+                    # (as Load Last Results): the viewer reads every match of
+                    # the executions it is given, so a stopped run's partial
+                    # matches a Resume superseded, or an earlier FAILED run
+                    # behind a finished one, were added to the run's own
+                    identity_exec_ids = []
+                    for w in identity_wings:
+                        eid = w.get('execution_id', execution_id)
+                        if eid not in identity_exec_ids:
+                            identity_exec_ids.append(eid)
                     viewer = self.results_viewer._create_identity_viewer(
-                        identity_db_path, [execution_id],
+                        identity_db_path, identity_exec_ids,
                         show_progress=False, wing_count=n_wings
                     )
                     if viewer:
@@ -1773,7 +2090,8 @@ class MainWindow(QMainWindow):
                     # Create appropriate viewer based on engine type
                     viewer = None
                     if engine_registry.results_view_or_none(wing_engine_type) == 'timebased':
-                        viewer = self.results_viewer._create_timebased_viewer(wing_db_path, execution_id, show_progress=False)
+                        viewer = self.results_viewer._create_timebased_viewer(
+                            wing_db_path, wing_summary.get('execution_id') or execution_id, show_progress=False)
 
                     if viewer:
                         index = combined_viewer.addTab(viewer, wing_name)
@@ -1785,6 +2103,7 @@ class MainWindow(QMainWindow):
                 
                 # Add the combined viewer as a single Results tab for this execution
                 tab_widget.addTab(combined_viewer, f"Results - Exec {exec_id_display}")
+                run_tabs.append((exec_id_display, wing_summaries))
                 self._apply_theme(root=combined_viewer)
                 print(f"[MainWindow] [OK] Results tab created for execution {exec_id_display} with {len(wing_summaries)} wings")
             
@@ -1795,8 +2114,7 @@ class MainWindow(QMainWindow):
             
             # Collect all wing summaries for aggregate stats
             all_wing_summaries = []
-            for db_path, execution_id, engine_type in selected_executions:
-                wing_summaries = self.results_viewer._detect_wings_from_execution(db_path, execution_id)
+            for _label, wing_summaries in run_tabs:
                 all_wing_summaries.extend(wing_summaries)
             
             # Calculate aggregate statistics
@@ -1844,16 +2162,13 @@ class MainWindow(QMainWindow):
             
             # Build tab list for message
             tab_list = [" • Summary (aggregate statistics)"]
-            for db_path, execution_id, engine_type in selected_executions:
-                exec_id_str = str(execution_id) if isinstance(execution_id, int) else execution_id
-                exec_id_display = exec_id_str[:8] if len(exec_id_str) > 8 else exec_id_str
-                wing_count = len(self.results_viewer._detect_wings_from_execution(db_path, execution_id))
-                tab_list.append(f" • Results - Exec {exec_id_display} ({wing_count} wings)")
+            for label, wing_summaries in run_tabs:
+                tab_list.append(f" • Results - Exec {label} ({len(wing_summaries)} wings)")
             
             QMessageBox.information(
                 self,
                 "Results Loaded",
-                f"Successfully loaded {len(selected_executions)} execution(s)\n\n"
+                f"Successfully loaded {len(selected_executions)} run(s)\n\n"
                 f"Total Wings: {len(all_wing_summaries)}\n"
                 f"Total Matches: {aggregate_stats['total_matches_all_wings']:,}\n\n"
                 f"Tabs created:\n" + '\n'.join(tab_list)

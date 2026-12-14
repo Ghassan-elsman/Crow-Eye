@@ -11,24 +11,47 @@ from typing import List, Optional, Dict, Any
 from .data_models import CaseMetadata, GlobalConfig, CaseConfig
 
 
+# The settings files the app keeps in default_config_dir(): global settings,
+# the case history, the Eye's settings (eye.services.config_manager) and the
+# UBA user rules (uba.engine.user_rules). An earlier settings folder holding
+# any of them is kept.
+EARLIER_SETTINGS_FILES = ('global_config.json', 'case_history.json',
+                          'eye_config.json', 'uba_user_rules.json')
+
+
 def default_config_dir() -> str:
     """Where Crow-Eye keeps global_config.json and the case history.
 
-    Windows: %APPDATA%\\CrowEye\\config. Elsewhere: $XDG_CONFIG_HOME/crow-eye
-    (~/.config/crow-eye) - it used to be a config_data folder inside the
-    source tree, which a read-only install or a fresh clone loses. An existing
-    config_data is still used, so nothing set there is forgotten.
+    The config/ folder of the per-user folder
+    (utils.path_utils.get_user_data_dir): %APPDATA%\\CrowEye\\config, and
+    when that folder cannot be made, the same fallback chain the rest of the
+    app's per-user files take (%LOCALAPPDATA%\\CrowEye, ~/.crow-eye, the
+    user's own temp folder), so the case history, global settings and the
+    Eye's settings are always kept somewhere, and all in one place.
+
+    Without APPDATA (not Windows), a settings folder an earlier version used
+    is kept while it holds any settings file (EARLIER_SETTINGS_FILES: global
+    settings, the case history, the Eye's settings or the UBA rules), so
+    nothing set there is forgotten: the source tree's config_data, then
+    $XDG_CONFIG_HOME/crow-eye (~/.config/crow-eye).
     """
     appdata = os.getenv('APPDATA')
-    if appdata:
-        return os.path.join(appdata, 'CrowEye', 'config')
-    legacy = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'config_data'))
-    if os.name == 'nt':
-        return legacy
-    if os.path.isfile(os.path.join(legacy, 'global_config.json')):
-        return legacy
-    xdg = os.getenv('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
-    return os.path.join(xdg, 'crow-eye')
+    if not appdata:
+        legacy = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'config_data'))
+        xdg = os.getenv('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
+        for earlier in (legacy, os.path.join(xdg, 'crow-eye')):
+            if any(os.path.isfile(os.path.join(earlier, name))
+                   for name in EARLIER_SETTINGS_FILES):
+                return earlier
+    try:
+        # Imported here: utils.path_utils never imports this module, and a
+        # reload of either picks up the other's current code.
+        from utils.path_utils import get_user_data_dir
+        return os.path.join(get_user_data_dir(), 'config')
+    except ImportError:
+        if appdata:
+            return os.path.join(appdata, 'CrowEye', 'config')
+        return os.path.join(os.path.expanduser('~'), '.crow-eye', 'config')
 
 
 def auto_parse_after_collection() -> bool:

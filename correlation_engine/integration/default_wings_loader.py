@@ -73,7 +73,7 @@ class DefaultWingsLoader:
                 wing_data = json.load(f)
             
             # Strict: a built-in Wing that declares no host scope is refused,
-            # never defaulted (Sentinel 14.2).
+            # never defaulted.
             wing_config = WingConfig.from_dict(wing_data, strict=True)
             logger.info(f"Loaded default Wing: {wing_config.wing_name}")
             return wing_config

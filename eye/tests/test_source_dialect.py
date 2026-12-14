@@ -1,5 +1,5 @@
-"""The tool descriptions and the system prompt follow the data source's dialect
-(Sentinel 17.1): a SQLite source whose row id is rowid - the desktop - gets
+"""The tool descriptions and the system prompt follow the data source's dialect:
+a SQLite source whose row id is rowid - the desktop - gets
 them exactly as configs/llm_config.json writes them; a PostgreSQL source gets
 them reworded (its row-id column, ILIKE, information_schema, json operators,
 timestamptz). A row filter the source cannot translate is not run, and the

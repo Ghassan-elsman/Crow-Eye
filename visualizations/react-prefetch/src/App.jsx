@@ -8,7 +8,8 @@ import { LOCATIONS } from './format.js'
 import { IconDatabase } from './Icons.jsx'
 import InsightPanel from './InsightPanel.jsx'
 import ProgramDetailPanel from './ProgramDetailPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 import HourDetailPanel from './HourDetailPanel.jsx'
 
 
@@ -28,7 +29,6 @@ export default function App() {
   // A failed bridge call used to be swallowed by a .catch() that
   // substituted empty data, so "the query failed" and "this case has
   // no data" looked identical on screen.
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -38,7 +38,6 @@ export default function App() {
   const [volume, setVolume] = useState('')
 
   const [timeline, setTimeline] = useState(null)
-  const [tlLoading, setTlLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [ovLoading, setOvLoading] = useState(true)
 
@@ -52,29 +51,58 @@ export default function App() {
   const [programDetail, setProgramDetail] = useState(null)
   const [programLoading, setProgramLoading] = useState(false)
 
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && timeline))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
+
   const debounce = useRef(null)
   const filterArgs = useMemo(() => ({ terms, mode, ...range, location, volume }), [terms, mode, range, location, volume])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getPrefetchBounds').then((b) => {
       setBounds(b)
       if (b?.minDate) setRange({ start: b.minDate, end: b.maxDate })
-    }).catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+    }).catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(end)
+  }, [reloadKey])
 
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setTlLoading(false); setOvLoading(false); return }
+    if (bounds && !bounds.hasData) { setOvLoading(false); return }
     if (!bounds) return
-    setTlLoading(true); setOvLoading(true)
+    const endTl = begin('timeline')
+    const endOv = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedDay) firstDay.current = begin('day')
+    let fired = false
+    setOvLoading(true)
     setLoadErr('')
     setLoadMsg('Re-reading the case for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
-      latest('getPrefetchTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setTlLoading(false))
-      latest('getPrefetchOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setOvLoading(false))
+      fired = true
+      latest('getPrefetchTimeline', JSON.stringify(filterArgs)).then(setTimeline).catch((e) => { setTimeline({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(endTl)
+      latest('getPrefetchOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => { setOvLoading(false); endOv() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endTl(); endOv() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   useEffect(() => {
     if (!timeline || selectedDay) return
@@ -83,20 +111,23 @@ export default function App() {
   // leave the panel below describing a period that is not on screen.
     const latest = [...(timeline.combined || [])].reverse().find(d => d.value > 0) || (timeline.combined || [])[(timeline.combined || []).length - 1]
     if (latest) setSelectedDay(latest.day)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [timeline])
 
   useEffect(() => {
     if (!selectedDay) { setDayDetail(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setDayLoading(true)
     setLoadMsg('Loading the selected period…')
-    latest('getPrefetchDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).finally(() => setDayLoading(false))
-  }, [selectedDay, filterArgs])
+    latest('getPrefetchDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs })).then(setDayDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed')).finally(() => { setDayLoading(false); end() })
+  }, [selectedDay, filterArgs, reloadKey])
 
   useEffect(() => {
     if (!openProgram) { setProgramDetail(null); return }
     setProgramLoading(true)
-    latest('getPrefetchProgramDetail', JSON.stringify({ filename: openProgram })).then(setProgramDetail).finally(() => setProgramLoading(false))
-  }, [openProgram])
+    latest('getPrefetchProgramDetail', JSON.stringify({ filename: openProgram })).then(setProgramDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry)).finally(() => setProgramLoading(false))
+  }, [openProgram, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -117,15 +148,10 @@ export default function App() {
     )
   }
 
-  if (bounds === null || !timeline) {
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand"><span className="brand-mark">PREFETCH</span><span className="brand-title">executions</span></div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Reading program-execution history…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['PREFETCH', 'executions']} message="Reading program-execution history…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
 
@@ -170,7 +196,7 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={tlLoading || ovLoading || dayLoading} error={loadErr}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
           brand={['PREFETCH', 'executions']}
           message={loadMsg} />
         <div className="dash-left">

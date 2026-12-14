@@ -1,6 +1,6 @@
 // A Chart.js tooltip drawn as HTML, so a chart's "sent" / "received" lines can
-// carry the same FlowBadge as every other network number (Ghassan,
-// 2026-11-04). Chart.js's own tooltip is painted on the canvas and can only
+// carry the same FlowBadge as every other network number.
+// Chart.js's own tooltip is painted on the canvas and can only
 // write text.
 //
 // `build(tooltip)` returns { title, rows }, each row an HTML string. The box is

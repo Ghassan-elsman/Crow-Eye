@@ -269,9 +269,53 @@ def run_offline_mft(case_path, mft_file_path=None, registry_hive_paths=None, cor
         print(f"\n[Offline MFT] Successfully parsed {records_parsed:,} MFT records")
         merged = merge_extension_records(parser.db_manager.connection, volume_label,
                                          parser.db_manager.child_start_rowid,
-                                         parser.db_manager.tally)
+                                         parser.db_manager.tally,
+                                         run_extensions=getattr(parser.db_manager, "run_extensions",
+                                                                {}).get(volume_label, {}))
         if merged:
             print(f"[Offline MFT] Merged {merged:,} extension record(s) into their base records")
+        # Who owns each file: the volume's $Secure:$SDS, when it was collected
+        # beside this $MFT (ntfs_secure.SDS_FILE_NAMES). Without it the
+        # records keep their security_id and the owners table stays empty.
+        secure_owners = 0
+        try:
+            import ntfs_secure
+            # Out of an image: the $SDS the extraction read from this $MFT's
+            # own partition (two partitions' copies are told apart by the
+            # custody record, not by their names); otherwise paired by name.
+            by_name = True
+            try:
+                from volume_identity import image_companion, _NOT_FROM_AN_IMAGE
+                found = image_companion(mft_file_path, ('$secure:$sds',))
+                if found is not _NOT_FROM_AN_IMAGE:
+                    sds_path, by_name = found, False
+            except Exception:
+                pass
+            if by_name:
+                sds_path = ntfs_secure.sds_beside(mft_file_path)
+            if sds_path:
+                found_owners = ntfs_secure.file_owners(sds_path)
+                # Only this volume's: a $SDS from another volume (a name
+                # paired wrongly) would name wrong owners, so the ids its
+                # records use are checked first, and a mismatch leaves the
+                # owners empty and says so.
+                used = [r[0] for r in parser.db_manager.connection.execute(
+                    "SELECT DISTINCT security_id FROM mft_standard_info "
+                    "WHERE volume_letter = ? AND security_id > 0", (volume_label,))]
+                ok, why = ntfs_secure.sds_belongs(mft_file_path, sds_path, found_owners, used)
+                if ok:
+                    parser.db_manager.insert_secure_owners(volume_label, found_owners)
+                    secure_owners = len(found_owners)
+                    print(f"[Offline MFT] $Secure: {secure_owners:,} owner(s) from "
+                          f"{os.path.basename(sds_path)} ({why})")
+                else:
+                    print(f"[Offline MFT] $Secure: {os.path.basename(sds_path)} not used - "
+                          f"{why}; file owners not read")
+            else:
+                print("[Offline MFT] $Secure: no $Secure_$SDS beside the $MFT - "
+                      "file owners not read")
+        except Exception as e:
+            print(f"[Offline MFT] $Secure owners not read: {e}")
         integrity_summary = None
         if integrity is not None:
             try:
@@ -337,6 +381,7 @@ def run_offline_mft(case_path, mft_file_path=None, registry_hive_paths=None, cor
             "records_read": estimated_records,
             "unchanged_records": unchanged,
             "integrity": integrity_summary,
+            "secure_owners": secure_owners,
             "volume": volume_label,
             "output_path": output_db  # Return the actual database path created
         }

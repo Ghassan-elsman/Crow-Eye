@@ -60,10 +60,13 @@ html, body, #root {
   border: 1px solid var(--border); border-radius: 999px; padding: 5px 13px;
 }
 .tb-stat strong { color: var(--text); font-variant-numeric: tabular-nums; }
+/* a tab's count is neutral; red only for a flagged or needs-review count
+   (.tab-badge.flag; round UBA-R4, revision 11, R11-7) */
 .tab-badge {
-  margin-left: 6px; font-size: 10px; background: var(--red); color: #fff;
+  margin-left: 6px; font-size: 10px; background: rgba(154,163,184,.22); color: var(--text);
   border-radius: 999px; padding: 1px 6px; font-weight: 700; vertical-align: middle;
 }
+.tab-badge.flag { background: var(--red); color: #fff; }
 
 .logo-badge {
   width: 42px; height: 42px; border-radius: 11px; flex-shrink: 0;
@@ -137,7 +140,7 @@ html, body, #root {
   border: 1.5px solid var(--c, var(--dim)); background: transparent; transition: background .12s, box-shadow .12s; }
 .chip.dot.on::before { background: var(--c); box-shadow: 0 0 0 3px var(--t); }
 
-/* Toggles that start on (Driven by): off is muted and hollow, on is filled. */
+/* Toggles that start on (the lane toggles): off is muted and hollow, on is filled. */
 .tgl { display: inline-flex; align-items: center; gap: 8px; height: 29px; padding: 0 13px 0 10px;
   border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--faint);
   font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; user-select: none;
@@ -201,10 +204,13 @@ html, body, #root {
 .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 
 /* ---- day header ---- */
+/* stuck at the scroll edge itself: .main's 22 px top padding would otherwise
+   leave a band the cards show through above it (round UBA-R4, revision 11,
+   R11-6); the extra top padding keeps the words where they were */
 .day-header {
-  position: sticky; top: 0; z-index: 5;
+  position: sticky; top: -22px; z-index: 5;
   font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
-  margin: 22px 0 12px; padding: 8px 0 6px; border-bottom: 1px solid var(--border);
+  margin: 0 0 12px; padding: 30px 0 6px; border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
 
@@ -301,6 +307,12 @@ button.load-more:hover { border-color: var(--red); }
 .progress-track { height: 8px; background: var(--panel); border-radius: 999px; overflow: hidden; margin-top: 16px; }
 .progress-fill { height: 100%; background: linear-gradient(90deg, var(--red), #ff7a8c); transition: width .3s; }
 .progress-label { color: var(--dim); font-size: 13px; margin-top: 10px; }
+/* The opening screen over the first view while it is drawn (App.jsx, round
+   D152-UBA6B): the analysis screen itself, so nothing moves when it hands over;
+   the view under it is laid out but not seen. No `inset`: Chromium 83. */
+.opening-gate { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2000; display: flex;
+  flex-direction: column; background: var(--bg); }
+.uba-app.is-opening { visibility: hidden; }
 
 /* ---- coverage ---- */
 .coverage-section { margin-bottom: 24px; }
@@ -380,6 +392,7 @@ table.ev tr:hover { background: rgba(255,59,86,0.06); cursor: pointer; }
   font-weight: 700; color: var(--faint);
 }
 .rail-hint { font-size: 11.5px; color: var(--dim); }
+.rail-zone { font-size: 11px; color: var(--faint); margin-left: 8px; margin-right: 8px; }
 .rail-clear {
   margin-left: auto; background: none; border: 1px solid var(--border); color: var(--dim);
   border-radius: 7px; padding: 3px 9px; font-size: 11px; cursor: pointer;
@@ -604,9 +617,15 @@ table.si-table tr.si-open { background: rgba(240,169,59,.05); }
 .ds-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .ds-axis span:first-child { transform: none; }
 .ds-axis span:last-child { transform: translateX(-100%); }
-.ds-lane { position: relative; height: 112px; border-top: 1px solid var(--border); }
-.ds-col { position: absolute; top: 4px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 3px; align-items: center; }
-.ds-dot { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.ds-lane { position: relative; height: 124px; border-top: 1px solid var(--border); }
+.ds-col { position: absolute; top: 4px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+.ds-dot { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-bottom: 3px; padding: 0; border: 0; border-radius: 7px; background: transparent; cursor: pointer; }
+/* the icon tiles' legend (2026-11-12); margins, not flex gap (Chromium 83) */
+.ds-legend { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 2px 0; border-top: 1px solid var(--border); font-size: 11px; color: var(--dim); }
+.ds-legend-t { margin-right: 10px; color: var(--faint); }
+.ds-legend-i { display: inline-flex; align-items: center; margin-right: 14px; white-space: nowrap; }
+.ds-legend-sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; }
+.rp-icon { display: inline-block; vertical-align: -5px; margin-right: 6px; }
 .ds-dot:hover { background: rgba(255,255,255,0.08); }
 .ds-computer { opacity: .45; }
 .ds-n { position: absolute; right: -8px; top: -5px; font: 9px var(--mono); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 0 3px; }
@@ -615,7 +634,7 @@ table.si-table tr.si-open { background: rgba(240,169,59,.05); }
 .ds-input { position: absolute; top: 0; bottom: 0; background: rgba(79,142,255,0.10); border-left: 1px solid rgba(79,142,255,0.35); border-right: 1px solid rgba(79,142,255,0.35); pointer-events: auto; }
 .pill.operator { font-size: 11px; }
 
-/* ---- Who drove it (WhoDroveView.jsx) ---- */
+/* ---- the per-driver view (components/private) ---- */
 .tile-btn { text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .tile-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-hover); }
 .tile-btn:disabled { cursor: default; }
@@ -702,7 +721,7 @@ table.si-table tr.si-open { background: rgba(240,169,59,.05); }
 .m-instruction { width: 7px; height: 7px; border-radius: 50%; background: transparent; border: 1.5px solid #e9ecf4; }
 /* Nobody typed these: automation's colour, and the AI agents' colour for a
    message from another agent session. */
-.m-sent { width: 9px; height: 9px; border-radius: 50%; background: #E879F9; box-shadow: 0 0 0 2px var(--bg); }
+.m-sent { width: 9px; height: 9px; border-radius: 50%; background: #b45309; box-shadow: 0 0 0 2px var(--bg); }
 .m-peer { width: 8px; height: 8px; border-radius: 50%; background: transparent; border: 2px solid #22d3ee; }
 .m-command { width: 3px; height: 12px; border-radius: 1px; background: #22d3ee; }
 .m-own { width: 8px; height: 8px; transform: translate(-50%, -50%) rotate(45deg); background: #4f8eff; }
@@ -730,9 +749,30 @@ table.si-table tr.si-open { background: rgba(240,169,59,.05); }
 .wd-lanes.input .wd-axis { margin-right: 200px; }
 .wd-lane-nums b { color: var(--text); font-weight: 600; }
 .wd-lane-nums i { display: block; font-style: normal; color: var(--faint); }
+/* Time in front's figures and names wrap inside their column, never cut at its
+   edge ("in a call 3.2 h, about 6:12-9:23 AM", a long program name) (round
+   D152-UBA6B). word-break first: Chromium 83 reads it where overflow-wrap:
+   anywhere is newer. */
+.wd-lane-n, .wd-lane-nums { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word;
+  overflow-wrap: anywhere; line-height: 1.35; padding: 2px 0; }
+.wd-lane-label b, .wd-lane-label span { white-space: normal; overflow: visible; text-overflow: clip;
+  word-break: break-word; overflow-wrap: anywhere; }
+/* "Find a program", and the folded line of the programs that only ran behind */
+.wd-find-row { display: flex; align-items: center; margin: 0 0 10px; }
+.wd-find { width: 300px; max-width: 60%; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 12px; }
+.wd-find:focus { outline: none; border-color: var(--blue); }
+.wd-find-n { margin-left: 12px; font-size: 11.5px; color: var(--dim); }
+.wd-behind { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.wd-behind > .wd-lane { margin-top: 3px; }
+.wd-behind-head { display: block; width: 100%; background: none; border: 0; padding: 4px 0; color: var(--dim); font: inherit;
+  font-size: 12px; cursor: pointer; text-align: left; }
+.wd-behind-head:hover { color: var(--text); }
+.wd-behind-caret { display: inline-block; width: 14px; color: var(--faint); }
+.wd-behind-why { margin-left: 10px; color: var(--faint); font-size: 11px; }
 .wd-people tr.wd-computer td { opacity: .75; }
 
-/* QtWebEngine's Chromium may predate flex `gap` (84): the Who drove it and
+/* QtWebEngine's Chromium may predate flex `gap` (84): the drivers view and
    toggle pieces space themselves with margins, which every version draws. */
 .tgl-dot { margin-right: 8px; }
 .chip.dot::before { margin-right: 7px; }
@@ -776,7 +816,7 @@ table.si-table tr.si-open { background: rgba(240,169,59,.05); }
 .pill.operator { box-shadow: inset 0 0 0 1px currentColor; }
 
 /* ---- the filter bar, organised in three rows (FilterBar.jsx) ----
-   1 search, time, order, reset · 2 driven by, kind, severity, certainty ·
+   1 search, time, order, reset · 2 lanes, kind, severity, certainty ·
    3 user, app, rules. Margins, not flex gap: QtWebEngine's Chromium may
    predate it. */
 .filterbar { display: block; padding: 10px 24px 6px; }
@@ -829,3 +869,315 @@ button.chip { font-family: inherit; line-height: 1.2; }
 .chip.on { box-shadow: none; }
 .chip:active { transform: translateY(1px); }
 .legend-item .legend-dot { margin-right: 8px; }
+
+/* ---- round RP: the Actions row, the time zone and clock, Replay the day ----
+   The selection blue (tokens SELECT_COLOR) is the look of what is ON or
+   current: an Actions chip that is on, a segment's chosen option, the
+   replay's playhead and the activity it stands on. Never a status or an actor
+   colour. Margins, not flex gap (QtWebEngine's Chromium 83 predates it). */
+:root { --select: #2861eb; --select-tint: rgba(40, 97, 235, 0.18); --measure: #a3a8b3; }
+
+.chip.sel { display: inline-flex; align-items: center; }
+.chip.sel.on { color: var(--text); border-color: var(--select); background: var(--select-tint); }
+.chip.sel:focus-visible, .seg-opt:focus-visible, .rp-btn:focus-visible { outline: 2px solid var(--select); outline-offset: 2px; }
+.chip.sel.zero { opacity: .5; }
+.chip-n { margin-left: 7px; font: 10.5px var(--mono); color: var(--faint); }
+.chip.sel.on .chip-n { color: var(--dim); }
+
+.fb-zone { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.seg { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 2px; background: var(--bg); }
+.seg + .seg { margin-left: 6px; }
+/* the carry-overs: one collapsed block above the day's own cards (round UBA-R4, revision 17, J2) */
+.carry-over { margin: 8px 0 14px; }
+.carry-over > summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+.carry-over > .timeline { margin-top: 10px; }
+/* the Replay rail's speed choices wrap inside it, never cut off (round UBA-R4, revision 17, J4) */
+.replay-rail .seg { flex-wrap: wrap; max-width: 100%; }
+.seg-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); margin: 0 6px 0 4px; }
+.seg-opt { height: 24px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--dim); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.seg-opt + .seg-opt { margin-left: 2px; }
+.seg-opt:hover { color: var(--text); background: var(--panel-hover); }
+.seg-opt.on { color: var(--text); border-color: var(--select); background: var(--select-tint); }
+
+/* the story's own times in the chosen zone */
+.tl-ap { display: block; font-style: normal; font-size: 9.5px; line-height: 1; margin-top: 1px; }
+.day-zone { text-transform: none; letter-spacing: 0; color: var(--faint); }
+.sb-zone { font: 10.5px var(--mono); color: var(--faint); }
+
+/* the story's card the replay's playhead stands on */
+.tl-row.is-replay > .tl-card, .group-card.is-replay .tl-row > .tl-card {
+  border-color: var(--select); box-shadow: 0 0 0 1px var(--select); }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* Replay the day as a smaller rail on the left of the story (round UBA-R4,
+   R4-12). Margins, never a flex gap: QtWebEngine's Chromium 83 predates it. */
+.story-row { display: flex; align-items: flex-start; }
+.replay-rail { width: 320px; flex: 0 0 320px; margin: 0 16px 0 0; position: sticky; top: 8px;
+  max-height: calc(100vh - 16px); overflow-y: auto; }
+.story-main { flex: 1 1 auto; min-width: 0; }
+.replay-rail .rp { padding: 8px 10px; }
+.replay-rail .rp-head > .rp-zone { margin-left: 0; }
+.replay-rail .rp-legend li { margin-right: 10px; }
+@media (max-width: 900px) {
+  .story-row { display: block; }
+  .replay-rail { width: auto; margin: 0 0 12px; position: static; max-height: none; }
+}
+
+/* Replay the day (DayReplay.jsx) */
+.rp { position: relative; margin: 0 0 16px; padding: 10px 14px 10px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; }
+.rp.is-playing { border-color: rgba(40, 97, 235, 0.55); }
+.rp-head { display: flex; flex-wrap: wrap; align-items: center; }
+.rp-head > * { margin: 0 14px 4px 0; }
+.rp-head > .rp-zone { margin-left: auto; margin-right: 0; }
+.rp-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.rp-daypick { display: inline-flex; align-items: center; }
+.rp-daypick > * + * { margin-left: 4px; }
+.rp-help { font-size: 12px; color: var(--dim); }
+.rp-zone { font: 11.5px var(--mono); color: var(--text); padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
+.rp-caption { margin: 2px 0 6px; }
+.rp-select { height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--text); font: 12px var(--mono); }
+.rp-btn { height: 28px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.rp-btn:hover:not(:disabled) { background: var(--panel-hover); border-color: var(--dim); }
+.rp-btn:disabled { opacity: .4; cursor: default; }
+.rp-btn.rp-mini { height: 26px; padding: 0 8px; }
+.rp-play[aria-pressed="true"] { border-color: var(--select); background: var(--select-tint); }
+.rp-strip { outline: none; border-radius: 6px; }
+.rp-strip:focus-visible { box-shadow: 0 0 0 2px var(--select); }
+.rp-svg { width: 100%; height: auto; display: block; cursor: crosshair; user-select: none; touch-action: none; }
+.rp-grid { stroke: var(--border); stroke-width: 1; }
+.rp-tick, .rp-clock { font: 11px var(--mono); fill: var(--faint); }
+.rp-lane-t { font-size: 12px; fill: var(--dim); }
+.rp-row-t { font-size: 11px; fill: var(--faint); }
+.rp-lane { stroke: var(--border); stroke-width: 1; }
+.rp-lane-dot { fill: none; stroke: var(--actor); stroke-width: 2; }
+.rp-dot { cursor: pointer; }
+.rp-hit { fill: transparent; }
+.rp-mark { fill: none; stroke: var(--actor); stroke-width: 1.4; opacity: .38; }
+.rp-dot.is-in .rp-mark { stroke-width: 2.4; opacity: 1; fill: var(--panel); }
+.rp-dur { stroke: var(--actor); stroke-width: 2; opacity: .25; }
+.rp-dot.is-in .rp-dur { opacity: .6; }
+.rp-ring { fill: none; stroke-width: 1.5; opacity: .45; }
+.rp-dot.is-in .rp-ring { opacity: 1; }
+.rp-dot.is-hot .rp-mark { stroke: var(--text); opacity: 1; }
+.rp-dot.is-cur .rp-mark { stroke: var(--select); fill: var(--select); stroke-width: 2.5; opacity: 1; }
+.rp-sess-bar { fill: rgba(154, 163, 184, 0.10); stroke: var(--gray); stroke-width: 1; }
+.rp-sess-bar.is-open { stroke-dasharray: 3 2; }
+.rp-in-bar { fill: var(--measure); opacity: .55; }
+.rp-playhead line { stroke: var(--select); stroke-width: 2; }
+.rp-clock { fill: #8fb0ff; font-weight: 700; }
+.rp-brush { fill: var(--select-tint); stroke: var(--select); stroke-width: 1; }
+.rp-controls { display: flex; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.rp-controls > * { margin: 0 8px 6px 0; }
+.rp-next { display: inline-flex; align-items: center; }
+.rp-next > * + * { margin-left: 4px; }
+.rp-scrub { flex: 1 1 160px; min-width: 120px; accent-color: var(--select); }
+.rp-follow { display: inline-flex; align-items: center; font-size: 12px; color: var(--dim); cursor: pointer; }
+.rp-follow input { margin: 0 6px 0 0; accent-color: var(--select); }
+.rp-readout { min-height: 1.4em; margin: 2px 0 0; font-size: 12.5px; color: var(--dim); }
+.rp-at { font-family: var(--mono); color: var(--text); font-weight: 600; }
+.rp-actor { color: var(--text); }
+.rp-actor::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%;
+  border: 2px solid var(--actor); vertical-align: 0; }
+.rp-legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; font-size: 11.5px; color: var(--dim); }
+.rp-legend li { display: inline-flex; align-items: center; margin: 0 16px 2px 0; }
+.rp-key { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; box-sizing: border-box;
+  border: 2.4px solid var(--actor, var(--dim)); }
+.rp-key.is-ghost { border: 1.4px solid var(--dim); opacity: .5; }
+.rp-key.is-ring { width: 13px; height: 13px; border-width: 1.5px; }
+.rp-key.is-cur { border-color: var(--select); background: var(--select); }
+.rp-key.is-session { width: 16px; height: 8px; border-radius: 2px; border: 1px solid var(--gray); background: rgba(154, 163, 184, 0.10); }
+.rp-key.is-input { width: 16px; height: 6px; border-radius: 1px; border: 0; background: var(--measure); opacity: .55; }
+.rp-pill { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; align-items: center;
+  padding: 8px 12px; border: 1px solid var(--select); border-radius: 10px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.rp-pill > * + * { margin-left: 10px; }
+.rp-pill-t { font: 13px var(--mono); color: var(--text); }
+
+/* Motion: an activity lands as the playhead reaches it, and the story's card
+   lights as it follows. Neither runs under reduced motion: the whole day is
+   drawn, and the lit card is lit at once. */
+@media (prefers-reduced-motion: no-preference) {
+  .rp.is-touched .rp-dot.is-in .rp-mark { animation: rp-land .45s ease both; transform-box: fill-box; transform-origin: 50% 50%; }
+  .rp-body { animation: rp-zoom .3s ease both; }
+  .tl-row.is-replay > .tl-card, .group-card.is-replay .tl-row > .tl-card { transition: box-shadow .25s ease, border-color .25s ease; }
+}
+@keyframes rp-land { from { opacity: 0; transform: scale(2.2); } }
+@keyframes rp-zoom { from { opacity: .35; } }
+.rp-note { color: var(--faint); }
+.fb-row > .fb-time { margin-left: auto; margin-right: 0; }
+.fb-row > .fb-order { margin-left: auto; }
+.fb-row > .fb-order + .fb-time { margin-left: 10px; }
+
+/* ---- the Workday (round WD, 2026-11-12): WorkdayPanel.jsx ----
+   Classes are wkd-: wd- is the drivers view. No flex gap (Chromium 83): margins between flex items; grid gap is fine. */
+.wkd { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px 10px; margin: 4px 0 14px; }
+.wkd-head { display: flex; flex-wrap: wrap; align-items: center; }
+.wkd-head > * { margin: 0 12px 6px 0; }
+.wkd-title { flex: 1 1 260px; min-width: 0; }
+.wkd-name { font-size: 15px; font-weight: 650; letter-spacing: .01em; margin-right: 10px; }
+.wkd-who { color: var(--dim); font-size: 12.5px; }
+.wkd-day { display: flex; align-items: center; }
+.wkd-day > * + * { margin-left: 4px; }
+.wkd-sel { background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px; font: 12px var(--mono); }
+.wkd-btn { background: transparent; color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+.wkd-btn:hover:not(:disabled) { background: var(--panel-hover); }
+.wkd-btn:disabled { opacity: .4; cursor: default; }
+.wkd-seg { display: flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.wkd-segb { background: transparent; color: var(--dim); border: 0; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+.wkd-segb + .wkd-segb { border-left: 1px solid var(--border-strong); }
+.wkd-segb.on { background: #2861eb; color: #fff; }
+.wkd-share { display: flex; margin-left: auto; }
+.wkd-share > * + * { margin-left: 6px; }
+.wkd-zone { font: 11px var(--mono); color: var(--faint); margin: 0 0 8px; }
+.wkd-measure { font: 11px var(--mono); color: var(--faint); margin: -4px 0 8px; }
+.wkd-dim, .wkd-note { color: var(--dim); font-size: 12px; margin: 4px 0; }
+.wkd-error { color: var(--amber); font-size: 12px; }
+/* a read that failed: said in amber, with Retry (round D152-UBA6B) */
+.load-failed { color: var(--amber); }
+.retry-btn { margin-left: 10px; padding: 1px 10px; background: transparent; border: 1px solid var(--amber); border-radius: 6px;
+  color: var(--amber); font: inherit; font-size: 11.5px; cursor: pointer; }
+.retry-btn:hover { background: rgba(240, 169, 59, 0.12); }
+.wkd-lines { margin: 2px 0 10px; }
+.wkd-line { display: flex; align-items: flex-start; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.wkd-line:last-child { border-bottom: 0; }
+.wkd-linebtn { background: none; border: 0; padding: 0; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-size: 13.5px; line-height: 1.5; }
+.wkd-linebtn:hover { text-decoration: underline; text-decoration-color: var(--dim); }
+.wkd-line-hours .wkd-linebtn { font-size: 15px; font-weight: 600; }
+.wkd-q { flex: 0 0 auto; display: inline-block; width: 17px; height: 17px; line-height: 15px; margin-left: 8px; margin-top: 3px; text-align: center; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--dim); font-size: 11px; cursor: help; }
+.wkd-dimbtn { color: var(--dim); font-size: 12.5px; }
+.wkd-h, .wkd-famname { font: 11px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .05em; margin: 10px 0 4px; }
+.wkd-famname { color: var(--dim); text-transform: none; letter-spacing: 0; font-size: 12px; margin-top: 6px; }
+.wkd-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); grid-gap: 4px 22px; margin: 4px 0 10px; }
+.wkd-kind { min-width: 0; }
+.wkd-kindname { display: flex; align-items: center; font-size: 12px; color: var(--dim); margin: 4px 0 2px; }
+.wkd-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid; margin-right: 6px; flex: 0 0 auto; }
+.wkd-app { display: flex; align-items: center; width: 100%; background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--text); font: inherit; }
+.wkd-app:hover { background: rgba(255,255,255,0.03); }
+.wkd-appname { flex: 0 0 130px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 12.5px; }
+.wkd-bar { flex: 1 1 auto; height: 9px; margin: 0 8px; background: rgba(255,255,255,0.03); border-radius: 3px; position: relative; overflow: hidden; }
+.wkd-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; border: 1.5px solid; }
+.wkd-appmin { flex: 0 0 76px; text-align: right; font: 11.5px var(--mono); color: var(--dim); white-space: nowrap; }
+.wkd-appnote { padding-left: 138px; margin: -1px 0 2px; font: 11px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the Workday card's app names and their active / call line, wrapping, never cut (round D152-UBA6B) */
+.wkd-appname { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; overflow-wrap: anywhere; }
+.wkd-appnote { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; overflow-wrap: anywhere; }
+.wkd-strip { margin: 6px 0 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+.wkd-row { display: flex; align-items: center; height: 18px; margin: 2px 0; }
+.wkd-rl { flex: 0 0 150px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dim); padding-right: 8px; }
+.wkd-track { position: relative; flex: 1 1 auto; height: 100%; background: rgba(255,255,255,0.025); border-radius: 3px; }
+.wkd-track > * { position: absolute; top: 3px; bottom: 3px; border-radius: 2px; }
+.wkd-sess { background: rgba(154,163,184,0.28); }
+.wkd-sess.open { background: linear-gradient(90deg, rgba(154,163,184,0.28) 80%, rgba(154,163,184,0.06)); }
+.wkd-pause { background: var(--bg); border-left: 1px solid var(--dim); border-right: 1px solid var(--dim); min-width: 3px; }
+.wkd-work { background: rgba(233,236,244,0.30); }
+.wkd-block { border: 1.5px solid; min-width: 2px; }
+.wkd-block.outlined { background: transparent; }
+.wkd-mark { top: 2px !important; bottom: auto !important; width: 11px; height: 11px; margin-left: -5px; padding: 0; transform: rotate(45deg); background: var(--text); border: 1px solid var(--panel); border-radius: 1px !important; cursor: pointer; }
+.wkd-mark:hover { background: #2861eb; }
+.wkd-axisrow { height: 16px; }
+.wkd-axis { background: transparent; }
+.wkd-tick { top: 0 !important; transform: translateX(-50%); font: 10px var(--mono); color: var(--faint); white-space: nowrap; }
+.wkd-tick:first-child { transform: none; }
+.wkd-tick:last-child { transform: translateX(-100%); }
+.wkd-worth { margin: 6px 0; border-top: 1px solid var(--border); }
+.wkd-item { padding: 4px 0 6px 10px; border-left: 2px solid var(--border-strong); margin: 4px 0 6px; }
+.wkd-why { color: var(--dim); font-size: 12.5px; margin-top: 2px; line-height: 1.45; }
+.wkd-steps { margin: 4px 0 2px; padding-left: 20px; }
+.wkd-steps li { margin: 1px 0; color: var(--dim); }
+.wkd-step { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.wkd-step:hover { text-decoration: underline; }
+.wkd-stepclock { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
+.wkd-src { font: 10.5px var(--mono); color: var(--faint); margin-top: 3px; }
+.wkd-computer { border-top: 1px solid var(--border); padding: 6px 0 2px; }
+.wkd-numbers { display: flex; flex-wrap: wrap; padding: 4px 0; }
+.wkd-num { background: none; border: 1px solid var(--border); border-radius: 999px; color: var(--dim); font: 11.5px var(--mono); padding: 2px 9px; margin: 3px 6px 0 0; cursor: pointer; }
+.wkd-num:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.wkd-num:disabled { opacity: .45; cursor: default; }
+.wkd-foot { font-size: 10.5px; color: var(--faint); margin-top: 6px; }
+
+/* ---- the work kinds editor (Rules view; WorkKindsEditor.jsx) ---- */
+.wk { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; margin: 0 0 16px; }
+.wk > summary { cursor: pointer; font-size: 13px; color: var(--text); padding: 2px 0; }
+.wk-intro, .wk-dim { color: var(--dim); font-size: 12.5px; line-height: 1.5; margin: 8px 0; }
+.wk-kind { display: flex; align-items: baseline; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.wk-kindname { flex: 0 0 200px; font-size: 12px; color: var(--dim); }
+.wk-apps { flex: 1 1 auto; display: flex; flex-wrap: wrap; }
+.wk-app { font-size: 12px; margin: 1px 10px 1px 0; }
+.wk-app.mine { color: #fff; border-bottom: 1px dotted var(--dim); }
+.wk-h { font: 11px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .05em; margin: 12px 0 4px; }
+.wk-row { display: flex; align-items: center; margin: 4px 0; }
+.wk-row > * + * { margin-left: 8px; }
+.wk-in { background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 7px; font-size: 12.5px; }
+.wk-name { flex: 0 0 190px; }
+.wk-progs { flex: 1 1 auto; min-width: 0; }
+.wk-actions { display: flex; align-items: center; margin: 8px 0 4px; }
+.wk-actions > * + * { margin-left: 8px; }
+.wk-ok { color: var(--dim); font-size: 12px; }
+.wk-problems { color: var(--amber); font-size: 12.5px; margin: 4px 0; padding-left: 18px; }
+
+/* Who it was, in five lanes (round UA, components/ActorLanes.jsx). The colour
+   is the lane's (tokens ACTOR_COLOR) as a dot, an outline or text, never a
+   fill. Windows' lane is light blue, close to the people blue and the AI
+   cyan, so its lane and its cards also carry the chip, a hatched band and
+   their words; Not decided is dashed. */
+/* margins, not flex gap: the desktop's QtWebEngine is Chromium 83, which
+   ignores gap on a flex box and drew the lanes touching (the fresh review, F9) */
+.ua-lanes { display: flex; flex-wrap: wrap; align-items: center; margin: 4px 0 6px; }
+.ua-lanes > * { margin: 0 8px 8px 0; }
+.ua-lane { display: inline-flex; align-items: center; background: var(--panel); color: inherit;
+  border: 1px solid var(--border); border-left: 3px solid var(--actor); border-radius: 8px; padding: 5px 10px;
+  font: inherit; font-size: 12.5px; cursor: default; }
+.ua-lane:not(:disabled) { cursor: pointer; }
+.ua-lane:not(:disabled):hover { border-color: var(--border-strong); background: var(--panel-hover); }
+.ua-lane > * + * { margin-left: 7px; }
+.ua-lane-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--actor); flex-shrink: 0; }
+.ua-lane-icon { display: inline-flex; }
+.ua-lane-n { font-family: var(--mono); color: var(--dim); }
+.ua-lane-state { font-family: var(--mono); font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
+.ua-lane[data-ua-lane="computer"] { background-image: repeating-linear-gradient(135deg, rgba(184, 196, 255, 0.10) 0 4px, transparent 4px 9px); }
+/* an actor's words take its text step (4.5:1 or more on the dark grounds):
+   the apps' #d97a2b and Not decided's #8a93ab, never the mark's colour */
+.ua-lane[data-ua-lane="computer"] .ua-lane-words { color: #b8c4ff; }
+.ua-lane[data-ua-lane="apps"] .ua-lane-words { color: #d97a2b; }
+.ua-lane[data-ua-lane="undecided"] .ua-lane-words { color: #8a93ab; }
+.ua-lane[data-ua-lane="undecided"] { border-style: dashed; border-left-style: dashed; }
+.ua-lanes-note { font-size: 11px; color: var(--faint); font-family: var(--mono); }
+/* the cards of a lane shown in the story */
+.tl-row[data-ua-actor="computer"] .tl-card { background-image: repeating-linear-gradient(135deg, rgba(184, 196, 255, 0.06) 0 4px, transparent 4px 9px); }
+.tl-row[data-ua-actor="undecided"] .tl-card { border-style: dashed; }
+.tile-chip { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid #b8c4ff;
+  border-radius: 2px; background: repeating-linear-gradient(135deg, rgba(184, 196, 255, 0.35) 0 2px, transparent 2px 4px); }
+.wkd-shared { margin: 6px 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong);
+  border-radius: 8px; background: var(--panel); font-size: 13px; }
+.wkd-shared-basis { color: var(--dim); }
+/* a chip's own count (the own-work lane chips, round UA) */
+.chip-n { margin-left: 6px; font-family: var(--mono); font-size: 11px; opacity: .8; }
+/* the slim edition (edition.js): its Sentinel line, the AI agent activity
+   and the time in front (components/AgentActivity.jsx); no flex gap */
+.sentinel-note { margin: 0 18px 8px; padding: 7px 12px; border: 1px solid var(--border); border-left: 3px solid var(--dim);
+  border-radius: 8px; background: var(--panel); color: var(--dim); font-size: 12.5px; }
+.sa-view .wd-section { margin-bottom: 14px; }
+.sa-day { display: flex; align-items: center; white-space: nowrap; }
+.sa-day > * { margin-left: 6px; }
+.sa-btn, .sa-sel { background: var(--bg); border: 1px solid var(--border); color: var(--dim); border-radius: 6px;
+  padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.sa-btn:disabled { opacity: .4; cursor: default; }
+.sa-facts, .sa-programs { margin: 0 0 8px; color: var(--dim); font-size: 12.5px; }
+.sa-k { color: var(--faint); }
+.sa-steps { list-style: none; margin: 0; padding: 0; }
+.sa-steps li { margin: 0; }
+.sa-step { display: flex; align-items: baseline; width: 100%; text-align: left; background: none; border: 0;
+  border-top: 1px solid var(--border); padding: 5px 2px; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sa-step:hover { background: var(--panel-hover); }
+.sa-clock { flex: 0 0 92px; color: var(--faint); font-family: var(--mono); font-size: 11.5px; }
+.sa-kind { flex: 0 0 230px; color: var(--dim); }
+.sa-kind[data-kind="command"] { color: #22d3ee; }
+.sa-kind[data-kind="file"] { color: #34e0a1; }
+.sa-words { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+/* the slim edition's two lanes in the filter bar, the story and the Workday */
+.slim-lane-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }

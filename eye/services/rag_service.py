@@ -471,6 +471,8 @@ class RAGService:
             "ai_agent_file_versions": "ai_agent_knowledge.md",
             "ai_agent_processes": "ai_agent_knowledge.md",
             "ai_agent_settings": "ai_agent_knowledge.md",
+            "ai_agent_memory": "ai_agent_knowledge.md",
+            "ai_agent_automations": "ai_agent_knowledge.md",
             "copilot cli": "ai_agent_knowledge.md",
             "antigravity": "ai_agent_knowledge.md",
             "roo code": "ai_agent_knowledge.md",

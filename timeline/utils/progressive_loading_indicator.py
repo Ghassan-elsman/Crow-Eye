@@ -85,6 +85,9 @@ class ProgressiveLoadingManager(QObject):
         self._animation_timer = QTimer()
         self._animation_timer.timeout.connect(self._animate_indicators)
         self._animation_timer.setInterval(50)  # 50ms = 20 FPS
+        # no Qt parent: stopped before Python shuts down (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        stop_on_quit(self._animation_timer)
     
     def show_loading(self, time_range, x_pos: float, width: float):
         """

@@ -7,6 +7,7 @@ allowing for the analysis of collected $UsnJrnl files from a case directory.
 """
 
 import os
+import re
 import sys
 import logging
 import struct
@@ -317,6 +318,149 @@ def usn_read_path(path):
     return path
 
 
+# The share of a journal's rows another label must hold, row for row, for its
+# rows to be taken as this journal's stored under the wrong volume. Two real
+# volumes' journals never share a USN + file reference + time + reason + name.
+RELABEL_SHARE = 0.9
+
+_SAME_EVENT = ("m.usn = t.usn AND m.frn IS t.frn AND m.parent_frn IS t.parent_frn "
+               "AND m.timestamp IS t.timestamp AND m.reason IS t.reason AND m.filename IS t.filename")
+
+
+_MFT_NAME = re.compile(r"^\$MFT(_\d+)?$", re.I)
+
+
+def _collected_metafiles(case_path):
+    """([journal copies], [$MFT copies]) in the case's collection folders."""
+    la = os.path.join(case_path, 'live_acquisition')
+    journals, mfts = [], []
+    for folder in (la, os.path.join(la, 'MFT_USN'), os.path.join(la, 'MFT'), os.path.join(la, 'USN'),
+                   os.path.join(la, 'USN_Journal'), os.path.join(la, 'usn_journal')):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if ':' in name or not os.path.isfile(path):
+                continue
+            if _MFT_NAME.match(name):
+                mfts.append(path)
+            elif name.lower().startswith('$usnjrnl') or name.lower() == '$j':
+                journals.append(path)
+    return journals, mfts
+
+
+def _image_of(volume_tag):
+    """The image id of an image volume tag (vol_<partition>_<image id>)."""
+    return str(volume_tag).rsplit('_', 1)[-1] if volume_tag else None
+
+
+def _relabel_sources(case_path, usn_file_path, volume_label, others, mft_db):
+    """The labels among `others` this journal's stranded rows may be moved
+    from (lead's ruling, IMGFIX revision 2): a label that NO collected journal
+    of the case resolves to (it has no journal of its own), and whose $MFT
+    copies were read from the SAME image as this journal (the extraction's
+    custody record: image_volume, with the image id). A journal not read from
+    an image moves nothing."""
+    try:
+        import volume_identity as vi
+    except ImportError:
+        from Artifacts_Collectors.offline_parsers import volume_identity as vi
+    try:
+        entries = list(vi._image_entries(case_path))
+    except Exception:
+        return []
+    volumes_of = {}
+    for _rec, copy, volume, _name in entries:
+        volumes_of.setdefault(copy, set()).add(volume)
+    mine = {_image_of(v) for v in volumes_of.get(vi._key(usn_file_path), ())}
+    if not mine:
+        return []
+    journals, mfts = _collected_metafiles(case_path)
+    with_journal = set()
+    for path in journals:
+        try:
+            with_journal.add(vi.resolve_usn_volume(path, case_path, mft_db)[0])
+        except Exception:
+            continue
+    images_of_label = {}
+    for path in mfts:
+        try:
+            label = vi.resolve_volume(path, case_path, mft_db)[0]
+        except Exception:
+            continue
+        images_of_label.setdefault(label, set()).update(
+            _image_of(v) for v in volumes_of.get(vi._key(path), ()))
+    out = []
+    for other in others:
+        if other in with_journal:
+            print(f"[Offline USN] {other} has a journal of its own in the case: its rows stay")
+            continue
+        if not (images_of_label.get(other, set()) & mine):
+            print(f"[Offline USN] {other} is not a volume of this journal's image: its rows stay")
+            continue
+        out.append(other)
+    return out
+
+
+def _parse_relabelling(read_path, conn, cursor, volume_label, others):
+    """Parse a journal into a temporary database, move rows of THIS journal
+    stored under another label to `volume_label` (re-labelled, never
+    deleted; a row this volume already holds is left where it is), then add
+    the journal's rows this volume does not hold. Returns (records read,
+    rows added, {old label: rows moved})."""
+    import shutil
+    import tempfile
+    work = tempfile.mkdtemp(prefix="crow_usn_relabel_")
+    relabelled = {}
+    try:
+        tmp_path = os.path.join(work, "journal.db")
+        tconn, tcur = init_db(tmp_path)
+        try:
+            record_count = read_journal_file(read_path, tcur, tconn, volume_letter=volume_label)
+            tcur.execute("CREATE INDEX IF NOT EXISTS ix_relabel_usn ON journal_events (usn)")
+            tconn.commit()
+        finally:
+            tconn.close()
+        cursor.execute("ATTACH DATABASE ? AS j", (tmp_path,))
+        try:
+            total = cursor.execute("SELECT COUNT(*) FROM j.journal_events").fetchone()[0]
+            cursor.execute("BEGIN")
+            try:
+                for other in others:
+                    same = cursor.execute(
+                        "SELECT COUNT(*) FROM journal_events m JOIN j.journal_events t ON " + _SAME_EVENT +
+                        " WHERE m.volume_letter IS ?", (other,)).fetchone()[0]
+                    if not total or same < RELABEL_SHARE * total:
+                        continue
+                    cur = cursor.execute(
+                        "UPDATE journal_events SET volume_letter = ? WHERE volume_letter IS ? AND "
+                        "EXISTS (SELECT 1 FROM j.journal_events t WHERE " +
+                        _SAME_EVENT.replace("m.", "journal_events.") + ") AND NOT EXISTS "
+                        "(SELECT 1 FROM journal_events y WHERE y.volume_letter = ? AND y.usn = "
+                        "journal_events.usn)", (volume_label, other, volume_label))
+                    if cur.rowcount:
+                        relabelled[other] = cur.rowcount
+                changes_before = conn.total_changes
+                cursor.execute(
+                    "INSERT OR IGNORE INTO journal_events (volume_letter, filename, usn, major_version, "
+                    "frn, parent_frn, timestamp, reason, source_info, security_id, file_attributes, "
+                    "record_length, parsed_at) SELECT volume_letter, filename, usn, major_version, frn, "
+                    "parent_frn, timestamp, reason, source_info, security_id, file_attributes, "
+                    "record_length, parsed_at FROM j.journal_events")
+                inserted = conn.total_changes - changes_before
+                cursor.execute("COMMIT")
+            except Exception:
+                cursor.execute("ROLLBACK")
+                raise
+        finally:
+            cursor.execute("DETACH DATABASE j")
+        return record_count, inserted, relabelled
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run_offline_usn(case_path, usn_file_path=None, correlate=True):
     """
     Run USN Journal analysis in offline mode.
@@ -424,11 +568,37 @@ def run_offline_usn(case_path, usn_file_path=None, correlate=True):
         print(f"[Offline USN] Parsing USN journal...")
         
         # Parse the USN journal file
+        relabelled = {}
         try:
-            changes_before = conn.total_changes
-            record_count = read_journal_file(read_path, cursor, conn, volume_letter=volume_label)
-            inserted = conn.total_changes - changes_before
+            others = [r[0] for r in cursor.execute(
+                "SELECT DISTINCT volume_letter FROM journal_events WHERE volume_letter IS NOT ?",
+                (volume_label,))]
+            if others:
+                # Only a label with no journal copy of its own in the case,
+                # of the same image as this journal (lead's ruling, IMGFIX
+                # revision 2): a clone, a golden image or an earlier capture
+                # of the same disk shares this journal's history, and its rows
+                # are its own.
+                others = _relabel_sources(case_path, usn_file_path, volume_label, others, mft_db)
+            if others:
+                # Rows stranded under such a label are THIS journal's, stored
+                # under the wrong volume by an engine that paired a journal
+                # with its $MFT by file name (a two-partition image: partition
+                # 2's journal under partition 1's label). Read the journal
+                # aside first, move those rows to this volume, then add what
+                # is new.
+                record_count, inserted, relabelled = _parse_relabelling(
+                    read_path, conn, cursor, volume_label, others)
+            else:
+                changes_before = conn.total_changes
+                record_count = read_journal_file(read_path, cursor, conn, volume_letter=volume_label)
+                inserted = conn.total_changes - changes_before
             conn.close()
+            moved_total = sum(relabelled.values())
+            if moved_total:
+                print(f"[Offline USN] Re-labelled {moved_total:,} row(s) of this journal stored "
+                      f"under another volume ({', '.join('%s: %d' % kv for kv in sorted(relabelled.items()))}) "
+                      f"to {volume_label}")
 
             print(f"[Offline USN] Successfully parsed {record_count:,} records")
             # What this run added vs what the database already held.
@@ -477,6 +647,8 @@ def run_offline_usn(case_path, usn_file_path=None, correlate=True):
                 "inserted": inserted,
                 "duplicates": max(record_count - inserted, 0),
                 "volume": volume_label,
+                "relabelled": relabelled,
+                "relabelled_rows": sum(relabelled.values()),
                 "output_path": db_path
             }
         except Exception as e:

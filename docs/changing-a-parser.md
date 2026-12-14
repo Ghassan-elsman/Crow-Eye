@@ -170,9 +170,8 @@ not get for free is *meaning*:
   `global_schema_reference.md` is a 399-byte orphan stub: editing it looks right and changes nothing.
 
 ### Crow-Eye Sentinel
-A parser's tables **are** the endpoint schema. See
-[the Sentinel README](../../Crow-Eye%20Sentinel/README.md) — `extract-schema.js` derives the schema by
-reading these parser sources, and the Sentinel CI gate fails until it is regenerated.
+A parser's tables **are** the endpoint schema: Crow-Eye Sentinel derives its schema by
+reading these parser sources.
 
 ---
 
@@ -219,6 +218,15 @@ identity), `pending` (the new map waits as `<map>.pending` until `ntfs_integrity
 `db_rows_check` (False when the case database is new every run). Sentinel's agent is that caller:
 its run folder is deleted after every cycle. Each volume's map, chain, manifest and custody lines
 come back in `LAST_COUNTS['integrity']` / the result's `integrity` (`integrity_result`).
+
+**A name row says which generation of its record it belongs to.** `mft_file_names` keeps
+every name a re-parse ever read, so a reused record holds its earlier occupants' names beside the
+new one; `mft_sequence_number` (the record's sequence when the name was read) tells them apart -
+read the current names with `fn.mft_sequence_number = r.mft_sequence_number`. The extension
+merge (`merge_extension_records`) moves names only along the base-record links read in the run
+itself (`DatabaseManager.run_extensions`): an `ExtensionOf` row from an earlier parse is history,
+and following it moved a reused record's own name to its old base. A case parsed before the
+column has its rows claimed (the NULL filled in) by the next parse, never stored twice.
 
 **Record sizes come from the volume, never 1024.** The live parser takes it from the boot sector,
 a `$MFT` file from record 0's own header (`utils/ntfs_runs.record_size_from_header`), and the

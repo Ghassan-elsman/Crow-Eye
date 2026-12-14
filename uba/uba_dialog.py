@@ -18,6 +18,7 @@ import weakref
 
 from PyQt5.QtWidgets import QDialog, QVBoxLayout, QMessageBox
 from PyQt5.QtCore import Qt, QUrl, QTimer
+from PyQt5.QtGui import QColor
 from PyQt5.QtWebEngineWidgets import QWebEngineView
 from PyQt5.QtWebChannel import QWebChannel
 
@@ -25,6 +26,10 @@ from uba.uba_bridge import UBABridge
 from ui.row_detail_dialog import RowDetailDialog
 
 logger = logging.getLogger(__name__)
+
+# The page's own background (react-uba app.css --bg): the window and its web
+# view are painted it before the page draws, so an open is never grey or white.
+PAGE_BACKGROUND = "#070911"
 
 # Every User Behavior window still alive, so a second open for the same case
 # re-uses the one on screen (weak: a closed, deleted window drops out).
@@ -60,7 +65,9 @@ class UBADialog(QDialog):
             QMessageBox.warning(self, "No Case Loaded", str(e))
             self._load_error_page(str(e))
         except Exception as e:
-            logger.exception("UBA: failed to initialize dialog")
+            # the type only, no traceback: its text can quote a person's path
+            # (round UBA-R3, revision 11, L-A); the message box keeps it
+            logger.error("UBA: failed to initialize dialog (%s)", type(e).__name__)
             QMessageBox.critical(self, "UBA Error",
                                  "Failed to open User Behavior Analytics:\n{}".format(e))
 
@@ -79,14 +86,22 @@ class UBADialog(QDialog):
             _CES.give_window_a_taskbar_button(self)
         except Exception:
             pass
-        self.showMaximized()
-        self.setStyleSheet("QDialog { background-color: #070911; }")
+        self.setStyleSheet("QDialog { background-color: %s; }" % PAGE_BACKGROUND)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.web_view = QWebEngineView(self)
+        # A web view paints white (grey on some machines) until the page's
+        # first frame: painted the page's own colour from the start, so the
+        # window opens dark and stays dark until the page draws (round
+        # D152-UBA6B: a reopen showed 1-2 s of grey).
+        self.web_view.page().setBackgroundColor(QColor(PAGE_BACKGROUND))
         self.web_view.page().javaScriptConsoleMessage = self._handle_console_message
         layout.addWidget(self.web_view)
+        # Built and styled before it is shown: it opens maximized on the
+        # caller's single show(). showMaximized() here showed the window
+        # before its view existed, and it repainted as each part came.
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
     def _setup_bridge(self):
         self.web_channel = QWebChannel(self.web_view.page())
@@ -96,6 +111,8 @@ class UBADialog(QDialog):
         # Queued: the slot that asked returns to React first, then the modal
         # editor opens (a modal opened inside a QWebChannel call holds the call).
         self.bridge.open_rule_creator.connect(self._open_rule_creator, Qt.QueuedConnection)
+        # Queued for the same reason: the file and print dialogs are modal.
+        self.bridge.print_workday.connect(self._print_workday, Qt.QueuedConnection)
         self.web_channel.registerObject("bridge", self.bridge)
         self.web_view.page().setWebChannel(self.web_channel)
 
@@ -141,9 +158,51 @@ class UBADialog(QDialog):
                 record, title=str(title), row_name=str(row_name), parent=self)
             self.current_detail_dialog.show()
         except Exception as e:
-            logger.error("UBA: evidence detail dialog failed: %s", e)
+            logger.error("UBA: evidence detail dialog failed (%s)", type(e).__name__)
             QMessageBox.warning(self, "Error",
                                 "Failed to open evidence detail: {}".format(e))
+
+    def _print_workday(self, request_json):
+        """The Workday's one-page view (round WD): saved as a PDF where the
+        reader chooses, or printed. Only the summary is in it; the page is
+        plain HTML that Qt's QTextDocument lays out."""
+        try:
+            request = json.loads(request_json or "{}")
+        except ValueError:
+            return
+        html = str(request.get("html") or "")
+        if not html:
+            return
+        try:
+            from PyQt5.QtGui import QTextDocument
+            from PyQt5.QtPrintSupport import QPrinter, QPrintDialog
+            from PyQt5.QtWidgets import QFileDialog
+            doc = QTextDocument(self)
+            doc.setHtml(html)
+            printer = QPrinter(QPrinter.HighResolution)
+            if request.get("mode") == "print":
+                dialog = QPrintDialog(printer, self)
+                if dialog.exec_() != QPrintDialog.Accepted:
+                    return
+            else:
+                safe = "".join(c if c.isalnum() or c in " -_" else "_"
+                               for c in str(request.get("name") or "Workday")).strip() or "Workday"
+                path, _f = QFileDialog.getSaveFileName(
+                    self, "Save the Workday summary as PDF",
+                    os.path.join(os.path.expanduser("~"), safe + ".pdf"), "PDF (*.pdf)")
+                if not path:
+                    return
+                if not path.lower().endswith(".pdf"):
+                    path += ".pdf"
+                printer.setOutputFormat(QPrinter.PdfFormat)
+                printer.setOutputFileName(path)
+            doc.print_(printer)
+            logger.info("UBA: the Workday summary was %s", "printed" if request.get("mode") == "print"
+                        else "saved as a PDF")
+        except Exception as e:
+            logger.warning("UBA: the Workday summary could not be printed (%s)", type(e).__name__)
+            QMessageBox.warning(self, "Workday", "The summary could not be {}: {}".format(
+                "printed" if request.get("mode") == "print" else "saved", e))
 
     def _open_rule_creator(self, request_json):
         """The User Behavior window's door to the Behaviour Rule Creator.
@@ -159,7 +218,7 @@ class UBADialog(QDialog):
                 rule_id=request.get("rule_id") or None, kind=request.get("kind") or None,
                 store=self.bridge.current_store() if self.bridge else None)
         except Exception as e:
-            logger.exception("UBA: Behaviour Rule Creator failed")
+            logger.warning("UBA: Behaviour Rule Creator failed (%s)", type(e).__name__)
             QMessageBox.warning(self, "Behaviour Rule Creator",
                                 "The Behaviour Rule Creator could not open: {}".format(e))
             return
@@ -303,4 +362,10 @@ def open_user_behavior(parent, artifacts_dir, initial_filter=None):
     window = UBADialog(parent, artifacts_dir=artifacts_dir, initial_filter=initial_filter)
     window.setAttribute(Qt.WA_DeleteOnClose, True)
     window.show()
+    # Brought forward, as a window already open is (apply_initial_filter):
+    # opened just after another Crow-Eye window closed, a new window could
+    # come up behind, so the first click seemed to do nothing and only the
+    # second (which raises the open window) showed it (round D152-UBA6B).
+    window.raise_()
+    window.activateWindow()
     return window

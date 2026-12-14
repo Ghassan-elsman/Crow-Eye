@@ -1,5 +1,5 @@
 {
-  "version": "6",
+  "version": "8",
   "comment": "Master Behavioral Timeline Correlation Matrix — declarative rule metadata. Each rule names a Python extractor (uba/engine/extractors/*) that implements the query + correlation; rules added 2026-09-03 cover the artifacts the registry parsers collect but no rule read - scheduled tasks, Defender exclusions, UserChoice handlers, COM in-process servers and the per-user device and document MRUs.",
   "rules": [
     {
@@ -121,8 +121,8 @@
           ]
         }
       },
-      "how": "Reads Winlogon's own sign-in notification from the System log, which every Windows machine writes with no auditing configured and usually retains far longer than the Security log. Windows does not record the account in these events, so no user is named.",
-      "degrade_note": "Windows does not name the account in its sign-in notifications, so these records prove a sign-in happened without identifying who. They are read because the System log normally reaches back further than the Security log."
+      "how": "Reads Winlogon's own sign-in notification from the System log, which every Windows machine writes with no auditing configured and usually retains far longer than the Security log. The record's payload carries the account's SID, which names the person through the profile list.",
+      "degrade_note": "A record whose payload was not kept (an older parse) proves a sign-in happened without naming who. They are read because the System log normally reaches back further than the Security log."
     },
     {
       "id": "winlogon_logoff_notification",
@@ -151,8 +151,8 @@
           ]
         }
       },
-      "how": "Reads Winlogon's own sign-out notification from the System log. As with the sign-in record, Windows does not name the account, so no user is named.",
-      "degrade_note": "Windows does not name the account in its sign-out notifications, so these records prove a sign-out happened without identifying who."
+      "how": "Reads Winlogon's own sign-out notification from the System log. As with the sign-in record, the payload's SID names the account.",
+      "degrade_note": "A record whose payload was not kept (an older parse) proves a sign-out happened without naming who."
     },
     {
       "id": "gui_app_launch",
@@ -590,8 +590,9 @@
       "severity": "routine",
       "color_token": "class_system",
       "requires": {
-        "tables": {
+        "any_tables": {
           "registry": [
+            "NetworkProfiles",
             "Network_list"
           ]
         }
@@ -725,7 +726,8 @@
           ]
         }
       },
-      "degrade_note": "Security time-change auditing (4616) is not enabled; changes are recovered from the kernel event (which does not record who made the change)."
+      "degrade_note": "Security time-change auditing (4616) is not enabled; changes are recovered from the kernel event (which does not record who made the change).",
+      "routine_change_seconds": 120
     },
     {
       "id": "log_cleared",
@@ -796,7 +798,21 @@
             4648
           ]
         }
-      }
+      },
+      "routine_target_domains": [
+        "NT VIRTUAL MACHINE"
+      ],
+      "vm_host_programs": [
+        "vmcompute.exe",
+        "vmms.exe",
+        "vmwp.exe",
+        "wslservice.exe"
+      ],
+      "sign_in_programs": [
+        "winlogon.exe",
+        "lsass.exe",
+        "svchost.exe"
+      ]
     },
     {
       "id": "account_enumeration",
@@ -820,7 +836,25 @@
           ]
         },
         "log_eids_mode": "any"
-      }
+      },
+      "benign_callers": [
+        "{system32}\\esentutl.exe",
+        "{system32}\\svchost.exe",
+        "{system32}\\vssvc.exe",
+        "{system32}\\services.exe",
+        "{sysdrive}\\program files\\git\\{usr\\bin|bin|mingw64\\bin|cmd}\\{bash|sh|git|ps|ls|sha256sum|cygpath|uname|git-remote-https}.exe",
+        "{sysdrive}\\{program files|program files (x86)}\\google\\chrome\\application\\chrome.exe",
+        "{sysdrive}\\{program files|program files (x86)}\\microsoft\\edge\\application\\msedge.exe",
+        "{sysdrive}\\{program files|program files (x86)}\\bravesoftware\\brave-browser\\application\\brave.exe",
+        "{sysdrive}\\{program files|program files (x86)}\\mozilla firefox\\firefox.exe"
+      ],
+      "enumeration_callers": [
+        "net.exe",
+        "net1.exe",
+        "whoami.exe",
+        "powershell.exe",
+        "pwsh.exe"
+      ]
     },
     {
       "id": "account_management",
@@ -857,7 +891,7 @@
       "matrix_row": 34,
       "behavior_class": "system_app",
       "activity": "windows_update",
-      "title": "Windows updated itself",
+      "title": "Windows Update installed updates",
       "extractor": "windows_update",
       "severity": "routine",
       "color_token": "class_system",
@@ -1743,6 +1777,318 @@
         }
       },
       "matrix_row": 55
+    },
+    {
+      "id": "browser_bookmark_added",
+      "behavior_class": "user",
+      "activity": "bookmark",
+      "title": "Bookmarked a page",
+      "extractor": "browser_bookmarks",
+      "severity": "routine",
+      "color_token": "class_user",
+      "requires": {
+        "any_tables": {
+          "browser": [
+            "browser_bookmarks",
+            "browser_gecko_bookmarks"
+          ]
+        }
+      },
+      "how": "The browser's bookmarks: when each page was saved, per user, browser and day. Firefox's own shipped bookmarks are left out."
+    },
+    {
+      "id": "file_dialog_program",
+      "behavior_class": "user",
+      "activity": "file_access",
+      "title": "Program that showed an Open/Save window",
+      "extractor": "file_dialog_program",
+      "severity": "routine",
+      "color_token": "class_files",
+      "requires": {
+        "tables": {
+          "registry": [
+            "cid_size_mru"
+          ]
+        }
+      },
+      "how": "Explorer's CIDSizeMRU list in the user's own hive: the programs whose Open/Save window the account used, most recent first. Only the most recent one has a time, the key's write time."
+    },
+    {
+      "id": "usb_storage_connection",
+      "behavior_class": "user",
+      "activity": "usb_connected",
+      "title": "Storage drive connected (Partition log)",
+      "extractor": "usb_storage_connection",
+      "severity": "notable",
+      "color_token": "class_user",
+      "requires": {
+        "tables": {
+          "logs": [
+            "partition_diagnostic"
+          ]
+        }
+      },
+      "how": "Windows' Partition/Diagnostic log (event 1006): every time a USB drive or memory card was connected, with its maker, model and size, and when it was removed. The log names no account."
+    },
+    {
+      "id": "windows_maintained_file",
+      "behavior_class": "system",
+      "activity": "system_upkeep",
+      "title": "Windows updated one of its system files",
+      "extractor": "usn_file_activity",
+      "severity": "routine",
+      "color_token": "class_system",
+      "requires": {
+        "tables": {
+          "usn": [
+            "journal_events"
+          ]
+        }
+      },
+      "how": "File-journal records for the system files Windows writes (a list of folders and name patterns): an account's registry hive and its logs, Explorer's caches, the jump-list store, and the logs, traces, prefetch, registry hives, caches and update stores under the Windows folder, Defender's folder, System Volume Information and $Extend - each folder by its own file types, never the whole folder, so an executable or script created there stays a file event. One card per burst, never counted as a person's file event; the account whose profile holds the file is named in the card."
+    },
+    {
+      "id": "browser_typed_address",
+      "behavior_class": "user",
+      "activity": "typed_address",
+      "title": "Typed into the browser's address bar",
+      "extractor": "data_rule",
+      "severity": "routine",
+      "color_token": "class_user",
+      "requires": {
+        "tables": {
+          "browser": [
+            "browser_network_predictor"
+          ]
+        }
+      },
+      "how": "Chromium's Network Action Predictor keeps the text typed into the address bar and how often it led to a page (hit) or not (miss) - kept even when Enter was never pressed. One card per person and browser, listing what was typed. It records no time.",
+      "degrade_note": "Timeless: the predictor keeps no time for what was typed.",
+      "data": {
+        "db": "browser",
+        "table": "browser_network_predictor",
+        "present": [
+          "user_text"
+        ],
+        "actor": {
+          "sid": "sid",
+          "name": "user_name"
+        },
+        "app": "browser",
+        "group_by": [
+          "sid",
+          "user_name",
+          "browser"
+        ],
+        "list": {
+          "column": "user_text",
+          "max": 10
+        },
+        "description": "{actor} typed {count} entries into {browser}'s address bar ({list})",
+        "details": {
+          "browser": "browser",
+          "profile": "profile"
+        }
+      }
+    },
+    {
+      "id": "browser_top_sites",
+      "behavior_class": "user",
+      "activity": "top_sites",
+      "title": "The browser's most-visited sites",
+      "extractor": "data_rule",
+      "severity": "routine",
+      "color_token": "class_user",
+      "requires": {
+        "tables": {
+          "browser": [
+            "browser_top_sites"
+          ]
+        }
+      },
+      "how": "Chromium's Top Sites: the tiles the new-tab page shows, in the browser's own rank - the sites this profile visited most. One card per person and browser.",
+      "degrade_note": "Timeless: Top Sites keeps a rank, not a time.",
+      "data": {
+        "db": "browser",
+        "table": "browser_top_sites",
+        "present": [
+          "url"
+        ],
+        "actor": {
+          "sid": "sid",
+          "name": "user_name"
+        },
+        "app": "browser",
+        "group_by": [
+          "sid",
+          "user_name",
+          "browser"
+        ],
+        "order_by": "url_rank",
+        "list": {
+          "column": "url",
+          "host": true,
+          "max": 10
+        },
+        "description": "{browser}'s most-visited sites for {actor}, in its own order: {list}",
+        "details": {
+          "browser": "browser",
+          "profile": "profile"
+        }
+      }
+    },
+    {
+      "id": "browser_reading_list",
+      "behavior_class": "user",
+      "activity": "reading_list",
+      "title": "Saved a page to the reading list",
+      "extractor": "data_rule",
+      "severity": "routine",
+      "color_token": "class_user",
+      "requires": {
+        "tables": {
+          "browser": [
+            "browser_reading_list"
+          ]
+        }
+      },
+      "how": "The browser's reading list: pages saved to read later, when each was added and whether it was read. One card per person, browser and day.",
+      "data": {
+        "db": "browser",
+        "table": "browser_reading_list",
+        "present": [
+          "url",
+          "date_added"
+        ],
+        "time": "date_added",
+        "actor": {
+          "sid": "sid",
+          "name": "user_name"
+        },
+        "app": "browser",
+        "group_by": [
+          "sid",
+          "user_name",
+          "browser",
+          "day"
+        ],
+        "list": {
+          "column": "url",
+          "host": true,
+          "max": 10
+        },
+        "description": "{actor} saved {count} pages to {browser}'s reading list ({list})",
+        "caveat": "The browser may sync this list from the person's other devices, so an entry can have been made on another computer signed in to the same account.",
+        "details": {
+          "browser": "browser",
+          "read_status": "read_status",
+          "last_opened": "date_last_opened"
+        }
+      }
+    },
+    {
+      "id": "app_capability_use",
+      "behavior_class": "user",
+      "activity": "capability_use",
+      "title": "A program used the camera, microphone or location",
+      "extractor": "data_rule",
+      "severity": "routine",
+      "color_token": "class_user",
+      "requires": {
+        "tables": {
+          "registry": [
+            "app_permissions"
+          ]
+        }
+      },
+      "how": "Windows' CapabilityAccessManager ConsentStore records, per program, when it last started and stopped using the camera, the microphone or the location - in each user's own hive (named) and the machine's (no person). Only the last use is kept, so an earlier use leaves no trace here.",
+      "data": {
+        "db": "registry",
+        "table": "app_permissions",
+        "where": {
+          "capability": [
+            "webcam",
+            "microphone",
+            "location"
+          ]
+        },
+        "present": [
+          "last_used_start"
+        ],
+        "time": "last_used_start",
+        "time_end": "last_used_stop",
+        "actor": {
+          "name": "user_name"
+        },
+        "app": "app",
+        "words": {
+          "capability": {
+            "webcam": "camera",
+            "microphone": "microphone",
+            "location": "location"
+          }
+        },
+        "description": "{app} used the {capability} for {actor} (last use, until {last})",
+        "description_machine": "{app} used the {capability} (the machine's record, no person named; last use, until {last})",
+        "caveat": "Windows keeps only each program's last use, so earlier uses leave no trace here.",
+        "details": {
+          "capability": "capability",
+          "program": "app",
+          "permission": "permission",
+          "user": "user_name"
+        }
+      }
+    },
+    {
+      "id": "program_first_seen",
+      "behavior_class": "signal",
+      "activity": "program_first_seen",
+      "title": "Program first seen on this machine",
+      "extractor": "first_seen_signals",
+      "severity": "notable",
+      "color_token": "class_signal",
+      "requires": {
+        "any_tables": {
+          "prefetch": [
+            "prefetch_data"
+          ],
+          "srum": [
+            "srum_application_usage"
+          ],
+          "registry": [
+            "UserAssist",
+            "CompatibilityAssistant"
+          ],
+          "amcache": [
+            "InventoryApplicationFile"
+          ],
+          "shimcache": [
+            "shimcache_entries"
+          ]
+        }
+      },
+      "how": "A signal row, not a verdict: a program a run or presence record names (Prefetch, SRUM's app usage, UserAssist, AmCache, the Compatibility Assistant, ShimCache), with its age on this machine - the hours from its birth to the newest trusted record in the case. Only times that mean a birth count, the earliest winning: the file's MFT $FN creation (a $SI before it is a timestomp sign) and its USN create record; the Prefetch file's creation and its earliest kept run, only when its run count is no more than the runs it kept; its first SRUM hour, unless that falls in the SRUM window's first 48 hours. Older evidence limits a birth: a run count above the kept runs (older than the oldest kept run), a first SRUM hour in the window's first 48 hours, and the AmCache and Compatibility Assistant times each prove the program was there then, so a birth after any of them is thrown out (an in-place update is not new). A program so limited, its new file recent, gets one routine row of kind 'replaced' naming both times, with no age, which no Wing raises. ShimCache's time is the file's own modification time and UserAssist's lives in the user's own key: neither limits anything (UserAssist still names who started a program). Times after the case was parsed are not the machine's, and a newest time standing more than 7 days after the next one is not the image's own time: both are named in this note. Nothing is new until the case holds 14 days of birth evidence; a program born more than 30 days before is no longer new and gets no row. The Behaviour Wing 'New Program in a Folder Anyone Can Write (Signal)' grades the rows."
+    },
+    {
+      "id": "persistence_first_seen",
+      "behavior_class": "signal",
+      "activity": "persistence_first_seen",
+      "title": "Auto-start first seen on this machine",
+      "extractor": "first_seen_signals",
+      "severity": "notable",
+      "color_token": "class_signal",
+      "requires": {
+        "any_tables": {
+          "logs": [
+            "SystemLogs"
+          ],
+          "registry": [
+            "ScheduledTasks",
+            "AutoStartPrograms"
+          ]
+        }
+      },
+      "how": "A signal row, not a verdict: a program set to start (a service, a scheduled task, a Run value), as old as its program on this machine - the earliest birth of the program's own file (its MFT record, Prefetch, SRUM, as for program_first_seen) or of its registration (the service install, System 7045, or the scheduled task's registration), limited by the same older evidence. A Run value's write, from the transaction log or its key's last write, is never a birth: an old program behind a rewritten Run value is not new. Nothing is new until the case holds 14 days of birth evidence; an auto-start older than 30 days is no longer new and gets no row."
     }
   ],
   "requires_collection": [

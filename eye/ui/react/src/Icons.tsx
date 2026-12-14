@@ -6,8 +6,8 @@
 
 import React from 'react';
 /*
- * The Wing and the Feather exactly as the User Guide draws them (Ghassan,
- * 2026-10-30): the indigo layered wing and the cyan quill, Crow-Eye's
+ * The Wing and the Feather exactly as the User Guide draws them: the
+ * indigo layered wing and the cyan quill, Crow-Eye's
  * correlation_engine/gui/icons/wing.png / feather.png (128 px) and their @2x
  * (256 px), byte for byte (redrawn 2026-10-30; the SVG masters are in
  * correlation_engine/gui/icons/brand/). Vite inlines them into the

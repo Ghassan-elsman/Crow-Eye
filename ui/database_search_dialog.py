@@ -777,7 +777,10 @@ class DatabaseSearchDialog(QtWidgets.QDialog):
         self.debounce_timer.setSingleShot(True)
         self.debounce_timer.setInterval(300)  # 300ms debounce
         self.debounce_timer.timeout.connect(self._perform_search)
-        
+        # no Qt parent: stopped before Python shuts down (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        stop_on_quit(self.debounce_timer)
+
         # Settings for persistence
         self.settings = QtCore.QSettings("CrowEye", "DatabaseSearch")
         

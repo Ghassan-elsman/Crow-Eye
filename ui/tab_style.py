@@ -20,7 +20,7 @@ try:
 except Exception:                                         # pragma: no cover
     _theme = None
 
-# Ghassan, 2026-10-31: "get back the old tabs button style". The tabs keep setupUi's own
+# The old tabs button style is back. The tabs keep setupUi's own
 # UNIFIED_TAB_STYLE; only the label fix stays (names never elided, a full bar scrolls). Set
 # False to bring the folder / pill look below back.
 OLD_LOOK = True

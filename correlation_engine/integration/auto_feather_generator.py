@@ -212,7 +212,8 @@ class AutoFeatherGenerator:
     
     def generate_all_feathers(self, progress_callback=None, should_cancel=None,
                               idle_callback=None, max_workers=None, started_callback=None,
-                              only=None, register=True, uba_progress=None) -> Dict[str, Any]:
+                              only=None, register=True, uba_progress=None,
+                              copy_progress=None) -> Dict[str, Any]:
         """
         Generate all Feathers from parser output, several at once.
 
@@ -232,7 +233,9 @@ class AutoFeatherGenerator:
         those feather names. `register=False` leaves the registry to the caller - a worker
         thread hands 'registrations' back to the GUI thread, since ConfigurationManager is a
         QObject. `uba_progress(percent, label)` reports the user behaviour analysis that the
-        Behaviour feather runs first.
+        Behaviour feather runs first. `copy_progress(name, done, total)`, from the pool
+        threads, reports a feather's copy while it runs: rows n of N, or (total 0) the
+        milliseconds it has run (_copy_rows, D152-CEBAR3).
 
         Returns:
             {'successful', 'failed', 'total', 'success_count', 'failure_count', 'cancelled',
@@ -246,6 +249,7 @@ class AutoFeatherGenerator:
             wanted = set(only)
             mappings = [m for m in mappings if m['name'] in wanted]
         self._uba_progress = uba_progress
+        self._copy_progress = copy_progress
         total_mappings = len(mappings)
         import time as _time
         seconds: Dict[str, float] = {}
@@ -368,6 +372,225 @@ class AutoFeatherGenerator:
                            cancelled=bool(cancelled), output=str(self.feather_output_dir))
         except Exception as e:
             logger.debug("[Feather] custody entry not written: %s", e)
+
+    # The rows a feather copies are reported as n of N (D152-CEBAR3): the
+    # AIAgentSteps feather sat at "building" for over a minute with the bar
+    # still. The copy is always the one INSERT ... SELECT it used to be (its
+    # rows and their order unchanged):
+    # - when the query plan stays exactly as it was, the first column becomes
+    #   coalesce(CASE WHEN <a hash of the rowid> < 2^32 / COPY_SAMPLE_ROWS
+    #   THEN crow_eye_copied_row() END, <first column>): a function with no
+    #   argument, returning NULL, called for one row in COPY_SAMPLE_ROWS. The
+    #   rows are picked by a multiplicative (Fibonacci) hash of the rowid, not
+    #   rowid % COPY_SAMPLE_ROWS: data that repeats with the rowid (a kind
+    #   every 8 rows, filtered out) left a plain modulo with no row to count
+    #   and the bar still (the re-review's low note). It
+    #   is the __next__ of an itertools.repeat(None) - C code - so no value
+    #   passes through Python (a text column that is not valid UTF-8 copies
+    #   as before); a Python call on every row cost the
+    #   copy 15-20%. A SQLite progress handler reads the count every
+    #   _PROGRESS_OPS steps and says n of N every COPY_HEARTBEAT_S, n being
+    #   the samples less one x COPY_SAMPLE_ROWS (at most N; an estimate); the last report is
+    #   the rows the copy inserted. N is an estimate, never a count of the
+    #   source when one is at hand: for a filtered copy the last build's
+    #   row_count (the feather it replaces, same table and filter), else
+    #   the table's statistics (sqlite_stat1), and its count(*) only when
+    #   neither is there - the count cost AIAgentSteps 10-14% of its copy
+    #   under load (the re-review); for a copy of the whole table its
+    #   statistics or its rowid span.
+    # - else it says how long it has run every COPY_HEARTBEAT_S (the
+    #   progress handler alone).
+    COPY_HEARTBEAT_S = 0.25
+    COPY_SAMPLE_ROWS = 1024
+    # Knuth's multiplicative hash: the rowid's low 27 bits times this, the low
+    # 32 bits of the product (never past SQLite's 64-bit integers)
+    _SAMPLE_HASH = 2654435761
+    _SAMPLE_ROWID_MASK = (1 << 27) - 1
+    _PROGRESS_OPS = 20000
+    _COUNT_FUNCTION = "crow_eye_copied_row"
+    _COUNT_START = 1 << 62
+
+    def _copy_rows(self, conn, name, table, insert_head, select_list, row_filter=None, rows_hint=None):
+        """INSERT the source's rows (src."table", attached) into the feather,
+        telling copy_progress(name, done, total) how far it is: rows n of N,
+        else total 0 and done = milliseconds so far. `select_list` is the
+        SELECT's expressions, in the INSERT's column order."""
+        select_cols = ', '.join(select_list)
+        source = f'src."{table}"'
+        where = f" WHERE {row_filter}" if row_filter else ""
+        report = getattr(self, '_copy_progress', None)
+        if report is None:
+            conn.execute(f'{insert_head} SELECT {select_cols} FROM {source}{where}')
+            return
+
+        import itertools as _it
+        import time as _t
+
+        def say(done, total):
+            try:
+                report(name, int(done), int(total))
+            except Exception:
+                pass
+
+        rowid = self._rowid_name(conn, table)
+        counted_cols = self._counted_columns(conn, select_list, source, where, rowid)
+        total = None
+        if counted_cols is not None:
+            if row_filter:
+                total = rows_hint if rows_hint else self._stat_rows(conn, table)
+            else:
+                total = self._rows_estimate(conn, source, rowid)
+            if not total:
+                total = self._rows_of(conn, source, where)
+        t0 = _t.monotonic()
+        last = [t0]
+        if counted_cols is None or not total:
+            def heartbeat():
+                now = _t.monotonic()
+                if now - last[0] >= self.COPY_HEARTBEAT_S:
+                    last[0] = now
+                    say((now - t0) * 1000, 0)
+                return 0                           # never interrupts the copy
+
+            say(0, 0)
+            conn.set_progress_handler(heartbeat, self._PROGRESS_OPS)
+            try:
+                conn.execute(f'{insert_head} SELECT {select_cols} FROM {source}{where}')
+            finally:
+                conn.set_progress_handler(None, 0)
+            say((_t.monotonic() - t0) * 1000, 0)
+            return
+
+        samples = _it.repeat(None, self._COUNT_START)
+
+        def heartbeat():
+            now = _t.monotonic()
+            if now - last[0] >= self.COPY_HEARTBEAT_S:
+                last[0] = now
+                # an estimate, one sample short so it rarely runs ahead; at
+                # most N, and the last report is the rows copied (n of n)
+                sampled = self._COUNT_START - samples.__length_hint__()
+                say(min(max(sampled - 1, 0) * self.COPY_SAMPLE_ROWS, total), total)
+            return 0                               # never interrupts the copy
+
+        say(0, total)
+        before = conn.total_changes
+        conn.create_function(self._COUNT_FUNCTION, 0, samples.__next__)
+        conn.set_progress_handler(heartbeat, self._PROGRESS_OPS)
+        try:
+            conn.execute(f'{insert_head} SELECT {counted_cols} FROM {source}{where}')
+        finally:
+            conn.set_progress_handler(None, 0)
+            conn.create_function(self._COUNT_FUNCTION, 0, None)
+        copied = conn.total_changes - before
+        say(copied, copied)
+
+    @staticmethod
+    def _plan_steps(conn, select_sql):
+        """The steps of a SELECT's query plan (their ids are bytecode
+        addresses, which an added function call moves); None when it
+        cannot be planned."""
+        try:
+            return [str(row[-1]).strip() for row in conn.execute(f'EXPLAIN QUERY PLAN {select_sql}')]
+        except sqlite3.Error:
+            return None
+
+    @staticmethod
+    def _rowid_name(conn, table):
+        """The name the source table's rowid answers to: rowid, _rowid_ or
+        oid, the first that is no column of the table; None when all are."""
+        try:
+            columns = {str(r[1]).lower() for r in conn.execute(f'PRAGMA src.table_info("{table}")')}
+        except sqlite3.Error:
+            return None
+        for alias in ("rowid", "_rowid_", "oid"):
+            if alias not in columns:
+                return alias
+        return None
+
+    @staticmethod
+    def _rows_of(conn, source, where):
+        """The rows the copy reads (count(*)); None when unknown."""
+        try:
+            return int(conn.execute(f'SELECT count(*) FROM {source}{where}').fetchone()[0] or 0)
+        except (sqlite3.Error, TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _stat_rows(conn, table):
+        """The source table's rows by its ANALYZE statistics; None when it
+        has none."""
+        try:
+            for (stat,) in conn.execute('SELECT stat FROM src.sqlite_stat1 WHERE tbl = ?', (table,)):
+                first = str(stat or '').split(' ')[0]
+                if first.isdigit() and int(first) > 0:
+                    return int(first)
+        except sqlite3.Error:
+            pass
+        return None
+
+    @staticmethod
+    def _last_row_count(feather_path, table, row_filter):
+        """The rows the feather this build replaces holds, when it copied
+        the same table with the same filter; None otherwise."""
+        try:
+            if not Path(feather_path).is_file():
+                return None
+            con = sqlite3.connect(_sqlite_uri(feather_path, 'ro'), uri=True)
+            try:
+                meta = dict(con.execute('SELECT key, value FROM feather_metadata').fetchall())
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError, ValueError):
+            return None
+        if meta.get('source_table') != table or (meta.get('filter') or '') != (row_filter or ''):
+            return None
+        try:
+            rows = int(meta.get('row_count') or 0)
+        except (TypeError, ValueError):
+            return None
+        return rows if rows > 0 else None
+
+    @classmethod
+    def _rows_estimate(cls, conn, source, rowid):
+        """The source table's rows without reading them: its ANALYZE
+        statistics, else its rowid span; None when neither is there."""
+        table = source.split('.', 1)[1].strip('"')
+        stat = cls._stat_rows(conn, table)
+        if stat:
+            return stat
+        if rowid is None:
+            return None
+        try:
+            # two statements: min() and max() in one SELECT is a full scan,
+            # each alone is one b-tree descent
+            lo = conn.execute(f'SELECT min({rowid}) FROM {source}').fetchone()[0]
+            hi = conn.execute(f'SELECT max({rowid}) FROM {source}').fetchone()[0]
+            if lo is None or hi is None:
+                return 0
+            return int(hi) - int(lo) + 1
+        except (sqlite3.Error, TypeError, ValueError):
+            return None
+
+    def _counted_columns(self, conn, select_list, source, where, rowid):
+        """The SELECT's columns with the sampled row counter before the first
+        one, when that leaves the query plan exactly as it was; None
+        otherwise (or when the table has no rowid to sample by)."""
+        if not select_list or rowid is None:
+            return None
+        plan = self._plan_steps(conn, f'SELECT {", ".join(select_list)} FROM {source}{where}')
+        if plan is None:
+            return None
+        below = (1 << 32) // max(1, int(self.COPY_SAMPLE_ROWS))
+        counter = (f'CASE WHEN ((({source}.{rowid} & {self._SAMPLE_ROWID_MASK}) * {self._SAMPLE_HASH})'
+                   f' & 4294967295) < {below} THEN {self._COUNT_FUNCTION}() END')
+        counted_cols = ', '.join([f'coalesce({counter}, {select_list[0]})'] + list(select_list[1:]))
+        conn.create_function(self._COUNT_FUNCTION, 0, lambda: None)
+        try:
+            counted = self._plan_steps(conn, f'SELECT {counted_cols} FROM {source}{where}')
+        finally:
+            conn.create_function(self._COUNT_FUNCTION, 0, None)
+        return counted_cols if counted == plan else None
 
     def _ensure_uba_store(self):
         """Build or refresh the case's stored UBA analysis (reused while fresh).
@@ -534,17 +757,27 @@ class AutoFeatherGenerator:
                 # and its rows never become Python objects.
                 feather_conn.execute("ATTACH DATABASE ? AS src",
                                      (_sqlite_uri(source_db_path, 'ro'),))
+                copy_failed = True
                 try:
-                    select_cols = ', '.join(derived_sql[n] if n in derived_sql else f'"{n}"'
-                                            for n in column_names)
+                    select_list = [derived_sql[n] if n in derived_sql else f'"{n}"'
+                                   for n in column_names]
                     insert_cols = ', '.join(f'"{n}"' for n in target_column_names)
-                    query = f'INSERT INTO main."{table}" ({insert_cols}) SELECT {select_cols} FROM src."{table}"'
-                    if mapping.get('filter'):
-                        query += f" WHERE {mapping['filter']}"
-                    feather_conn.execute(query)
+                    rows_hint = (self._last_row_count(feather_path, table, mapping.get('filter'))
+                                 if mapping.get('filter') and getattr(self, '_copy_progress', None) else None)
+                    self._copy_rows(feather_conn, mapping['name'], table,
+                                    f'INSERT INTO main."{table}" ({insert_cols})', select_list,
+                                    mapping.get('filter'), rows_hint=rows_hint)
                     feather_conn.commit()
+                    copy_failed = False
                 finally:
-                    feather_conn.execute("DETACH DATABASE src")
+                    # A DETACH that fails after a failed copy (the statement
+                    # still holds the source) must not hide why the copy failed
+                    try:
+                        feather_conn.execute("DETACH DATABASE src")
+                    except sqlite3.Error as e:
+                        if not copy_failed:
+                            raise
+                        logger.debug("[Feather] source not detached after a failed copy: %s", e)
                 row_count = feather_conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
 
             feather_id = mapping['name'].replace('_CrowEyeFeather', '').lower()

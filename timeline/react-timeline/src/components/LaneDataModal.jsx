@@ -1,6 +1,7 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { formatTime, getPrimaryTimestamp, getForensicName, getForensicTimestamps, aiStepSubject } from '../utils/formatters';
 import { heuristicFlatten } from '../utils/dataUtils';
+import { rowKeyOf, laneRegistryTables } from '../utils/laneSources';
 import { windowRange, ROW_H } from '../utils/windowing';
 
 function LaneDataModal({ laneKey, laneTitle, data, timeRange, initialSearch, onClose, callBridge, onShowInTimeline }) {
@@ -88,8 +89,12 @@ function LaneDataModal({ laneKey, laneTitle, data, timeRange, initialSearch, onC
         { items: (data.amcache || data.amcache_applications)?.application_files, label: 'AmCache File' },
         { items: (data.amcache || data.amcache_applications)?.applications, label: 'AmCache App' },
         { items: (data.amcache || data.amcache_applications)?.drivers, label: 'AmCache Driver' },
-        // Registry level sources
-        ...Object.keys(registry).map(table => {
+        // The live process snapshot, as the lane draws it.
+        { items: data.processes, label: 'Process started', type: 'processes' },
+        { items: data.process_connections, label: 'Connection opened', type: 'process_connections' },
+        // Registry level sources: the tables the lane draws (laneRegistryTables),
+        // so a BAM row is not listed twice, as "BAM" and again as "Reg: Bam".
+        ...laneRegistryTables(data).map(table => {
           const typeLabel = table.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
           return { items: registry[table], label: (table === 'usb_devices') ? 'USB Connection' : `Reg: ${typeLabel}` };
         })
@@ -103,7 +108,8 @@ function LaneDataModal({ laneKey, laneTitle, data, timeRange, initialSearch, onC
           const times = getForensicTimestamps(p);
           times.forEach(tsInfo => {
             if (inBounds(tsInfo.time)) {
-              const sig = `${src.label}-${tsInfo.time}-${tsInfo.field}-${getForensicName(p)}`.toLowerCase();
+              // Each live process and connection is its own row, as in the lane.
+              const sig = `${src.label}-${tsInfo.time}-${tsInfo.field}-${getForensicName(p)}${rowKeyOf(src.type, p)}`.toLowerCase();
               if (processedSignatures.has(sig)) return;
               processedSignatures.add(sig);
 
@@ -120,7 +126,7 @@ function LaneDataModal({ laneKey, laneTitle, data, timeRange, initialSearch, onC
 
       // 3. Salvaged Items
       Object.keys(data).forEach(key => {
-        if (!['sessions', 'srum_app', 'srum_net', 'mft_usn', 'prefetch', 'bam', 'dam', 'lnk', 'shimcache', 'recyclebin', 'amcache', 'registry', 'browser', 'ai_agents', 'ai_links', 'aggregated'].includes(key)) {
+        if (!['sessions', 'srum_app', 'srum_net', 'mft_usn', 'prefetch', 'bam', 'dam', 'lnk', 'shimcache', 'recyclebin', 'amcache', 'registry', 'browser', 'ai_agents', 'ai_links', 'aggregated', 'processes', 'process_connections'].includes(key)) {
           const salvaged = expandArtifacts(data[key], `Salvaged: ${key}`);
           if (salvaged.length > 0) allItems = [...allItems, ...salvaged];
         }

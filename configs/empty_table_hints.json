@@ -19,7 +19,7 @@
   "tables": {
     "BAM": "BAM (Background Activity Moderator) exists on Windows 10 1709 and later; earlier builds and Windows Server Core may have no entries.",
     "DAM": "DAM (Desktop Activity Moderator) entries are only written on connected-standby / modern-standby capable devices. Empty on most desktops.",
-    "RecentDocs": "RecentDocs is empty when the user never opened documents through Explorer, or when 'Show recently opened items' is disabled by policy or setting.",
+    "RecentDocs": "RecentDocs is empty when the user never opened documents through Explorer, or when 'Show recently opened items' is off: System Configuration's Start_TrackDocs reads disabled, and Windows then empties RecentDocs and the Recent folder (policy NoRecentDocsHistory does the same).",
     "OpenSaveMRU": "Populated only when a user picked files in a common Open/Save dialog.",
     "LastSaveMRU": "Populated only when a user picked a location in a common Open/Save dialog.",
     "TypedPaths": "Populated only when a user typed a path into the Explorer address bar.",
@@ -79,6 +79,7 @@
     "Custom_JumpLists": "Custom Jump Lists are written only by applications that pin or publish tasks/destinations.",
     "deleted_entries": "Empty when the journal recorded no deletions in its retained window.",
     "ntfs_integrity_findings": "Empty when the NTFS integrity checks found nothing on the volumes parsed, or when they are turned off in Settings -> Parsing; the case's custody ledger records which checks were off at each parse.",
+    "ntfs_secure_owners": "Empty for an offline $MFT with no $Secure_$SDS beside it (Crow-Claw collects one with every $MFT since 0.15.2; a KAPE $Secure_$SDS is read too), when the $SDS beside it is not that volume's (its size or its security ids do not match the $MFT - the parse log says which), or for a case parsed before file owners were read. Each file record still keeps its security_id in mft_standard_info.",
     "browser_credentials": "Empty when the user never saved passwords in the browser.",
     "browser_payments": "Empty when the user never saved payment methods in the browser.",
     "browser_addresses": "Empty when the user never saved addresses in the browser.",

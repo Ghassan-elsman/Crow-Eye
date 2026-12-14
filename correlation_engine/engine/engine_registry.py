@@ -326,8 +326,8 @@ def for_other_engine(wing, engine_type) -> bool:
     """True when ``wing`` is simply another engine's Wing - normal, not a problem.
 
     A pipeline holds Time, Identity and Behaviour Wings together and each engine runs its
-    own; "24 Wings won't run with the Identity engine" read as a warning (Ghassan,
-    2026-11-01). A Wing with no category, or a Time Wing carrying Identity-only rules, is
+    own; "24 Wings won't run with the Identity engine" read as a warning,
+    and it is not one. A Wing with no category, or a Time Wing carrying Identity-only rules, is
     a real problem and stays one."""
     category = wing_category_of(wing)
     return category is not None and category != get_spec(engine_type).wing_category

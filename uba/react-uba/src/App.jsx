@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBridge } from './hooks/useBridge.js'
 import EmptyState from './components/EmptyState.jsx'
 import AnalysisProgress from './components/AnalysisProgress.jsx'
@@ -10,16 +10,25 @@ import SignInsView from './components/SignInsView.jsx'
 import CoveragePanel from './components/CoveragePanel.jsx'
 import RulesView from './components/RulesView.jsx'
 import EvidenceModal from './components/EvidenceModal.jsx'
-import WhoDroveView from './components/WhoDroveView.jsx'
+import { AgentActivityView, TimeInFrontView } from './components/AgentActivity.jsx'
+import { TimeContext } from './timeContext.js'
+import { EditionContext, START_EDITION, editionOf } from './edition.js'
+import { DEFAULT_PREF, normalisePref } from './timepref.js'
+import { EMPTY_FILTERS, openDriversFilters } from './filters.js'
+import { OPENING_MAX_MS, gateHeld, newestOnly, readNewest } from './opening.js'
 
-// actor_sids: the person key (one SID matches every name that person had).
-// Set by an initial filter from another window, or by picking a user chip.
-const EMPTY_FILTERS = {
-  actors: [], actor_sids: [], apps: [], rules: [], classes: [], severities: [],
-  activities: [], confidences: [], search: '', start: '', end: '',
-  drivers: [], app_states: [],
-  include_session_user: false, order: 'desc',
+// Views of the full edition live in ./components/private/ and are found at
+// build time where the folder is present; the desktop's copy builds without
+// them (edition.js). Each names the view id it opens under (VIEW_ID).
+const EDITION_VIEWS = import.meta.glob('./components/private/*.jsx', { eager: true })
+const editionView = (id) => {
+  const mod = Object.values(EDITION_VIEWS).find((m) => m && m.VIEW_ID === id)
+  return (mod && mod.default) || null
 }
+const DriversView = editionView('drivers')
+
+// The filter state lives in ./filters.js (EMPTY_FILTERS, the tiles, the Who
+// drove it opener, the filter bar's chips and Reset all), one place for it.
 
 // An initial filter from the bridge (getInitialFilter / initialFilterChanged:
 // the Behaviour Results view's "Open in User Behavior") as a filter state.
@@ -35,6 +44,11 @@ function filtersFromInitial(f) {
     order: 'asc',
   }
 }
+
+// The opening screen's words while the first view is drawn under it: the
+// analysis screen itself, full, so nothing moves between the two.
+const OPENING = { percent: 100, label: 'Opening the newest day…' }
+// A view that never says it is ready is shown anyway after this long.
 
 export default function App() {
   const { bridge, callBridge, callAsync, isLoading, isDev } = useBridge()
@@ -53,12 +67,27 @@ export default function App() {
   const [view, setView] = useState('storyline')
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [modalEventId, setModalEventId] = useState(null)
-  // Rows of one source table, opened from the Who drove it tab (a mark, a program).
+  // Rows of one source table, opened from the full edition's drivers tab (a mark, a program).
   const [modalRows, setModalRows] = useState(null)
   const [driversDay, setDriversDay] = useState('')
   // Bumped when the Behaviour Rule Creator saves or deletes a rule, so the
   // Rules view reads the list again.
   const [rulesVersion, setRulesVersion] = useState(0)
+  // The time preference (display only; stored and sent times stay UTC) and
+  // the evidence machine's zone, for every time on screen (timeContext.js).
+  const [timePref, setTimePrefState] = useState(DEFAULT_PREF)
+  const [machineTz, setMachineTz] = useState(null)
+  // Which edition this is (getEdition, edition.js): full until the bridge
+  // says slim
+  const [edition, setEdition] = useState(START_EDITION)
+  // The window opens straight into its first view (round D152-UBA6B): the
+  // saved time preference and the case's zone are read before any view is
+  // drawn, and the story stays under the opening screen until its Workday
+  // is in, so no half-built layout shows on the way (it flashed the tiles
+  // and the day strip, then the Workday pushed them down).
+  const [prefReady, setPrefReady] = useState(false)
+  const [opened, setOpened] = useState(false)
+  const markOpened = useCallback(() => setOpened(true), [])
   const started = useRef(false)
   const rerunRef = useRef(null)
   // Where the current filter came from ("Behaviour Results: ..."), shown in
@@ -99,6 +128,28 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge])
 
+  // The saved time preference and the case's own zone: settings, not results,
+  // so they are read before the analysis finishes.
+  useEffect(() => {
+    if (isLoading || isDev) return
+    callBridge('getTimePref').then((p) => { if (p) setTimePrefState(normalisePref(p)) }).catch(() => {})
+      .finally(() => setPrefReady(true))
+    if (bridge && bridge.getEdition) {
+      callBridge('getEdition', '{}').then((e) => setEdition(editionOf(e))).catch(() => {})
+    }
+    callAsync('getCaseTimeZone').then((tz) => {
+      setMachineTz(tz && typeof tz === 'object' ? tz : { known: false, reason: 'The case time zone could not be read.' })
+    }).catch(() => setMachineTz({ known: false, reason: 'The case time zone could not be read.' }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, isDev])
+  const setTimePref = useCallback((next) => {
+    const p = normalisePref(next)
+    setTimePrefState(p)
+    callBridge('setTimePref', JSON.stringify(p)).catch(() => {})
+  }, [callBridge])
+  const timeValue = useMemo(() => ({ pref: timePref, machine: machineTz, setPref: setTimePref }),
+    [timePref, machineTz, setTimePref])
+
   // Initial status
   useEffect(() => {
     if (isLoading) return
@@ -122,25 +173,47 @@ export default function App() {
   const refreshAfterAnalysis = useCallback(async () => {
     analysedRef.current = true
     setStatus((prev) => ({ ...(prev || {}), analysis_done: true, parsed_data_available: true }))
-    const [u, a, r, sess, cov] = await Promise.all([
+    const lists = Promise.all([
       callBridge('getUsers'), callBridge('getApps'), callBridge('getRules'),
       // getSessions reads the registry/logs - run it off the GUI thread.
       callAsync('getSessions'), callBridge('getCoverage')])
+    // Off Crow-Eye's GUI thread (uba_bridge ASYNC_SLOTS): 0.4-0.9 s on a real
+    // case, kept by the bridge for a reopen. Asked now, behind the GUI-thread
+    // reads above (the channel runs them in order), not after the lists come
+    // back: the Workday waits on it (round D152-UBA6B).
+    readSummary()
+    const [u, a, r, sess, cov] = await lists
     if (u) setUsers(u.users || [])
     if (a) setApps(a.apps || [])
     if (r && !r.pending) setRules(r.rules || [])
     if (sess && !sess.pending) setSessionsReport(sess)
     if (cov) setCoverage(cov)
-    // Off Crow-Eye's GUI thread (uba_bridge ASYNC_SLOTS): 0.4 s on a real case.
-    callAsync('getSummary', JSON.stringify(EMPTY_FILTERS)).then((s) => {
-      if (s && !s.pending) { setBaseSummary(s); setSummary(s) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callBridge, callAsync])
+
+  // The whole case's summary. No answer (the slot raised) lifts the opening
+  // screen at once and says so, with Retry: the Workday has no days to wait
+  // for (round D152-UBA6B).
+  // Only the newest read lands: a Retry overtaken by a new analysis (or by
+  // the read after it) is dropped, so its failure never lifts the opening
+  // screen of the reopen (round D152-UBA6C).
+  const [summaryFailed, setSummaryFailed] = useState(false)
+  const summaryReads = useRef(null)
+  if (!summaryReads.current) summaryReads.current = newestOnly()
+  const readSummary = useCallback(() => {
+    setSummaryFailed(false)
+    readNewest(summaryReads.current, () => callAsync('getSummary', JSON.stringify(EMPTY_FILTERS)), {
+      failed: () => { setSummaryFailed(true); setOpened(true) },
+      answer: (s) => { setBaseSummary(s); setSummary(s) },
+    }).then((state) => {
+      if (state === 'stale' || state === 'failed') return
       // A filter set before the analysis finished (an initial filter): its
       // own summary, after the whole-case one, so the tiles match the story.
       const f = filtersRef.current
       if (f !== EMPTY_FILTERS) refreshSummary(f)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callBridge, callAsync])
+  }, [callAsync])
 
   // The newest request wins: answers arrive off the GUI thread and out of
   // order when filters change quickly.
@@ -174,6 +247,15 @@ export default function App() {
   const applyInitialRef = useRef(applyInitial)
   applyInitialRef.current = applyInitial
 
+  // A view that never says it is ready (a read that failed without an
+  // answer) is shown anyway: the opening screen never stays for good.
+  const analysed = Boolean(status && status.analysis_done)
+  useEffect(() => {
+    if (!analysed || opened) return undefined
+    const t = setTimeout(() => setOpened(true), OPENING_MAX_MS)
+    return () => clearTimeout(t)
+  }, [analysed, opened])
+
   // From the Sign-ins view: narrow the story to one session's window and go
   // there, so "what happened while they were signed in" is one click.
   const focusWindow = useCallback((start, end) => {
@@ -188,21 +270,25 @@ export default function App() {
   // progress screen shows while it runs; analysisComplete brings the views back.
   const rerunAnalysis = useCallback(() => {
     setPhase({ percent: 0, label: 'Starting…' })
+    setOpened(false)
+    // a summary read still out belongs to the analysis being replaced
+    if (summaryReads.current) summaryReads.current.cancel()
+    setSummaryFailed(false)
     setStatus((prev) => ({ ...(prev || {}), analysis_done: false }))
     callBridge('rerunAnalysis')
   }, [callBridge])
   rerunRef.current = rerunAnalysis
 
-  // From the Who drove it tab: the Activity Story narrowed to what a tile,
+  // From the drivers tab: the Activity Story narrowed to what a tile,
   // a bar or a cell counted - the same filter its number came from.
   const openDrivers = useCallback((patch) => {
-    const next = { ...filters, drivers: [], app_states: [], ...patch, order: patch.start ? 'asc' : filters.order }
+    const next = openDriversFilters(filters, patch)
     setFilters(next)
     refreshSummary(next)
     setView('storyline')
   }, [filters, refreshSummary])
 
-  // From the day summary's "Who drove it" line: that day on the Who drove it tab.
+  // From the day summary's drivers line: that day on the drivers tab.
   const openDriversDay = useCallback((day) => {
     setDriversDay(day)
     setView('drivers')
@@ -224,29 +310,59 @@ export default function App() {
   if (!status.analysis_done) {
     return <AnalysisProgress phase={phase} />
   }
+  // The analysis is in; the time settings first (both answered while the
+  // stored analysis loads), then the view drawn under the opening screen
+  if (!isDev && !(prefReady && machineTz)) {
+    return <AnalysisProgress phase={OPENING} />
+  }
+  // only the story waits for its Workday; any other view is drawn as it comes
+  const gated = gateHeld({ opened, view })
 
   return (
-    <div className="uba-app">
+    <TimeContext.Provider value={timeValue}>
+    <EditionContext.Provider value={edition}>
+    {gated && (
+      <div className="opening-gate" data-ua="opening-gate"><AnalysisProgress phase={OPENING} /></div>
+    )}
+    <div className={'uba-app' + (gated ? ' is-opening' : '')} aria-hidden={gated || undefined}>
       <TopBar view={view} setView={setView} summary={summary} coverage={coverage}
         sessionsReport={sessionsReport} />
+      {edition.slim && edition.note && (
+        <p className="sentinel-note" data-sentinel-note="">{edition.note}</p>
+      )}
       {view !== 'coverage' && view !== 'signins' && view !== 'rules' && (
         <FilterBar filters={filters} onChange={onFiltersChange} users={users}
-          apps={apps} rules={rules} summary={summary} origin={origin}
+          apps={apps} rules={rules} summary={summary} caseSummary={baseSummary} origin={origin}
           onClearOrigin={() => onFiltersChange({ ...filters, actor_sids: [], actors: [], start: '', end: '' })} />
       )}
       <div className="body">
         <div className="main">
+          {summaryFailed && (
+            <p className="empty-hint load-failed" data-ua="summary-failed">
+              The case overview could not be read.
+              <button type="button" className="retry-btn" onClick={readSummary}>Retry</button>
+            </p>
+          )}
           {view === 'storyline' && (
             <StorylineView filters={filters} summary={summary} callBridge={callBridge} callAsync={callAsync}
               railSummary={baseSummary || summary}
+              opening={gated} onOpened={markOpened}
               sessions={sessionsReport ? sessionsReport.sessions : []}
               onFiltersChange={onFiltersChange}
               onOpenEvidence={setModalEventId}
               onOpenDrivers={openDrivers} onOpenDriversDay={openDriversDay} />
           )}
-          {view === 'drivers' && (
-            <WhoDroveView summary={summary} filters={filters} callBridge={callBridge} callAsync={callAsync}
+          {view === 'drivers' && DriversView && !edition.slim && (
+            <DriversView summary={summary} filters={filters} callBridge={callBridge} callAsync={callAsync}
               onOpenStory={openDrivers} onOpenRows={setModalRows} initialDay={driversDay} />
+          )}
+          {view === 'agents' && (
+            <AgentActivityView summary={baseSummary || summary} filters={filters} callAsync={callAsync}
+              onOpenRows={setModalRows} />
+          )}
+          {view === 'in_front' && (
+            <TimeInFrontView summary={baseSummary || summary} filters={filters} callAsync={callAsync}
+              onOpenRows={setModalRows} />
           )}
           {view === 'map' && (
             <ActivityMapView summary={summary} onCellSelect={(f) => onFiltersChange({ ...filters, ...f })} />
@@ -271,5 +387,7 @@ export default function App() {
           onClose={() => setModalEventId(null)} bridge={bridge} />
       )}
     </div>
+    </EditionContext.Provider>
+    </TimeContext.Provider>
   )
 }

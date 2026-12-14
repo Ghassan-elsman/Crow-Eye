@@ -342,10 +342,96 @@ def resolve_volume_label(mft_path, case_root=None, db_path=None):
     return resolve_volume(mft_path, case_root, db_path)[0]
 
 
-def sibling_mft(usn_path):
-    """The $MFT collected with this journal: the same name-conflict suffix
+_image_cache = {}
+_NOT_FROM_AN_IMAGE = object()
+
+
+def _image_entries(case_root):
+    """(record, copy key, image volume, source name) of every item an image
+    extraction recorded with the volume it read it from - closed records and
+    run journals, newest record first."""
+    logs = os.path.join(case_root, 'logs')
+    files = sorted(glob.glob(os.path.join(logs, 'custody_*.json')), reverse=True)
+    files += sorted(glob.glob(os.path.join(logs, 'custody_parts', '*', '*.jsonl')), reverse=True)
+    for path in files:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        ck = (path, st.st_mtime, st.st_size)
+        if ck not in _image_cache:
+            entries = []
+            try:
+                with open(path, 'rb') as fh:
+                    data = fh.read()
+                if b'image_volume' in data:
+                    if path.endswith('.jsonl'):
+                        items = []
+                        for line in data.splitlines():
+                            if b'image_volume' not in line:
+                                continue
+                            try:
+                                obj = json.loads(line.decode('utf-8'))
+                            except ValueError:
+                                continue
+                            if obj.get('section') == 'sources':
+                                items.append(obj.get('item') or {})
+                    else:
+                        items = json.loads(data.decode('utf-8')).get('sources') or []
+                    for s in items:
+                        if not isinstance(s, dict) or not s.get('image_volume'):
+                            continue
+                        copy = s.get('copy') or s.get('copy_path')
+                        if not copy:
+                            continue
+                        src = str(s.get('source') or '')
+                        if src.lower().startswith('image:'):
+                            src = src[6:]
+                        name = src.replace('\\', '/').rsplit('/', 1)[-1].lower()
+                        entries.append((_key(copy), s['image_volume'], name))
+            except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+                entries = []
+            _image_cache[ck] = entries
+        for copy, volume, name in _image_cache[ck]:
+            yield path, copy, volume, name
+
+
+def image_companion(path, names, case_root=None):
+    """For a file copied out of an image: the copy of the item named one of
+    `names` (the source's last component, e.g. '$mft', '$secure:$sds') that the
+    same extraction read from the SAME volume (partition) - so a journal or an
+    $SDS goes with its own partition's $MFT, whatever the copies are called.
+    None when that volume gave no such item; _NOT_FROM_AN_IMAGE when no image
+    extraction recorded this file (the caller pairs by name as before)."""
+    case_root = case_root or _find_case_root(path)
+    if not case_root:
+        return _NOT_FROM_AN_IMAGE
+    want = _key(path)
+    names = {n.lower() for n in names}
+    entries = list(_image_entries(case_root))
+    mine = next(((rec, vol) for rec, copy, vol, _n in entries if copy == want), None)
+    if mine is None:
+        return _NOT_FROM_AN_IMAGE
+    rec, vol = mine
+    for r, copy, v, name in entries:
+        if r == rec and v == vol and name in names and copy != want and os.path.isfile(copy):
+            return copy
+    return None
+
+
+def sibling_mft(usn_path, case_root=None):
+    """The $MFT collected with this journal. A journal copied out of an image
+    goes with the $MFT of its own partition, as the extraction's custody record
+    says (image_companion); otherwise the same name-conflict suffix
     ($UsnJrnl_$J_1 <-> $MFT_1), in the journal's folder (the importer's
-    MFT_USN) or Crow-Claw's MFT folder beside it."""
+    MFT_USN) or Crow-Claw's MFT folder beside it. Pairing an image's journal by
+    its name gave partition 2's only journal ($UsnJrnl_$J) partition 1's $MFT."""
+    try:
+        found = image_companion(usn_path, ('$mft',), case_root)
+    except Exception:
+        found = _NOT_FROM_AN_IMAGE
+    if found is not _NOT_FROM_AN_IMAGE:
+        return found
     name = os.path.basename(str(usn_path or "")).split(':', 1)[0]
     m = re.search(r"_(\d+)$", name)
     mft_name = "$MFT_%s" % m.group(1) if m else "$MFT"
@@ -363,7 +449,7 @@ def resolve_usn_volume(usn_path, case_root=None, mft_db_path=None):
     the correlator pairs them. The journal itself names no disk: its $MFT is
     asked first, then Crow-Claw's record of the journal."""
     case_root = case_root or _find_case_root(usn_path)
-    mft = sibling_mft(usn_path)
+    mft = sibling_mft(usn_path, case_root)
     if mft:
         label, how = resolve_volume(mft, case_root, mft_db_path)
         return label, 'its $MFT (%s)' % how

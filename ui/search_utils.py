@@ -223,7 +223,10 @@ class SearchUtils:
         timer.setSingleShot(True)
         timer.timeout.connect(lambda: self.clear_highlight(table_widget))
         timer.start(duration_ms)
-        
+        # no Qt parent: stopped before Python shuts down (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        stop_on_quit(timer)
+
         self._highlight_timers[table_widget] = timer
         
         self.logger.debug(f"Set highlight timer for {duration_ms}ms")

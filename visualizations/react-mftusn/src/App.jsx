@@ -7,7 +7,8 @@ import DateDropdown from './DateDropdown.jsx'
 import { IconDatabase } from './Icons.jsx'
 import FileDetailPanel from './FileDetailPanel.jsx'
 import InsightPanel from './InsightPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 import HourDetailPanel from './HourDetailPanel.jsx'
 import AllRecordsSection from './AllRecordsSection.jsx'
 
@@ -32,7 +33,6 @@ export default function App() {
   // A failed bridge call used to be swallowed by a .catch() that
   // substituted empty data, so "the query failed" and "this case has
   // no data" looked identical on screen.
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -45,7 +45,6 @@ export default function App() {
   const [volume, setVolume] = useState('')
 
   const [timelines, setTimelines] = useState(null)
-  const [tlLoading, setTlLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [ovLoading, setOvLoading] = useState(true)
 
@@ -63,51 +62,84 @@ export default function App() {
   const [fileDetail, setFileDetail] = useState(null)
   const [fileLoading, setFileLoading] = useState(false)
 
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && timelines))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
+
   const debounce = useRef(null)
   const filterArgs = useMemo(() => ({ terms, mode, ...range, volume }), [terms, mode, range, volume])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getMftUsnBounds').then(setBounds)
-      .catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+      .catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') })
+      .finally(end)
+  }, [reloadKey])
 
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setTlLoading(false); setOvLoading(false); return }
+    if (bounds && !bounds.hasData) { setOvLoading(false); return }
     if (!bounds) return
-    setTlLoading(true); setOvLoading(true)
+    const endTl = begin('timelines')
+    const endOv = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedBucket) firstDay.current = begin('day')
+    let fired = false
+    setOvLoading(true)
     setLoadErr('')
     setLoadMsg('Re-reading the case for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
-      latest('getMftUsnTimelines', JSON.stringify(filterArgs)).then(setTimelines).catch((e) => { setTimelines({ rows: [], series: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setTlLoading(false))
-      latest('getMftUsnOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => setOvLoading(false))
+      fired = true
+      latest('getMftUsnTimelines', JSON.stringify(filterArgs)).then(setTimelines).catch((e) => { setTimelines({ rows: [], series: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(endTl)
+      latest('getMftUsnOverview', JSON.stringify(filterArgs)).then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(() => { setOvLoading(false); endOv() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endTl(); endOv() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   // Open on the most recent activity: the last cell that carries anything.
   useEffect(() => {
     if (!timelines || selectedBucket) return
     const latest = [...(timelines.combined || [])].reverse().find(d => d.value > 0) || (timelines.combined || [])[(timelines.combined || []).length - 1]
     if (latest) setSelectedBucket(latest.key)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [timelines])
 
   useEffect(() => {
     if (!selectedBucket) { setWindowDetail(null); setEventsPage(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setWinLoading(true)
     setEventsPage(null)
     setLoadMsg('Loading the selected day…')
     latest('getMftUsnWindowDetail', JSON.stringify({ bucket: selectedBucket, ...filterArgs }))
       .then(setWindowDetail)
       .catch((e) => { setWindowDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
-      .finally(() => setWinLoading(false))
-  }, [selectedBucket, filterArgs])
+      .finally(() => { setWinLoading(false); end() })
+  }, [selectedBucket, filterArgs, reloadKey])
 
   function goPage(page) {
     setEvLoading(true)
     latest('getMftUsnDayEvents', JSON.stringify({ bucket: selectedBucket, page, ...filterArgs }), 'dayEvents')
       .then(setEventsPage)
-      .catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed'))
+      .catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', () => goPage(page)))
       .finally(() => setEvLoading(false))
   }
 
@@ -116,7 +148,7 @@ export default function App() {
     setHourLoading(true)
     latest('getMftUsnDayEvents', JSON.stringify({ bucket: selectedBucket, hour, page, ...filterArgs }), 'hourEvents')
       .then(setHourPage)
-      .catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed'))
+      .catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', () => loadHour(hour, page)))
       .finally(() => setHourLoading(false))
   }
   useEffect(() => {
@@ -127,8 +159,8 @@ export default function App() {
   useEffect(() => {
     if (openRec == null) { setFileDetail(null); return }
     setFileLoading(true)
-    latest('getMftUsnFileDetail', JSON.stringify({ id: openRec })).then(setFileDetail).finally(() => setFileLoading(false))
-  }, [openRec])
+    latest('getMftUsnFileDetail', JSON.stringify({ id: openRec })).then(setFileDetail).catch((e) => setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry)).finally(() => setFileLoading(false))
+  }, [openRec, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -149,15 +181,10 @@ export default function App() {
     )
   }
 
-  if (bounds === null || !timelines) {
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand"><span className="brand-mark">MFT&middot;USN</span><span className="brand-title">activity</span></div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Correlating MFT records with USN events…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['MFT·USN', 'activity']} message="Correlating MFT records with USN events…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
 
@@ -198,8 +225,8 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={tlLoading || ovLoading || winLoading} error={loadErr}
-          brand={['MFT&middot;USN', 'activity']}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
+          brand={['MFT·USN', 'activity']}
           message={loadMsg} />
         <div className="dash-left">
           <section className="hm-section">

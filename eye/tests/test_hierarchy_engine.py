@@ -321,16 +321,21 @@ class TestHierarchyEndToEnd(unittest.TestCase):
         result = self.processor.process_query("is x.exe malicious?")
 
         g = self.nms.load_graph()
-        narrs = {(n.get("meta") or {}).get("created_from"): n for n in g["narratives"]}
-        # The seeded plan nodes exist with stable keys (no duplicates).
-        self.assertIn("plan:nar:0", narrs)
-        self.assertIn("plan:nar:0:sub:0", narrs)
-        self.assertIn("plan:nar:1:sub:0", narrs)
+        # Looked up by claim, not by the created_from key: round DM (B1) keys each
+        # question's claims to that question, so the old positional "plan:nar:{i}"
+        # spelling is the coder's to change.
+        narrs = {n.get("title"): n for n in g["narratives"]}
+        # The seeded plan nodes exist, once each (no duplicates).
+        self.assertIn("x.exe established persistence", narrs)
+        self.assertIn("wrote a Run key", narrs)
+        self.assertIn("sent data out", narrs)
         keys = [(n.get("meta") or {}).get("created_from") for n in g["narratives"]]
         self.assertEqual(len(keys), len(set(keys)))  # no duplicate cards
+        titles = [n.get("title") for n in g["narratives"]]
+        self.assertEqual(len(titles), len(set(titles)))
         # Sub-narrative 1 proven (evidence attached), sub-narrative 2 negative.
-        self.assertEqual(narrs["plan:nar:0:sub:0"]["state"], "proven")
-        self.assertEqual(narrs["plan:nar:1:sub:0"]["state"], "negative")
+        self.assertEqual(narrs["wrote a Run key"]["state"], "proven")
+        self.assertEqual(narrs["sent data out"]["state"], "negative")
         # Verdict proven (a narrative was established) and tools actually ran.
         self.assertEqual(g["verdict"]["state"], "proven")
         self.cm._execute_tool.assert_called()
@@ -378,9 +383,9 @@ class TestHierarchyEndToEnd(unittest.TestCase):
 
         self.assertEqual(seen, ["step1"], "a step after ANSWERED was still sent to the model")
         g = self.nms.load_graph()
-        narrs = {(n.get("meta") or {}).get("created_from"): n for n in g["narratives"]}
+        narrs = {n.get("title"): n for n in g["narratives"]}   # by claim (see round DM, B1)
         self.assertFalse(any(n.get("state") == "open" for n in g["narratives"]))
-        moot = narrs["plan:nar:1:sub:0"]
+        moot = narrs["device events logged"]
         self.assertEqual(moot["state"], "negative")
         # The card's own text stays the plan's; why it was not worked is on the audit chain.
         audit = open(os.path.join(self.dir, "EYE_Logs", "narrative_map_audit.jsonl"), encoding="utf-8").read()

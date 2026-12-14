@@ -2,7 +2,7 @@
 E01 Access Strategy Implementation
 
 This module implements the E01AccessStrategy for accessing E01/Ex01 (Expert Witness)
-disk images using the dissect ecosystem for file system access.
+disk images: pyewf (libewf, LGPL-3.0) reads the segments.
 """
 
 import logging as _logging_mod
@@ -11,13 +11,16 @@ import os
 import time
 from typing import List, Optional, Union
 
-# Optional imports - gracefully handle missing dependencies
+# The container is read by the libyal library for its format (LGPL-3.0) or Crow-Eye's own
+# code, not by the AGPL dissect.target. disk_streams raises in words naming
+# the image when it cannot open or read it.
 try:
-    from dissect.target.container import open as open_container
-    DISSECT_AVAILABLE = True
-except ImportError:
-    DISSECT_AVAILABLE = False
-    _log.warning("Warning: dissect not available - E01 file system access will be limited")
+    if __package__ or "." in __name__:
+        from ..disk_streams import open_ewf
+    else:
+        from disk_streams import open_ewf
+except (ImportError, ValueError):
+    from disk_streams import open_ewf
 
 # Handle both relative and absolute imports
 try:
@@ -48,7 +51,7 @@ except (ImportError, ValueError):
 
 class E01AccessStrategy(FileAccessStrategy):
     """
-    Strategy for accessing E01/Ex01 disk images using dissect.
+    Strategy for accessing E01/Ex01 disk images through pyewf.
     """
     
     E01_EXTENSIONS = {'.e01', '.ex01'}
@@ -118,38 +121,20 @@ class E01AccessStrategy(FileAccessStrategy):
         return False
     
     def _open_image(self, file_source: Union[str, List[str]]) -> bool:
-        if not DISSECT_AVAILABLE:
-            _log.error("Cannot open E01 image: dissect is not installed")
-            return False
-        
-        # Determine primary path for opening (dissect usually autodetects siblings from first part)
+        # The first segment: the others are found beside it (disk_streams.ewf_segments).
         primary_path = file_source[0] if isinstance(file_source, list) else file_source
-        
+        self._close_image()
         try:
-            # Try standard open
-            self.img_info = open_container(primary_path)
+            # A set with a missing or damaged segment opens on the segments before it, and
+            # says so in the log; reads past them fail naming the image. Each chunk's
+            # checksum is checked as it is first read (libewf zero-fills a corrupt chunk).
+            self.img_info = open_ewf(primary_path)
             return True
         except Exception as e:
-            # DETERMINE IF THIS IS A MISSING SEGMENT ISSUE (Logical Copy)
-            error_str = str(e).lower()
-            if "missing" in error_str and ("segment" in error_str or "ewf file" in error_str):
-                _log.warning(f"Missing segments detected for {primary_path}. Attempting Lenient/Logical Load...")
-                try:
-                    # Manually load the available segments
-                    from dissect.target.containers.ewf import EWF
-                    # EWF class can be more lenient if we hand-provide the file handle
-                    fh = open(primary_path, 'rb')
-                    # We wrap it in the EWF internal logic but skip the segment-discovery failure
-                    self.img_info = EWF(fh)
-                    _log.info(f"Lenient Load Successful: Identified logical slice of {self.img_info.size} bytes.")
-                    return True
-                except Exception as inner_e:
-                    _log.error(f"Lenient load failed for {primary_path}: {inner_e}")
-                    return False
-            
+            self.last_error = str(e)
             _log.error(f"Failed to open E01 image: {e}")
             return False
-    
+
     def _close_image(self):
         if self.img_info:
             try:

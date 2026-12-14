@@ -1919,7 +1919,7 @@ class SQLSemanticMapper:
         fts_terms = self._extract_fts_terms(rules)
 
         # On a large run the prefilter filtered nothing and cost most of the
-        # phase: 7.10.2026 (842,334 matches) spent 10 min building the index
+        # phase: a large test case (842,334 matches) spent 10 min building the index
         # and 33 min in one MATCH query that kept 99.8% of the matches, then
         # 11 min on the rules themselves. A sample says beforehand whether it
         # can help. Skipping it only ever ADDS candidates - the rule regexes

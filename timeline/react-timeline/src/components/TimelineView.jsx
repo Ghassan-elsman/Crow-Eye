@@ -3,12 +3,27 @@
  */
 import { memo, useMemo, useRef, useState, useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import { normalizeForensicName, formatBytes, formatTime, formatCycleTime, formatDuration, getForensicName, getForensicTimestamps, getForensicId, getPrimaryTimestamp, cleanForensicDate, parseForensicMs, aiStepSubject } from '../utils/formatters';
-import { laneArtifactSources, laneVisibleSources, laneSkipsTimestamp, laneSalvageSources, srumBandStart, srumPrevEnds } from '../utils/laneSources';
+import { laneArtifactSources, laneVisibleSources, laneSkipsTimestamp, laneSalvageSources, srumBandStart, srumPrevEnds, rowKeyOf, laneMarkSig, laneTimeIn, pillColourOf } from '../utils/laneSources';
 import LaneDataModal from './LaneDataModal';
 import FlowBadge from './FlowBadge';
 import { heuristicFlatten } from '../utils/dataUtils';
 import { buildAiIndex, aiHitsFor, aiMarkId, AI_COLOR } from '../utils/aiLinks';
 import { createTooltipStore } from '../utils/tooltipStore';
+import { powerBandStyle } from '../utils/powerBands';
+
+/**
+ * How a mark's id ends, for the selection fallbacks that look a mark up by
+ * type and name when its own id is not in posMap: the normalised name, then
+ * the row for the sources keyed on it (rowKeyOf; '' for every other source,
+ * so their tail is the normalised name as before). Without the row a process
+ * mark's id ("...-svchost#3") would never end in "svchost". A link end
+ * (useLinks) carries no row id of its own - its `id` is a forensic id, which
+ * rowKeyOf never takes for a row - so its row comes from the row it was made
+ * from (`source`).
+ */
+function markIdTail(type, item, fullName) {
+  return normalizeForensicName(fullName) + (rowKeyOf(type, item) || rowKeyOf(type, item?.source));
+}
 
 /** trackAllocator logic (now integrated) */
 function allocateTracks(items, minGapMs = 20000) {
@@ -307,12 +322,9 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
     // The lane's sources live in utils/laneSources.js, shared with useLinks:
     // a link only draws when both ends carry the id the lane gave its mark.
 
-    const inBounds = (ts) => {
-      if (!ts) return false;
-      const cleaned = cleanForensicDate(ts);
-      const t = new Date(cleaned).getTime();
-      return t >= sTime && t <= eTime;
-    };
+    // The window's test is laneTimeIn's, shared with the pill counts
+    // (laneMarkCounts), so a pill counts exactly the times drawn here.
+    const inBounds = laneTimeIn(s, e);
 
     const hasAnyInBounds = (arr) => {
       return heuristicFlatten(arr).some(item => {
@@ -375,9 +387,11 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
         const cleaned = cleanForensicDate(a.timestamp);
         const ts = new Date(cleaned).getTime();
         const { match } = searchMatch(a);
-        const bgCycleMs = a.background_cycle_time ? Number(a.background_cycle_time) * 1000 : 0;
+        // background_cycle_time is a CPU cycle COUNT, never a length of time
+        // (round UBA-R4, revision 5, ruling 9): it draws no band; face time
+        // (seconds from the bridge) does
         const faceMs = a.face_time ? Number(a.face_time) * 1000 : 0;
-        const bgStart = srumBandStart(arr, idx, bgCycleMs, r => r.app_name, appPrev);
+        const bgStart = ts;
         const fgStart = srumBandStart(arr, idx, faceMs, r => r.app_name, appPrev);
         return { ...a, start: fgStart, end: ts, bgStart, type: 'srum_app', isSearchMatch: match };
       });
@@ -535,11 +549,22 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
         if (!ts) return;
         const name = getName(p);
         const { match } = searchMatch({ ...p, timestamp: ts, type, name });
-        const id = getForensicId(type, ts, field, name);
+        // A live process or connection is its own mark: its row is in its id
+        // (empty for every other source, whose ids are unchanged). Appended
+        // AFTER getForensicId: the name inside goes through
+        // normalizeForensicName, which cuts it at the last '.' and the first
+        // '(' and would take the row off with it ("svchost.exe#2" ->
+        // "svchost" for all three same-second svchosts).
+        const id = getForensicId(type, ts, field, name) + rowKeyOf(type, p);
 
         // Specialized label mapping for semantic icons
         let label = field.toLowerCase();
-        if (label.includes('creation') || label.includes('created')) label = 'created';
+        // The live process snapshot, in artifact_map's words: a process's
+        // start places the program running; a connection's start is when it
+        // opened. Neither is a file being created.
+        if (label === 'process_create_time') label = 'executed';
+        else if (label === 'connection_create_time') label = 'connection opened';
+        else if (label.includes('creation') || label.includes('created')) label = 'created';
         else if (label.includes('modification') || label.includes('modified')) label = 'modified';
         else if (label.includes('access')) label = 'accessed';
         else if (label.includes('executed') || label === 'run_times' || label.includes('last_run')) label = 'executed';
@@ -583,7 +608,10 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
             if (laneSkipsTimestamp(src.type, tsInfo.field)) return;
 
             if (inBounds(tsInfo.time)) {
-              const sig = `${src.type}-${tsInfo.time}-${tsInfo.field}-${normalizeForensicName(getName(p))}`.toLowerCase();
+              // The row, for the sources whose same-second rows with one
+              // name are separate events (rowKeyOf); '' for the rest. The key
+              // is laneMarkSig's, shared with the pill counts.
+              const sig = laneMarkSig(src.type, tsInfo, getName(p), rowKeyOf(src.type, p));
               if (processedSignatures.has(sig)) return;
               processedSignatures.add(sig);
 
@@ -959,7 +987,7 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
     } else {
       // Fallback: search for first occurrence of same type and name at this X
       for (const [k, v] of posMap.entries()) {
-        if (Math.abs(v.x - targetX) < 1 && k.startsWith(item.type) && k.endsWith(normalizeForensicName(fullName))) {
+        if (Math.abs(v.x - targetX) < 1 && k.startsWith(item.type) && k.endsWith(markIdTail(item.type, item, fullName))) {
           targetY = v.y;
           key = k; // Update key to the one found in map
           break;
@@ -1056,7 +1084,7 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
     let selectedPos = posMap.get(id);
     if (!selectedPos) {
       for (const [k, v] of posMap.entries()) {
-        if (k.startsWith(selectedEvent.type) && k.includes(String(ts)) && k.endsWith(normalizeForensicName(fullName))) {
+        if (k.startsWith(selectedEvent.type) && k.includes(String(ts)) && k.endsWith(markIdTail(selectedEvent.type, selectedEvent, fullName))) {
           selectedPos = v;
           break;
         }
@@ -1095,7 +1123,7 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
       
       if (!pos) {
         for (const [k, v] of posMap.entries()) {
-          if (k.startsWith(ev.type) && k.includes(String(evTs)) && k.endsWith(normalizeForensicName(fName))) {
+          if (k.startsWith(ev.type) && k.includes(String(evTs)) && k.endsWith(markIdTail(ev.type, ev, fName))) {
             pos = v;
             break;
           }
@@ -1263,6 +1291,11 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
                         <stop offset="0%" stopColor="currentColor" stopOpacity="0.6" />
                         <stop offset="100%" stopColor="currentColor" stopOpacity="0.1" />
                       </linearGradient>
+                      {/* Fast Startup: a shut-down that hibernated the kernel, hatched */}
+                      <pattern id="band-hatch-fast-startup" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                        <rect width="6" height="6" fill="var(--band-fast-startup-bg)" />
+                        <line x1="0" x2="0" y1="0" y2="6" stroke="var(--band-fast-startup)" strokeWidth="3" />
+                      </pattern>
                     </defs>
                     <rect className="lane-bg" width={totalWidth} height={Math.max(lane.actualHeight, lane.innerH)} />
                     {lane.key === 'sessions' && (
@@ -1282,9 +1315,13 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
 
                           if (b.x1 > viewEnd + 500 || x2 < viewStart - 500) return null;
 
-                          // User requested: Power and Login sessions to be GREEN
+                          // Power and Login sessions GREEN; each kind of power cycle
+                          // (sleep, hibernation, Modern Standby, Fast Startup, shut
+                          // down) its own fill, height and words (powerBands.js).
+                          const look = powerBandStyle(b.type);
                           const isGreenType = b.type === 'power' || b.type === 'login';
-                          const barColor = isGreenType ? 'var(--band-power-on)' : `var(--band-${b.type})`;
+                          const barColor = look.fill;
+                          const bandY = look.half ? (laneH / 2 - 10) : 5;
 
                           return (
                             <g key={`band-${i}`}
@@ -1293,20 +1330,22 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
                               onMouseEnter={(e) => handleEventMouseEnter(e, b)}
                               onMouseLeave={() => setTooltip(null)}
                               style={{ cursor: 'pointer' }}>
-                              <rect x={b.x1} y={(b.type === 'sleep' || b.type === 'lock') ? (laneH / 2 - 10) : 5}
-                                width={bw} height={(b.type === 'sleep' || b.type === 'lock') ? 20 : Math.max(10, laneH - 10)}
+                              <rect x={b.x1} y={bandY}
+                                width={bw} height={look.half ? 20 : Math.max(10, laneH - 10)}
                                 rx="3"
                                 fill={isSearchMatch ? 'var(--accent-orange)' : barColor}
+                                stroke={look.edge || undefined} strokeWidth={look.edge ? 1 : undefined}
+                                strokeDasharray={look.dash || undefined}
                                 className={`session-band session-band--${b.type} ${b.is_dirty ? 'session-band--dirty' : ''} ${isOngoing ? 'session-band--ongoing' : ''}`}
                                 style={{ filter: isSearchMatch ? 'drop-shadow(0 0 8px var(--accent-orange))' : 'none' }}
                               />
                               {bw > 15 && (
-                                <text x={b.x1 + 6} y={((b.type === 'sleep' || b.type === 'lock') ? (laneH / 2 - 10) : 5) + 12}
+                                <text x={b.x1 + 6} y={bandY + 12}
                                   fill={isSearchMatch ? '#000' : (isGreenType ? "#000" : "var(--text-accent)")}
                                   fontSize="7.5"
                                   style={{ fontWeight: 800, fontFamily: "var(--font-mono)", letterSpacing: '0.2px' }}
                                   pointerEvents="none">
-                                  {isOngoing ? 'ACTIVE ' : ''}{b.type.toUpperCase().replace('_', ' ')}
+                                  {isOngoing ? 'ACTIVE ' : ''}{look.label}
                                   {b.user ? ` | USER: ${b.user}` : ''}
                                   {b.logon_type ? ` (${LOGON_TYPES[b.logon_type] || b.logon_type})` : ''}
                                 </text>
@@ -1428,29 +1467,41 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
                         'installed': { color: 'var(--accent-green)', shape: 'triangle_down' },
                         'linked': { color: 'var(--accent-blue)', shape: 'circle' },
                         'deleted': { color: 'var(--dot-delete)', shape: 'cross' },
-                        // Manifest Direct Mapping
+                        // Manifest Direct Mapping. An artifacts-lane mark
+                        // wears its PILL's colour (pillColourOf, below), so
+                        // the colours here are the pills' (ARTIFACT_CONFIG):
+                        // every registry table the Registry pill's purple,
+                        // told apart by shape. BAM, UserAssist, RunMRU and
+                        // Recycle Bin were red, which means urgent only.
                         'prefetch': { color: '#f59e0b', shape: 'circle' },
-                        'lnk': { color: '#3b82f6', shape: 'circle' },
-                        'bam': { color: '#ef4444', shape: 'diamond' },
-                        'userassist': { color: '#ef4444', shape: 'diamond' },
-                        'runmru': { color: '#ef4444', shape: 'diamond' },
-                        'wordwheelquery': { color: '#eab308', shape: 'circle' },
-                        'shellbags': { color: '#10b981', shape: 'square' },
-                        'network_list': { color: '#3b82f6', shape: 'diamond' },
-                        'opensavemru': { color: '#10b981', shape: 'triangle' },
-                        'lastsavemru': { color: '#10b981', shape: 'square' },
-                        'amcache': { color: '#8b5cf6', shape: 'square' },
-                        'shimcache': { color: '#ec4899', shape: 'circle' },
-                        'recyclebin': { color: '#ef4444', shape: 'cross' },
+                        'lnk': { color: '#2ecc71', shape: 'circle' },
+                        'bam': { color: '#e67e22', shape: 'diamond' },
+                        'dam': { color: '#e67e22', shape: 'diamond' },
+                        'userassist': { color: '#9b59b6', shape: 'diamond' },
+                        'runmru': { color: '#9b59b6', shape: 'diamond' },
+                        'wordwheelquery': { color: '#9b59b6', shape: 'circle' },
+                        'shellbags': { color: '#9b59b6', shape: 'square' },
+                        'network_list': { color: '#9b59b6', shape: 'diamond' },
+                        'opensavemru': { color: '#9b59b6', shape: 'triangle' },
+                        'lastsavemru': { color: '#9b59b6', shape: 'square' },
+                        'amcache': { color: '#10b981', shape: 'square' },
+                        'shimcache': { color: '#14b8a6', shape: 'circle' },
+                        'recyclebin': { color: '#a8a29e', shape: 'cross' },
+                        'imported': { color: '#d4bf8a', shape: 'circle' },
                         // Artifacts the parsers collect that the
                         // timeline never plotted until now.
-                        'scheduled_tasks': { color: '#f97316', shape: 'triangle_down' },
-                        'registry_changes': { color: '#a855f7', shape: 'diamond' },
-                        'usb_storage': { color: '#14b8a6', shape: 'square' },
+                        'scheduled_tasks': { color: '#9b59b6', shape: 'triangle_down' },
+                        'registry_changes': { color: '#9b59b6', shape: 'diamond' },
+                        'usb_storage': { color: '#9b59b6', shape: 'square' },
                         'key_times': { color: '#64748b', shape: 'circle' },
                         'event_logs': { color: '#0ea5e9', shape: 'diamond' },
-                        'network_profiles': { color: '#3b82f6', shape: 'triangle' },
+                        'network_profiles': { color: '#9b59b6', shape: 'triangle' },
                         'browser': { color: '#38bdf8', shape: 'circle' },
+                        // The live process snapshot: a start is an
+                        // execution (diamond), a connection opening a
+                        // triangle, both in the Live Processes colour.
+                        'processes': { color: '#818cf8', shape: 'diamond' },
+                        'process_connections': { color: '#818cf8', shape: 'triangle' },
                         // AI agents. Lime is the lane; the person's own
                         // actions are a different shade, so "the agent did
                         // it" and "the person did it" never look alike.
@@ -1467,7 +1518,11 @@ function TimelineView({ data, state, links: laneLinks, callBridge, loadedTimeRan
                       const lookupType = (p.subType || p.tsType || '').toLowerCase();
                       const fm = forensicMap[lookupType] || {};
                       
-                      const baseColor = p.op === 'create' ? 'var(--dot-create)' : p.op === 'delete' ? 'var(--dot-delete)' : (fm.color || (lane.key === 'artifacts' ? 'var(--accent-cyan)' : 'var(--accent-blue)'));
+                      // An artifacts-lane mark wears its pill's colour, for
+                      // every table - including those forensicMap does not
+                      // name, which fell back to a cyan of no meaning.
+                      const pillColour = lane.key === 'artifacts' ? pillColourOf(p.type) : null;
+                      const baseColor = pillColour || (p.op === 'create' ? 'var(--dot-create)' : p.op === 'delete' ? 'var(--dot-delete)' : (fm.color || (lane.key === 'artifacts' ? 'var(--accent-cyan)' : 'var(--accent-blue)')));
                       const textColor = p.isSearchMatch ? 'var(--accent-orange)' : (isLinked ? 'var(--accent-cyan)' : baseColor);
 
                       // A KEY write time is an upper bound on every value

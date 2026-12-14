@@ -14,6 +14,7 @@ import sys
 
 import pytest
 
+from uba import edition
 from uba.engine import rule_switches, user_rules
 from uba.engine.behavior_engine import BehaviorEngine
 from uba.engine.extractors import declarative
@@ -96,7 +97,17 @@ def test_table_rule_fires_with_actor_sid_and_evidence(artifacts_dir):
     assert ev["actor_sid"] == ALICE_SID
     assert "only user profile" in ev["actor_basis"]
     assert ev["ts_start"] == "2026-06-12 14:05:00"
-    assert ev["description"] == "Alice ran MIMIKATZ.EXE"
+    if edition.is_slim():
+        # Round D152-SLIM2 (M3): the slim edition decides no lane, so the
+        # row's words carry no "On Alice's account:" prefix
+        assert ev["description"].endswith("ran MIMIKATZ.EXE"), ev["description"]
+        assert "Alice" in ev["description"] and not ev["description"].startswith("On "), ev["description"]
+    else:
+        # Round UA round 9 (the UA test author, ruling R9-3; user rules are not
+        # exempt): the attribution gives this Prefetch row no verdict, so it is
+        # on the not-decided lane and its words name the account, never open
+        # with Alice
+        assert ev["description"] == "On Alice's account: ran MIMIKATZ.EXE"
     assert ev["app_name"] == "MIMIKATZ"
     assert ev["severity"] == "critical" and ev["user_rule"] is True
     assert ev["evidence"] == [{"db": "prefetch", "table": "prefetch_data", "role": "primary",

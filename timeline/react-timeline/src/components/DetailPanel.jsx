@@ -181,7 +181,10 @@ function DetailPanel({ state, data, links, callBridge }) {
            )}
            <Field label="CPU Cycles" val={selectedEvent.cpu_cycles ? formatCycleTime(selectedEvent.cpu_cycles) : null} />
            <Field label="Face Time" val={selectedEvent.face_time ? formatDuration(selectedEvent.face_time) : null} />
-           <Field label="Background Time" val={selectedEvent.background_time ? formatDuration(selectedEvent.background_time) : (selectedEvent.background_cycle_time ? formatDuration(selectedEvent.background_cycle_time) : null)} />
+           <Field label="Background Time" val={selectedEvent.background_time ? formatDuration(selectedEvent.background_time) : null} />
+           {/* CPU cycle counts, never a duration (round UBA-R4, revision 5, ruling 9) */}
+           <Field label="Foreground CPU Cycles" val={selectedEvent.foreground_cycle_time ? formatCycleTime(selectedEvent.foreground_cycle_time) : null} />
+           <Field label="Background CPU Cycles" val={selectedEvent.background_cycle_time ? formatCycleTime(selectedEvent.background_cycle_time) : null} />
            <Field label="Connect Time" val={selectedEvent.connected_time ? formatDuration(selectedEvent.connected_time) : null} />
            <Field label="Vendor" val={selectedEvent.vendor_id} />
            <Field label="Product" val={selectedEvent.product_id} />

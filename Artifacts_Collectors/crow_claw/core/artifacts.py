@@ -320,6 +320,10 @@ def create_mft_artifact() -> Artifact:
         artifact_type=ArtifactType.MFT,
         default_paths=[
             r"\\.\{PARTITION}\$MFT",  # FIXED: Removed colon after {PARTITION} to avoid double colon
+            # Who owns each file: $Secure's $SDS stream, read raw after the
+            # $MFT and saved beside it as "$Secure_$SDS" (the name KAPE gives
+            # it), so an offline parse names the owners (ntfs_secure.py).
+            r"\\.\{PARTITION}\$Secure:$SDS",
         ],
         description="NTFS Master File Table containing complete file system timeline, file metadata, and deleted file recovery data",
         required_admin=True,
@@ -366,7 +370,7 @@ def create_event_logs_artifact() -> Artifact:
             r"{PARTITION}\Windows\System32\winevt\Logs\System.evtx",
             r"{PARTITION}\Windows\System32\winevt\Logs\Application.evtx",
             r"{PARTITION}\Windows\System32\winevt\Logs\Security.evtx",
-            # Device evidence (Sentinel 12.20): when a disk arrived and left,
+            # Device evidence: when a disk arrived and left,
             # with its model and serial. The DriverFrameworks channel is off by
             # default, so on most machines that file is absent or empty.
             r"{PARTITION}\Windows\System32\winevt\Logs\Microsoft-Windows-Partition%4Diagnostic.evtx",

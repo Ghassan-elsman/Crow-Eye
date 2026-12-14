@@ -470,7 +470,7 @@ def map_id(identity: dict) -> str:
     change with an unchanged record count is a full-parse reason, not a new
     map."""
     parts = [str(identity.get(k) or '') for k in ('source', 'serial', 'volume_object_id', 'label')]
-    # Sentinel keys the map by its agent too (decision 132). Only when one is
+    # Sentinel keys the map by its agent too. Only when one is
     # given, so every desktop case keeps the map it already has.
     if identity.get('agent_id'):
         parts.append('agent=%s' % identity['agent_id'])

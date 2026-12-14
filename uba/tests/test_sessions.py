@@ -38,15 +38,23 @@ def test_logoff_written_before_its_logon_still_closes_the_session(artifacts_dir)
     """The regression: Windows logs the logoff in the same second as the logon,
     and the row order within that second is insertion order. A one-pass builder
     discarded every such logoff (10 of 10 on a real case), so no session closed.
+
+    Re-owned 2026-12-03 by round UBA-R4's test author (the lead's Q3 ruling;
+    UBAR4-TEST-CONTRACT.md, "Re-owns"): the 18:00 sign-in is interactive
+    (logon type 2), so a logoff of its own token in its own second no longer
+    ends it. It runs to its logoff, lock or shutdown: past 18:00, and no later
+    than the 21:15 clean shutdown. The name is kept; it expected end_ts 18:00,
+    "same-second" and a duration of 0 before.
     """
+    from uba.utils.timeparse import epoch_seconds
     eng = run(artifacts_dir)
     matches = sessions_at(eng, "2026-06-12 18:00:00")
     assert matches, "the 18:00 logon should produce a session"
     session = matches[0]
-    assert not session.is_open, "a logoff exists for this LogonId; it must close"
-    assert session.end_ts == "2026-06-12 18:00:00"
-    assert session.end_basis == "same-second"
-    assert session.duration_seconds == 0
+    assert session.end_basis != "same-second", session.to_dict()
+    assert eng.sessions.session_at(epoch_seconds("2026-06-12 18:30:00")) is session, session.to_dict()
+    bound = session.end_ts or session.context_end_ts
+    assert bound is not None and "2026-06-12 18:00:00" < bound <= "2026-06-12 21:15:00", session.to_dict()
 
 
 def test_user_initiated_signout_closes_a_session(artifacts_dir):

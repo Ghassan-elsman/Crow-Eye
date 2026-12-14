@@ -30,7 +30,9 @@ class MFTDataLoader(BaseDataLoader):
             'mft_file_names',
             'mft_data_attributes',
             # The NTFS integrity checks' findings (ntfs_integrity.py).
-            'ntfs_integrity_findings'
+            'ntfs_integrity_findings',
+            # $Secure: the owner SID of each security_id (ntfs_secure.py).
+            'ntfs_secure_owners'
         ]
     
     def load_mft_records(

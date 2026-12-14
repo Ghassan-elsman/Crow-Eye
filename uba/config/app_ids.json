@@ -1,0 +1,10 @@
+{
+ "about": "The AppUserModelIDs (app IDs) a UserAssist value names a program by, mapped to the program's file name (round UBA-R3, L-g; read by the full edition's attribution at APP_IDS_FILE). An app ID names no folder, so a run is marked by it only at an install home. Add an entry ONLY after it is verified in real data, and say where in 'verified'. Office's Microsoft.Office.<NAME>.EXE.<n> is a pattern in the full edition's attribution, not a row here. To verify before adding: Teams classic (com.squirrel.Teams.Teams), Slack, Discord, Microsoft.VisualStudioCode, Windows Terminal and Firefox's install-path hash.",
+ "app_ids": {
+  "msedge": {"program": "msedge.exe", "verified": "2026-11-29: the case PC's own UserAssist, {CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count value 'MSEdge' (ROT13-decoded, run count 1), and a review of UserAssist value shapes on real machines"},
+  "chrome": {"program": "chrome.exe", "verified": "2026-11-29: the case PC's own UserAssist, {CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count value 'Chrome' (ROT13-decoded), and a review of UserAssist value shapes on real machines"}
+ },
+ "package_families": {
+  "msteams_8wekyb3d8bbwe": {"program": "ms-teams.exe", "verified": "2026-11-28: anonymised rows from real machines (uba/tests/fixtures/ua_review13_cases.json): the package MSTeams_24335.206.3315.4408_x64__8wekyb3d8bbwe and its program ms-teams.exe"}
+ }
+}

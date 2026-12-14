@@ -192,7 +192,10 @@ class SemanticMappingIntegration(ISemanticMappingIntegration):
                 
                 # Replace case_id placeholder
                 storage_path = storage_path_template.format(case_id=case_id)
-                case_mappings_path = Path(storage_path)
+                # Under the configs folder, never the working folder.
+                from ..config.config_manager import resolve_case_storage_path
+                case_mappings_path = resolve_case_storage_path(
+                    storage_path, getattr(self.config_manager, "config_dir", None))
                 
                 if case_mappings_path.exists():
                     # Load case-specific mappings (they will override global ones)
@@ -521,9 +524,16 @@ class SemanticMappingIntegration(ISemanticMappingIntegration):
             True if healthy, False otherwise
         """
         try:
-            # Test basic functionality
-            test_record = {'test_field': 'test_value'}
-            test_mappings = self.semantic_manager.apply_to_record(test_record)
+            # The manager is there, can apply mappings, and its mappings can be
+            # read. It used to apply every mapping to a made-up record
+            # ({'test_field': 'test_value'}): each of the 15 default EventID
+            # mappings then logged "Field mapping failed: field='EventID',
+            # record_keys=['test_field']" - 15 warnings at every engine start,
+            # about a record no case holds (D152-CEBAR3).
+            manager = self.semantic_manager
+            if manager is None or not callable(getattr(manager, 'apply_to_record', None)):
+                return False
+            manager.get_all_mappings("global")
             return True
         except Exception as e:
             logger.warning(f"Semantic mapping integration health check failed: {e}")
@@ -796,7 +806,10 @@ class SemanticMappingIntegration(ISemanticMappingIntegration):
                 
                 # Replace case_id placeholder
                 storage_path = storage_path_template.format(case_id=case_id)
-                case_mappings_path = Path(storage_path)
+                # Under the configs folder, never the working folder.
+                from ..config.config_manager import resolve_case_storage_path
+                case_mappings_path = resolve_case_storage_path(
+                    storage_path, getattr(self.config_manager, "config_dir", None))
                 
                 # Ensure directory exists
                 case_mappings_path.parent.mkdir(parents=True, exist_ok=True)

@@ -273,7 +273,7 @@ class PipelineBuilderWidget(QWidget):
 
         self.output_dir_input = QLineEdit()
         self.output_dir_input.setPlaceholderText("Output directory for results and configs")
-        self.output_dir_input.setText("output")
+        self.output_dir_input.setText(self._default_output_dir_text())
         self.output_dir_input.textChanged.connect(self._on_modified)
         row_layout.addWidget(self.output_dir_input, 1)
 
@@ -282,6 +282,21 @@ class PipelineBuilderWidget(QWidget):
         set_variant(browse_btn, "ghost")
         row_layout.addWidget(browse_btn)
         return row
+
+    @staticmethod
+    def _default_output_dir_text() -> str:
+        """The output folder when no case is loaded: the configs folder's
+        output/ (per-user in the installed app), never the working folder.
+        A loaded case replaces it with <case>/Correlation/output."""
+        from correlation_engine.config.config_manager import resolve_output_directory
+        return str(resolve_output_directory())
+
+    def _output_dir_text(self) -> str:
+        """The output folder typed in the field, as an absolute path. Empty
+        gives the default; a relative path is taken under the configs
+        folder (resolve_output_directory), never the working folder."""
+        from correlation_engine.config.config_manager import resolve_output_directory
+        return str(resolve_output_directory(self.output_dir_input.text().strip()))
 
     def _create_metadata_section(self) -> QGroupBox:
         """Create metadata input section: label/field pairs in two columns."""
@@ -593,7 +608,7 @@ class PipelineBuilderWidget(QWidget):
         # Load metadata
         self.name_input.setText(pipeline.pipeline_name)
         self.description_input.setPlainText(pipeline.description)
-        self.output_dir_input.setText(pipeline.output_directory or "output")
+        self.output_dir_input.setText(pipeline.output_directory or self._default_output_dir_text())
         self.case_name_input.setText(pipeline.case_name)
         self.case_id_input.setText(pipeline.case_id)
         self.investigator_input.setText(pipeline.investigator)
@@ -624,7 +639,7 @@ class PipelineBuilderWidget(QWidget):
         Returns:
             PipelineConfig object or None if invalid
         """
-        output_dir = self.output_dir_input.text().strip() or "output"
+        output_dir = self._output_dir_text()
         
         if not self.current_pipeline:
             # Create new pipeline
@@ -800,7 +815,7 @@ class PipelineBuilderWidget(QWidget):
         """Add feather from file"""
         # Use output directory's configs/feathers folder
         from pathlib import Path
-        output_dir = self.output_dir_input.text().strip() or "output"
+        output_dir = self._output_dir_text()
         feathers_dir = Path(output_dir) / "configs" / "feathers"
         feathers_dir.mkdir(parents=True, exist_ok=True)
         
@@ -833,7 +848,7 @@ class PipelineBuilderWidget(QWidget):
             from pathlib import Path
             
             # Get output directory and create configs subdirectory
-            output_dir = self.output_dir_input.text().strip() or "output"
+            output_dir = self._output_dir_text()
             configs_dir = Path(output_dir) / "configs"
             feathers_dir = configs_dir / "feathers"
             feathers_dir.mkdir(parents=True, exist_ok=True)
@@ -991,7 +1006,7 @@ class PipelineBuilderWidget(QWidget):
         """Add wing from file"""
         # Use output directory's configs/wings folder
         from pathlib import Path
-        output_dir = self.output_dir_input.text().strip() or "output"
+        output_dir = self._output_dir_text()
         wings_dir = Path(output_dir) / "configs" / "wings"
         wings_dir.mkdir(parents=True, exist_ok=True)
         
@@ -1029,7 +1044,7 @@ class PipelineBuilderWidget(QWidget):
             from pathlib import Path
             
             # Get output directory and create configs subdirectory
-            output_dir = self.output_dir_input.text().strip() or "output"
+            output_dir = self._output_dir_text()
             configs_dir = Path(output_dir) / "configs"
             wings_dir = configs_dir / "wings"
             wings_dir.mkdir(parents=True, exist_ok=True)
@@ -1105,7 +1120,7 @@ class PipelineBuilderWidget(QWidget):
         print(f"[Pipeline Builder] Auto-loading {len(wing_config.feathers)} feathers from Wing '{wing_config.wing_name}'")
         
         # Get feathers directory - check both output dir and case correlation dir
-        output_dir = self.output_dir_input.text().strip() or "output"
+        output_dir = self._output_dir_text()
         feathers_dir = Path(output_dir) / "configs" / "feathers"
         
         # Resolve feather paths relative to case's Correlation/feathers/ directory (Requirement 5.2)
@@ -1400,7 +1415,7 @@ class PipelineBuilderWidget(QWidget):
             from pathlib import Path
             
             # Get output directory
-            output_dir = self.output_dir_input.text().strip() or "output"
+            output_dir = self._output_dir_text()
             configs_dir = Path(output_dir) / "configs"
             feathers_dir = configs_dir / "feathers"
             feathers_dir.mkdir(parents=True, exist_ok=True)
@@ -1488,7 +1503,7 @@ class PipelineBuilderWidget(QWidget):
             from pathlib import Path
             
             # Get output directory
-            output_dir = self.output_dir_input.text().strip() or "output"
+            output_dir = self._output_dir_text()
             configs_dir = Path(output_dir) / "configs"
             wings_dir = configs_dir / "wings"
             wings_dir.mkdir(parents=True, exist_ok=True)
@@ -1673,9 +1688,12 @@ class PipelineBuilderWidget(QWidget):
         if not feather_config:
             return
         
-        # Ensure demo_configs/feathers directory exists
+        # Ensure the feathers directory exists
         from pathlib import Path
-        feathers_dir = Path("demo_configs/feathers")
+        # The configs folder's feathers/ (per-user in the installed app),
+        # never a relative folder in the working folder
+        from correlation_engine.config.config_manager import resolve_config_directory
+        feathers_dir = resolve_config_directory() / "feathers"
         feathers_dir.mkdir(parents=True, exist_ok=True)
         
         # Show save dialog
@@ -1714,9 +1732,12 @@ class PipelineBuilderWidget(QWidget):
         if not wing_config:
             return
         
-        # Ensure demo_configs/wings directory exists
+        # Ensure the wings directory exists
         from pathlib import Path
-        wings_dir = Path("demo_configs/wings")
+        # The configs folder's wings/ (per-user in the installed app), never
+        # a relative folder in the working folder
+        from correlation_engine.config.config_manager import resolve_config_directory
+        wings_dir = resolve_config_directory() / "wings"
         wings_dir.mkdir(parents=True, exist_ok=True)
         
         # Show save dialog
@@ -1760,7 +1781,7 @@ class PipelineBuilderWidget(QWidget):
         directory = QFileDialog.getExistingDirectory(
             self,
             "Select Output Directory",
-            self.output_dir_input.text() or "output"
+            self._output_dir_text()
         )
         
         if directory:
@@ -2032,7 +2053,7 @@ class PipelineBuilderWidget(QWidget):
         self.current_pipeline = None
         self.name_input.clear()
         self.description_input.clear()
-        self.output_dir_input.setText("output")
+        self.output_dir_input.setText(self._default_output_dir_text())
         self.case_name_input.clear()
         self.case_id_input.clear()
         self.investigator_input.clear()

@@ -126,9 +126,14 @@ class BaseCorrelationEngine(ABC):
                                  max_workers: int = 1, pending: Optional[Dict[str, Any]] = None,
                                  max_cost: Optional[float] = None, account: bool = True) -> Any:
         """Run one Wing over several machines' feathers, ``{agent_id:
-        {feather_id: path}}``, by its host scope (Sentinel 14.4). See
-        engine/partitioned.py."""
-        from .partitioned import execute_wing_partitioned
+        {feather_id: path}}``, by its host scope. The
+        several-machine run is Crow-Eye Sentinel's: a copy without it raises
+        NotImplementedError."""
+        try:
+            from .partitioned import execute_wing_partitioned
+        except ImportError:
+            raise NotImplementedError(
+                "a run over several machines is Crow-Eye Sentinel's; this copy runs one case at a time")
         return execute_wing_partitioned(self, wing, partitions, clock_skew_s=clock_skew_s,
                                         max_workers=max_workers, pending=pending,
                                         max_cost=max_cost, account=account)

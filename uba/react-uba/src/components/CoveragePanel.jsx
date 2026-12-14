@@ -41,7 +41,9 @@ export default function CoveragePanel({ coverage, rules, onFocusRule }) {
                 )}
                 {r.title}
                 {r.user_rule && <span className="rule-badge">Your rule</span>}
-                {n !== undefined && r.status !== 'off' && (
+                {/* the count only where the rule's data was read: a card with no data
+                    (or turned off) says that one state and no "found nothing" */}
+                {n !== undefined && r.status !== 'off' && r.status !== 'unavailable' && (
                   <span className={'cov-count' + (n === 0 ? ' zero' : '')}
                     title={n === 0
                       ? 'The data this rule reads was available and it found nothing in it'
@@ -49,7 +51,7 @@ export default function CoveragePanel({ coverage, rules, onFocusRule }) {
                     {n.toLocaleString()}
                   </span>
                 )}
-                {n > 0 && onFocusRule && (
+                {n > 0 && onFocusRule && r.status !== 'off' && r.status !== 'unavailable' && (
                   <button className="cov-only" onClick={() => onFocusRule(r.rule_id)}
                     title="Show only this rule's findings in the Activity Story">
                     Show only this →
@@ -82,6 +84,9 @@ export default function CoveragePanel({ coverage, rules, onFocusRule }) {
         so nothing is read as absence of activity when it is really absence of
         the underlying data.
       </p>
+      {/* the engine's note when the drive Windows ran from, as Prefetch saw it, differs from the recorded system
+          drive (round UBA-R3, revisions 10 and 11): the recorded one is used, and the investigator is told */}
+      {coverage.drive_note && <p className="cov-note">{coverage.drive_note}</p>}
       {foundNothing.length > 0 && (
         <p className="cov-nothing">
           <strong>{foundNothing.length}</strong> of the working detections found

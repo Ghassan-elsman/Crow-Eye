@@ -65,8 +65,10 @@ def _ts(epoch) -> str:
 
 
 def _connect(path):
-    from urllib.request import pathname2url
-    return sqlite3.connect("file:%s?mode=ro" % pathname2url(path), uri=True)
+    # read-only, each statement checked against a write made while it ran
+    # (utils/evidence_db, D152-PERF2)
+    from utils import evidence_db
+    return evidence_db.connect(path)
 
 
 def _url_key(url) -> str:
@@ -366,12 +368,22 @@ class AiLinks:
         out = {p: {"prefetch_runs": 0, "prefetch_last": "", "amcache": [], "shimcache": 0} for p in progs}
         if not progs:
             return out
+        # Only the rows that can name one of the programs leave SQLite (each
+        # name with and without .exe, compared lower-case; a name with any
+        # character outside printable ASCII, which SQLite's lower() does not
+        # fold, and any value that is not text, which Python reads its own
+        # way, always): with another Python thread busy, every row read
+        # waited its turn for Python's lock (D152-PERF). Python still decides.
+        names = sorted(set(progs) | {p + ".exe" for p in progs})
+        maybe = ("(typeof({c}) != 'text' OR lower({c}) IN (%s) OR {c} GLOB '*[^ -~]*')"
+                 % ",".join("?" * len(names)))
         path = self._db("prefetch_data.db")
         if path:
             conn = _connect(path)
             try:
                 for exe, count, last in conn.execute(
-                        "SELECT executable_name, run_count, last_executed FROM prefetch_data"):
+                        "SELECT executable_name, run_count, last_executed FROM prefetch_data WHERE "
+                        + maybe.format(c="executable_name"), names):
                     p = str(exe or "").lower()
                     p = p[:-4] if p.endswith(".exe") else p
                     if p in out:
@@ -400,7 +412,8 @@ class AiLinks:
         if path:
             conn = _connect(path)
             try:
-                for (fname,) in conn.execute("SELECT filename FROM shimcache_entries"):
+                for (fname,) in conn.execute("SELECT filename FROM shimcache_entries WHERE "
+                                             + maybe.format(c="filename"), names):
                     p = str(fname or "").lower()
                     p = p[:-4] if p.endswith(".exe") else p
                     if p in out:

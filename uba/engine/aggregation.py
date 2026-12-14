@@ -236,15 +236,30 @@ class BurstAggregator:
     """Groups classified USN rows into readable bursts."""
 
     def __init__(self, gap_seconds: int = GAP_SECONDS,
-                 max_rows: int = MAX_BURST_ROWS):
+                 max_rows: int = MAX_BURST_ROWS, case_rules=None):
         self.gap_seconds = gap_seconds
         self.max_rows = max_rows
+        # the case's rules (ctx.case_rules): "the Windows system
+        # area" only for the case's own Windows folder (round UBA-R2,
+        # revision 6, the older item)
+        self.case_rules = case_rules
 
     def aggregate(self, rows: Iterator[UsnRow], op: str) -> List[Burst]:
         open_bursts: Dict[Tuple[str, str], Burst] = {}
         finished: List[Burst] = []
+        # A file's journal records repeat its path: each (path, volume) is
+        # labelled once per call, with the same case rules (D152-PERF2:
+        # 246,000 labels were 10 s of a first open).
+        labels: Dict[tuple, str] = {}
         for row in rows:
-            bucket = description.folder_label(row.path or row.filename)
+            name, volume = row.path or row.filename, row.volume
+            # text only: 1 and 1.0 are one key but two labels
+            where = (name, volume) if type(name) is str and type(volume) is str else None
+            bucket = labels.get(where) if where is not None else None
+            if bucket is None:
+                bucket = description.folder_label(name, self.case_rules, volume)
+                if where is not None:
+                    labels[where] = bucket
             key = (row.volume, bucket)
             burst = open_bursts.get(key)
             if burst is not None:

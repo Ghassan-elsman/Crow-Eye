@@ -111,6 +111,9 @@ def _ensure_ticker():
         _ticker = QtCore.QTimer()
         _ticker.setTimerType(QtCore.Qt.PreciseTimer)
         _ticker.timeout.connect(_tick)
+        # no Qt parent: stopped before Python shuts down (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        stop_on_quit(_ticker)
     if not _ticker.isActive():
         _ticker.start(int(_FRAME_S * 1000))
 

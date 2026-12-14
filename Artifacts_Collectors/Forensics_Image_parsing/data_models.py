@@ -36,6 +36,12 @@ class PartitionInfo:
     has_windows: Optional[bool] = None
     # False for the whole-image fallback offered when no partition table was read.
     verified: bool = True
+    # Why the partition cannot be read whole (it runs past the end of a truncated image, or
+    # lies over a missing piece or segment), or None: the structured form of what the log
+    # says, for callers (Sentinel's image child) that keep the result, not the log.
+    incomplete: Optional[str] = None
+    # The session issue that goes with it: image_incomplete / missing_segments.
+    incomplete_code: Optional[str] = None
     
     def __str__(self) -> str:
         """String representation for display."""

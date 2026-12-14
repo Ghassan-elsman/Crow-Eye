@@ -1,0 +1,295 @@
+{
+ "_about": "A synthetic Workday (public; round D152-SLIM2, M3): one analyst's morning on 2026-11-12 in the machine's zone (UTC+02:00), signed in at 8:26 AM, Word and Chrome in front with keyboard and mouse input, nothing else. `input` is what uba/engine/workday.build_workday reads; `expected` is its answer in the slim edition. Read by uba/tests/test_workday_public.py and uba/react-uba/test/workday.test.mjs. Re-taken 2026-12-13 by round D152-UBATIME3's test author (ruling B): each app carries Time in front's own front_seconds and active_seconds, and the apps line reads '<app> <front> in front, <active> active'; seconds and the work-time headline are unchanged. Re-taken 2026-12-13 by round D152-UBAFACTS's test author: a sign-in is the person's act, so the first activity is the 06:26:10 sign-in (8:26 AM), not the first input at 06:31 (hours.first_active, the hours line's filter start and words, and text); only those keys moved, the rest of expected stays the slim edition's answer.",
+ "input": {
+  "day": "2026-11-12",
+  "machine": "WORKSTATION-02",
+  "account": "Analyst",
+  "zone": {
+   "known": true,
+   "offset_minutes": 120,
+   "name": "Egypt Standard Time",
+   "kind": "machine",
+   "dst": null
+  },
+  "settings": {
+   "pause_gap_minutes": 5,
+   "idle_minutes": 10,
+   "clock": "12"
+  },
+  "sessions": [
+   {
+    "account": "Analyst",
+    "start": "2026-11-12 06:26:10",
+    "end": "",
+    "end_basis": "",
+    "is_open": true,
+    "failed_before": 0,
+    "logon_type": "2"
+   }
+  ],
+  "locks": [],
+  "input": [
+   {
+    "app": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+    "start": "2026-11-12 06:31:00",
+    "end": "2026-11-12 07:30:00",
+    "keyboard_s": 900,
+    "mouse_s": 600,
+    "focus_s": 3500,
+    "fg": true
+   },
+   {
+    "app": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "start": "2026-11-12 07:30:00",
+    "end": "2026-11-12 08:13:00",
+    "keyboard_s": 300,
+    "mouse_s": 700,
+    "focus_s": 2500,
+    "fg": true
+   },
+   {
+    "app": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+    "start": "2026-11-12 09:30:00",
+    "end": "2026-11-12 09:39:00",
+    "keyboard_s": 200,
+    "mouse_s": 100,
+    "focus_s": 500,
+    "fg": true
+   }
+  ],
+  "events": [],
+  "correlation": [],
+  "drift": [],
+  "browser_reason": ""
+ },
+ "expected": {
+  "day": "2026-11-12",
+  "date_words": "Thursday 12 November 2026",
+  "machine": "WORKSTATION-02",
+  "account": "Analyst",
+  "zone": {
+   "words": "computer time, Egypt, UTC+02:00",
+   "kind": "machine",
+   "known": true,
+   "offset_minutes": 120.0,
+   "clock": "12"
+  },
+  "bounds": {
+   "start": "2026-11-11 22:00:00",
+   "end": "2026-11-12 22:00:00"
+  },
+  "lines": [
+   {
+    "id": "hours",
+    "label": "Actual work time",
+    "text": "Actual work time: 51 min. First activity at 8:26 AM, last at 11:39 AM. Signed in at 8:26 AM; still signed in at the last record, 11:39 AM.",
+    "event_ids": [],
+    "evidence": "Windows' own record of keyboard, mouse and window time, and the sign-in records",
+    "confidence": "measured",
+    "filter": {
+     "activities": [
+      "input",
+      "logon",
+      "logoff",
+      "unlock",
+      "failed_logon"
+     ],
+     "start": "2026-11-12 06:26:10",
+     "end": "2026-11-12 09:38:59"
+    }
+   },
+   {
+    "id": "apps",
+    "label": "Time in each app",
+    "text": "Time in each app: Documents: Word 1 h 7 min in front, 1 h 7 min active. Web: Chrome 42 min in front, 42 min active.",
+    "event_ids": [],
+    "evidence": "Windows' own record of which window was in front, and for how long",
+    "confidence": "measured",
+    "filter": {
+     "activities": [
+      "input",
+      "app_usage"
+     ],
+     "start": "2026-11-11 22:00:00",
+     "end": "2026-11-12 21:59:59"
+    }
+   },
+   {
+    "id": "web",
+    "label": "On the web",
+    "text": "No web history reached Crow-Eye for this day. Chrome was in use for 16 min; what was opened in it is not in the evidence.",
+    "event_ids": [],
+    "evidence": "the browsers' own history, downloads and searches",
+    "confidence": "not known",
+    "filter": {
+     "activities": [
+      "web_browsing",
+      "site_visit",
+      "web_search",
+      "file_download",
+      "file_upload",
+      "bookmark",
+      "media_playback",
+      "open_tabs"
+     ],
+     "start": "2026-11-11 22:00:00",
+     "end": "2026-11-12 21:59:59"
+    }
+   }
+  ],
+  "hours": {
+   "worked_seconds": 3040.0,
+   "input_seconds": 2800.0,
+   "idle_minutes": 10,
+   "first_active": "2026-11-12 06:26:10",
+   "last_active": "2026-11-12 09:39:00",
+   "last_record": "2026-11-12 09:39:00",
+   "work": [
+    {
+     "start": "2026-11-12 06:31:00",
+     "end": "2026-11-12 06:56:00"
+    },
+    {
+     "start": "2026-11-12 07:30:00",
+     "end": "2026-11-12 07:46:40"
+    },
+    {
+     "start": "2026-11-12 09:30:00",
+     "end": "2026-11-12 09:39:00"
+    }
+   ],
+   "idle": [
+    {
+     "start": "2026-11-12 06:56:00",
+     "end": "2026-11-12 07:30:00",
+     "kind": "idle",
+     "failed": 0,
+     "seconds": 2040.0
+    },
+    {
+     "start": "2026-11-12 07:46:40",
+     "end": "2026-11-12 09:30:00",
+     "kind": "idle",
+     "failed": 0,
+     "seconds": 6200.0
+    }
+   ]
+  },
+  "sessions": [
+   {
+    "account": "Analyst",
+    "start": "2026-11-12 06:26:10",
+    "end": null,
+    "open": true,
+    "logon_type": "2",
+    "pauses": []
+   }
+  ],
+  "kinds": [
+   {
+    "id": "documents",
+    "label": "Documents",
+    "seconds": 1983.1,
+    "apps": [
+     {
+      "name": "Word",
+      "seconds": 1983.1,
+      "input_seconds": 1800.0,
+      "programs": [
+       "WINWORD"
+      ],
+      "first": "2026-11-12 06:31:00",
+      "last": "2026-11-12 09:39:00",
+      "front_seconds": 4000.0,
+      "active_seconds": 4000.0
+     }
+    ]
+   },
+   {
+    "id": "web",
+    "label": "Web",
+    "seconds": 969.0,
+    "apps": [
+     {
+      "name": "Chrome",
+      "seconds": 969.0,
+      "input_seconds": 1000.0,
+      "programs": [
+       "chrome"
+      ],
+      "first": "2026-11-12 07:30:00",
+      "last": "2026-11-12 08:13:00",
+      "front_seconds": 2500.0,
+      "active_seconds": 2500.0
+     }
+    ]
+   }
+  ],
+  "not_work": [],
+  "blocks": [
+   {
+    "kind": "documents",
+    "label": "Documents",
+    "start": "2026-11-12 06:31:00",
+    "end": "2026-11-12 06:56:00",
+    "apps": [
+     "Word"
+    ]
+   },
+   {
+    "kind": "web",
+    "label": "Web",
+    "start": "2026-11-12 07:30:00",
+    "end": "2026-11-12 07:46:40",
+    "apps": [
+     "Chrome"
+    ]
+   },
+   {
+    "kind": "documents",
+    "label": "Documents",
+    "start": "2026-11-12 09:30:00",
+    "end": "2026-11-12 09:39:00",
+    "apps": [
+     "Word"
+    ]
+   }
+  ],
+  "web": {
+   "available": false,
+   "categories": [],
+   "searches": 0,
+   "engines": [],
+   "downloads": [],
+   "uploads": [],
+   "reason": "",
+   "event_ids": []
+  },
+  "files": [],
+  "worth_a_look": [],
+  "numbers": {
+   "activities": 0,
+   "ai": 0,
+   "other": 0,
+   "needs_review": 0
+  },
+  "shared": {
+   "shared": false,
+   "basis": "",
+   "words": ""
+  },
+  "lanes": [
+   {
+    "key": "ai",
+    "label": "AI agent",
+    "count": 0
+   },
+   {
+    "key": "other",
+    "label": "Other",
+    "count": 0
+   }
+  ],
+  "text": "Workday summary\nAnalyst on WORKSTATION-02, Thursday 12 November 2026\nTimes: computer time, Egypt, UTC+02:00\n\nActual work time: 51 min. First activity at 8:26 AM, last at 11:39 AM. Signed in at 8:26 AM; still signed in at the last record, 11:39 AM.\nTime in each app: Documents: Word 1 h 7 min in front, 1 h 7 min active. Web: Chrome 42 min in front, 42 min active.\nOn the web: No web history reached Crow-Eye for this day. Chrome was in use for 16 min; what was opened in it is not in the evidence."
+ }
+}

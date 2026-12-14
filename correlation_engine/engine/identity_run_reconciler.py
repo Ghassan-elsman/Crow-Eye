@@ -322,6 +322,14 @@ def get_run_registry(db_path: str, run_group_id: str) -> Dict[str, Any]:
     try:
         conn.execute("PRAGMA busy_timeout=30000")
         cursor = conn.cursor()
+        # a link of a wing's unfinished run the run does not list is not
+        # read (D152-CEBAR3) - the runs it does not list are read once
+        # here, not once per statement below
+        from .database_persistence import unlisted_wing_runs
+        unlisted = unlisted_wing_runs(conn)
+
+        def listed_wings(rows):
+            return sorted({wing for wing, eid in rows if (eid, wing) not in unlisted})
 
         cursor.execute(
             """
@@ -335,13 +343,12 @@ def get_run_registry(db_path: str, run_group_id: str) -> Dict[str, Any]:
         for identity_pk, identity_key, display_name, first_wing_name in cursor.fetchall():
             cursor.execute(
                 """
-                SELECT DISTINCT wing_name FROM identity_wing_links
+                SELECT DISTINCT wing_name, execution_id FROM identity_wing_links
                 WHERE identity_pk = ? AND sub_pk IS NULL
-                ORDER BY wing_name
                 """,
                 (identity_pk,)
             )
-            wings = [r[0] for r in cursor.fetchall()]
+            wings = listed_wings(cursor.fetchall())
 
             cursor.execute(
                 "SELECT sub_pk, sub_key, display_name FROM run_sub_identities WHERE identity_pk = ? ORDER BY sub_key",
@@ -351,16 +358,15 @@ def get_run_registry(db_path: str, run_group_id: str) -> Dict[str, Any]:
             for sub_pk, sub_key, sub_display in cursor.fetchall():
                 cursor.execute(
                     """
-                    SELECT DISTINCT wing_name FROM identity_wing_links
+                    SELECT DISTINCT wing_name, execution_id FROM identity_wing_links
                     WHERE identity_pk = ? AND sub_pk = ?
-                    ORDER BY wing_name
                     """,
                     (identity_pk, sub_pk)
                 )
                 subs.append({
                     'sub_key': sub_key,
                     'display_name': sub_display,
-                    'wings': [r[0] for r in cursor.fetchall()],
+                    'wings': listed_wings(cursor.fetchall()),
                 })
 
             identities.append({

@@ -88,11 +88,28 @@ class TheSessionStore(unittest.TestCase):
 
 
 class BesideTheCase(unittest.TestCase):
+    """utils/case_cache.py, the answers kept beside the case (D152 item 4, rewritten by the
+    test author; locked by correlation_engine/tests/D152-LOCK.sha256).
 
-    def test_an_empty_wal_touched_is_not_a_change(self):
+    The intended key: an answer outlives every READ of the case (opening a database, an empty
+    -wal created or touched, a loader setting WAL mode on a database already in it) and dies
+    with every committed WRITE - whether the write grew the file or fitted in its existing pages,
+    and whether it still sits in the -wal or was checkpointed. 0.15.2's size-only signature
+    (8c334d8) keeps the first half and loses the second: a re-parse that adds a row to a page
+    with room left changes no size, so the stale answer is served.
+
+    The two tests that were here before predate the size-only key and failed on rel-0152 for
+    the wrong reason - they changed the case by hand (32 zero bytes written into the -wal, an
+    os.utime on the .db) rather than by a write. They now write through SQLite."""
+
+    def _ta(self):
         ta = os.path.join(tempfile.mkdtemp(prefix="cc_"), "Target_Artifacts")
         os.makedirs(ta)
-        _db(ta, "a.db")
+        return ta
+
+    def test_an_empty_wal_touched_is_not_a_change(self):
+        ta = self._ta()
+        db = _db(ta, "a.db")
         wal = os.path.join(ta, "a.db-wal")
         open(wal, "wb").close()
         sig = case_cache.signature(ta)
@@ -100,24 +117,76 @@ class BesideTheCase(unittest.TestCase):
         later = time.time() + 5
         os.utime(wal, (later, later))                  # a reader opened it
         self.assertEqual("ANSWER", case_cache.get(ta, "k", "Charts", "x.json"))
-        with open(wal, "wb") as handle:                # a WAL that holds pages
-            handle.write(b"\0" * 32)
-        self.assertIsNone(case_cache.get(ta, "k", "Charts", "x.json"))
+        # A row written that still sits in the WAL (no checkpoint yet) is a change.
+        os.remove(wal)
+        conn = sqlite3.connect(db)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.close()
+        case_cache.put(ta, "k", "ANSWER", "Charts", "x.json")
+        self.assertEqual("ANSWER", case_cache.get(ta, "k", "Charts", "x.json"))
+        writer = sqlite3.connect(db)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO t VALUES (2)")
+        writer.commit()
+        try:
+            self.assertGreater(os.path.getsize(db + "-wal"), 0)
+            self.assertIsNone(case_cache.get(ta, "k", "Charts", "x.json"))
+        finally:
+            writer.close()
 
     def test_stale_entries_are_dropped_when_one_is_stored(self):
-        ta = os.path.join(tempfile.mkdtemp(prefix="cc_"), "Target_Artifacts")
-        os.makedirs(ta)
+        ta = self._ta()
         db = _db(ta, "a.db")
         case_cache.put(ta, "old", 1, "Charts", "y.json")
+        size = os.path.getsize(db)
         conn = sqlite3.connect(db)
-        conn.execute("INSERT INTO t VALUES (3)")
+        conn.execute("INSERT INTO t VALUES (3)")       # fits in the page: no growth
         conn.commit()
         conn.close()
-        later = time.time() + 5
-        os.utime(db, (later, later))
+        self.assertEqual(size, os.path.getsize(db))
         case_cache.put(ta, "new", 2, "Charts", "y.json")
         with open(case_cache.path_for(ta, "Charts", "y.json"), encoding="utf-8") as h:
             self.assertEqual(["new"], list(json.load(h)))
+
+    def test_a_reparse_that_keeps_the_file_size_is_a_change(self):
+        for wal in (False, True):
+            ta = self._ta()
+            db = _db(ta, "a.db")
+            if wal:
+                c = sqlite3.connect(db)
+                c.execute("PRAGMA journal_mode=WAL")
+                c.close()
+            case_cache.put(ta, "k", "ANSWER", "Charts", "z.json")
+            size = os.path.getsize(db)
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO t VALUES (4)")
+            conn.commit()
+            if wal:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.close()
+            self.assertEqual(size, os.path.getsize(db), "the write was meant to fit in a page")
+            self.assertIsNone(case_cache.get(ta, "k", "Charts", "z.json"),
+                              "a stale answer was served after a same-size re-parse (wal=%s)"
+                              % wal)
+
+    def test_reading_the_case_is_not_a_change(self):
+        for wal in (False, True):
+            ta = self._ta()
+            db = _db(ta, "a.db")
+            if wal:
+                c = sqlite3.connect(db)
+                c.execute("PRAGMA journal_mode=WAL")
+                c.close()
+            case_cache.put(ta, "k", "ANSWER", "Charts", "r.json")
+            for _ in range(2):                         # a loader: read-write open, read, close
+                conn = sqlite3.connect(db)
+                if wal:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("SELECT COUNT(*) FROM t").fetchone()
+                conn.close()
+            self.assertEqual("ANSWER", case_cache.get(ta, "k", "Charts", "r.json"),
+                             "reading the case threw the answer away (wal=%s)" % wal)
 
 
 if __name__ == "__main__":

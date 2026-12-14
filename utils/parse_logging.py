@@ -319,6 +319,11 @@ class _QueueRecordHandler(logging.Handler):
             item = {"name": record.name, "levelno": record.levelno,
                     "levelname": record.levelname, "msg": record.getMessage(),
                     "created": record.created, "process": record.process}
+            # a case's evidence line stays a case's (logging_setup
+            # _NotCaseOnlyFilter): the mark crosses the process boundary
+            # with the record (round AUD-E, E4)
+            if getattr(record, "case_only", False):
+                item["case_only"] = True
         except Exception:
             return
         with self._buffer_lock:
@@ -376,14 +381,19 @@ def forward_log_records(msg):
 
 
 def forward_log_record(msg):
-    """File a record sent by ``install_child_logging`` in THIS process's logs."""
+    """File a record sent by ``install_child_logging`` in THIS process's logs.
+    A record the child marked case-only keeps the mark, so app.log's filter
+    (logging_setup._NotCaseOnlyFilter) drops it here too (round AUD-E, E4)."""
     try:
         created = msg.get("created") or time.time()
-        record = logging.makeLogRecord({
+        fields = {
             "name": msg.get("name") or "child", "levelno": int(msg.get("levelno") or logging.INFO),
             "levelname": msg.get("levelname") or "INFO", "msg": msg.get("msg") or "",
             "args": None, "created": created, "msecs": (created - int(created)) * 1000,
-            "process": msg.get("process")})
+            "process": msg.get("process")}
+        if msg.get("case_only"):
+            fields["case_only"] = True
+        record = logging.makeLogRecord(fields)
         logger = logging.getLogger(record.name)
         if logger.isEnabledFor(record.levelno):
             logger.handle(record)

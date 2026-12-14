@@ -38,8 +38,8 @@ from timeline.data import artifact_map  # noqa: E402
 # Registry tables are NOT all created by Regclaw. The SECURITY-hive tables -
 # audit_policy, local_groups, lsa_policy, lsa_secrets - live in
 # `security_hive.py`, and the account tables in `user_identity.py`. Reading one
-# file per family is exactly the blind spot that keeps `UserAccounts` out of
-# Sentinel's schema to this day; a check that reads only Regclaw would report
+# file per family is exactly the blind spot that kept `UserAccounts` out of
+# a downstream schema; a check that reads only Regclaw would report
 # four perfectly good mappings as broken.
 def _p(*parts):
     return os.path.join(REPO, "Artifacts_Collectors", *parts)
@@ -78,6 +78,8 @@ OTHER_PARSERS = {
     # AI agent sessions. One parser for live and offline: it reads the
     # profile folders under a Users root, either this machine's or an image's.
     "ai_agents.db": [_p("AI_Agent_Claw.py")],
+    # The live process snapshot. Live only: a process list has no offline form.
+    "processes.db": [_p("Process_Claw.py")],
 }
 
 BRIDGE = os.path.join(REPO, "timeline", "timeline_bridge.py")
@@ -328,7 +330,8 @@ class EntriesAreWellFormed(unittest.TestCase):
         """
         for artifact, entries in artifact_map.TIMESTAMP_MAPPINGS.items():
             for entry in entries:
-                if entry[1] in ("last_written", "last_write", "key_last_write"):
+                if entry[1] in ("last_written", "last_write", "key_last_write",
+                                "bag_last_written"):
                     continue
                 self.assertFalse(
                     artifact_map.is_key_time(entry),

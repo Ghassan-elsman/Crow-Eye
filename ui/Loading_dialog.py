@@ -1009,7 +1009,13 @@ class LoadingDialog(QtWidgets.QDialog):
         self.animation_timer = QTimer()
         self.animation_timer.timeout.connect(self._animate_dots)
         self.animation_timer.start(500)  # 500ms interval
-        
+
+        # none of the three has a Qt parent: stopped before Python shuts down
+        # (utils.qt_exit)
+        from utils.qt_exit import stop_on_quit
+        for timer in (self.glow_timer, self.progress_text_timer, self.animation_timer):
+            stop_on_quit(timer)
+
         self.dot_state = 0  # 0, 1, 2 for ".", "..", "..."
         
     def update_glow(self):

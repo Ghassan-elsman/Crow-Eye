@@ -8,7 +8,7 @@
 Crow-Eye doesn't just <em>detect</em> — it <strong>reconstructs what actually happened</strong> on the timeline, from acquisition all the way to a verdict traceable to its source records.</p>
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-![Version](https://img.shields.io/badge/version-0.15.1-brightgreen.svg)
+![Version](https://img.shields.io/badge/version-0.15.2-brightgreen.svg)
 ![Correlation Engine](https://img.shields.io/badge/Correlation%20Engine-1.8.0-8a2be2.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational.svg)
 ![Python](https://img.shields.io/badge/python-3.12-blue.svg)
@@ -16,74 +16,6 @@ Crow-Eye doesn't just <em>detect</em> — it <strong>reconstructs what actually 
 [![GitHub stars](https://img.shields.io/github/stars/Ghassan-elsman/Crow-Eye)](https://github.com/Ghassan-elsman/Crow-Eye/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/Ghassan-elsman/Crow-Eye)](https://github.com/Ghassan-elsman/Crow-Eye/issues)
 [![Last commit](https://img.shields.io/github/last-commit/Ghassan-elsman/Crow-Eye)](https://github.com/Ghassan-elsman/Crow-Eye/commits)
-
----
-
-## 📥 Download & Install
-
-> **Recommended:** get the packaged Windows build (**MSI installer / EXE**) from the official website — no Python setup, runs out of the box.
-
-### ▶️ [Download Crow-Eye for Windows → crow-eye.com/download](https://crow-eye.com/download)
-
-The **installed MSI/EXE build is the recommended way to run Crow-Eye**, and it is our **top priority for updates**:
-
-- 🛡️ **Fastest fixes.** When an issue is found or a bug is reported, we release an updated EXE **as soon as possible** — the packaged build is where fixes land first.
-- 🔄 **Built-in auto-update.** In the installed app, open **Settings → Updates** to **check for updates and install them automatically** — no manual reinstall.
-- 📦 **Zero setup.** No Python, Node, or dependency installation required.
-
-> Prefer to run from source? See **[Quick Start](#-quick-start)** below. The from-source build is intended for contributors and **does not include the auto-updater** — use the MSI/EXE for automatic updates.
-
-
-### 📘 [Interactive User Guide → crow-eye.com/user-guide](https://crow-eye.com/user-guide.html)
-
-New to Crow-Eye, or want the deep dive? The **detailed, interactive user guide** walks through every feature — acquisition, parsing, the Timeline, chart dashboards, UBA, the Correlation Engine and Eye — on a **clickable map of the whole application**, so you can jump straight to the part you need.
-
-## 🚀 Quick Start
-
-### Option A — Installed build (recommended)
-Download the **MSI/EXE** from [crow-eye.com/download](https://crow-eye.com/download), install, and launch **Crow-Eye** as Administrator. Create a case and start analyzing.
-
-### Option B — Run from source (developers)
-
-> For contributors and advanced users. This path **does not include the auto-updater** — use the MSI/EXE for automatic updates.
-
-**Requirements** (installed automatically on first run):
-- Python 3.12.4
-- **Node.js & npm** — required for **Timeline Visualization**
-- Key packages: PyQt5, python-registry, pywin32, pandas, streamlit, altair, olefile, windowsprefetch, sqlite3, colorama, setuptools
-
-**Recommended hardware**
-
-| | Minimum | Recommended for large cases |
-|---|---|---|
-| **RAM** | 8 GB | 16 GB+ (MFT/USN sets of millions of records) |
-| **Disk** | 5 GB free | Free space ≥ 2× the size of the evidence being parsed |
-| **CPU** | 4 cores | 8+ cores |
-| **OS** | Windows 10/11 (full) · Linux (offline & image analysis) | — |
-
-> Correlation streams in constant memory for very large datasets, so RAM is rarely the hard limit — disk throughput and free space usually are.
-
-**Launch** (run as Administrator so Crow-Eye can access system artifacts):
-
-```bash
-python "Crow Eye.py"
-```
-
-The main interface opens, you create a case, and all analysis output is organized under that case directory for later review and reporting.
-
-> 🖥️ **Cross-platform note:** on **Linux**, live parsers are disabled automatically and Crow-Eye runs in **offline / forensic-image** mode. Full live acquisition is Windows-only.
-
-**On Linux** (tested on Debian 12 with the system Python), install the venv module and Qt's system libraries once, then start Crow-Eye the same way. It creates `crow_eye_venv/` and installs everything else into it:
-
-```bash
-sudo apt install python3-venv libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 \
-    libxcb-image0 libxcb-render-util0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
-    libasound2 libpango-1.0-0 libpangoft2-1.0-0
-python3 "Crow Eye.py"
-```
-
-`requirements.txt` lists the same packages for a manual or container install. On a machine with no GPU (a VM without passthrough, a container), web views switch to software rendering on their own.
-
 
 ## Table of Contents
 - [Overview](#overview)
@@ -97,7 +29,6 @@ python3 "Crow Eye.py"
 - [🔧 Analysis Modes](#-analysis-modes)
   - [📎 Import Evidence (third-party data)](#-import-evidence-third-party-data)
 - [🧠 User Behavior Analytics (UBA)](#-user-behavior-analytics-uba)
-- [🤖 AI Agent Forensics](#-ai-agent-forensics)
 - [🧩 Correlation Engine](#-correlation-engine)
 - [👁️ Eye — The Forensics AI Assistant](#️-eye--the-forensics-ai-assistant)
 - [📖 Eye-Describe — Byte-Level Artifact Knowledge Base](#-eye-describe--byte-level-artifact-knowledge-base)
@@ -124,7 +55,7 @@ That reconstruction-first design is exactly what it takes to **hunt APT and nati
 - 🖥️ **Cross-platform** — full live + offline analysis on **Windows**; **offline analysis and forensic-image parsing on Linux** (live parsers are Windows-only).
 - 🔒 **Private by design** — **0 ms of data sent off-device**; the Eye AI assistant can run fully **air-gapped**.
 - 🧾 **Court-grade** — evidence is cryptographically sealed and every step is auditable.
-- 📦 **Current version:** 0.15.1 · **Correlation Engine:** 1.8.0 · **License:** GPL-3.0.
+- 📦 **Current version:** 0.15.2 · **Correlation Engine:** 1.8.0 · **License:** GPL-3.0.
 
 ## ✨ Highlights
 
@@ -133,7 +64,7 @@ That reconstruction-first design is exactly what it takes to **hunt APT and nati
 - **Artifact-deep, not log-shallow.** Prefetch, Amcache, ShimCache, SRUM, MFT, USN, LNK/JumpLists and more survive the log clearing and "living-off-the-land" tricks that blind log-only tools.
 - **The Eye AI assistant** — natural-language forensic investigation with an auditable, tamper-evident chain of custody, runnable in the cloud, on a private server, or fully offline.
 - **User Behavior Analytics (UBA)** — turns raw artifacts into a plain-English, HR/examiner-readable activity story.
-- **Sentinel Glance — tools built for Crow-Eye Sentinel, in the open-source engine.** Shadow copies (hidden ones included) browsed, compared and recovered from; deleted files recovered from their MFT record; App Acquisition; NTFS integrity checks with delta MFT parsing; and the Behavioural engine with 18 Behaviour Wings. They were built for [Crow-Eye Sentinel](https://crow-eye.com/sentinel), our paid enterprise platform for Continuous Forensic Reconstruction, and we give them to the community here, free.
+- **Sentinel Glance — tools built for Crow-Eye Sentinel, in the open-source engine.** Shadow copies (hidden ones included) browsed, compared and recovered from; deleted files recovered from their MFT record; App Acquisition; NTFS integrity checks with delta MFT parsing; and the Behavioural engine with its Behaviour Wings. They were built for [Crow-Eye Sentinel](https://crow-eye.com/sentinel), our paid enterprise platform for Continuous Forensic Reconstruction, and we give them to the community here, free.
 - **Free & open-source (GPL-3.0)** — auditable by anyone, with an active research and documentation effort.
 
 ## 👥 Who Crow-Eye Is For
@@ -159,13 +90,12 @@ Crow-Eye is built as an integrated loop — each stage feeds the next, from raw 
 | **[Offline Importer](#-analysis-modes)** | SCAN → COLLECT → PARSE artifacts from any collected folder into the case. | ② Ingest |
 | **[Artifact Parsers](#-supported-artifacts)** | Registry, execution, file-system, user-activity, event-log and browser parsers — live and offline. | ② Ingest |
 | **[Parse Status & Case Logs](#️-architecture)** | One outcome per artifact on every parse, a *Why empty?* answer for every empty table, and per-component logs for each case. | ③ Case |
-| **[Chart Dashboards](#-chart-dashboards)** | Six dashboards (SRUM, MFT/USN, LNK & Jump Lists, Prefetch, User Activity, Browser), each opened from its own table. | ④ Analyse |
+| **[Chart Dashboards](#-chart-dashboards)** | Seven dashboards (SRUM, MFT/USN, LNK & Jump Lists, Prefetch, User Activity, Browser, AI Agents), each opened from its own table. | ④ Analyse |
 | **[Database Search](#-search--export)** | Full-text search across every database in the case, imported evidence included. | ④ Analyse |
 | **[Interactive Timeline](#️-interactive-timeline-visualization)** | Identity-threaded timeline (Heat Map / Week / Day), read straight from the case databases. | ④ Analyse |
 | **[User Behavior Analytics (UBA)](#-user-behavior-analytics-uba)** | Rule-driven, plain-English "what did this user do" activity story — 81 behaviours. | ④ Analyse |
-| **[AI Agent Forensics](#-ai-agent-forensics)** | Every AI coding agent on the machine — prompts, commands (program · exit code · duration), saved file versions and pages driven — each step linked to the Windows artifact that recorded the same act. | ④ Analyse |
 | **[Dynamic Linking](#-dynamic-linking)** | Non-destructive overlay that turns SIDs, MACs and hashes into names inline. | ④ Analyse |
-| **[Correlation Engine](#-correlation-engine)** | Three engines (Time-Window, Identity, Behavioural) and 35 ready Wings, via Feathers · Wings · Engines · Pipelines. | ④ Analyse |
+| **[Correlation Engine](#-correlation-engine)** | Three engines (Time-Window, Identity, Behavioural) and 40 ready Wings, via Feathers · Wings · Engines · Pipelines. | ④ Analyse |
 | **[Shadow Copies & File Browser](#️-architecture)** | Every shadow copy (hidden ones too), what made it, what changed between copies; this machine, a copy, an image or the saved MFT listing browsed with what the case knows about each file. | ② Ingest · ④ Analyse |
 | **[Recovery & App Acquisition](#️-architecture)** | Files collected or recovered into the case from a copy, an image or this machine; deleted files recovered from their MFT record; a program with everything that belongs to it. Listed under Case → Recovered & Collected Files. | ② Ingest |
 | **[Eye — AI Assistant](#️-eye--the-forensics-ai-assistant)** | GEP-governed investigation assistant with the sealed **Narrative Map** case memory. | ⑤ AI |
@@ -206,7 +136,7 @@ flowchart TB
         TAB["ARTIFACT TABLES<br/>Anatomy · Why empty?"]
         VIZ["CHART<br/>DASHBOARDS"]
         SRCH["DATABASE<br/>SEARCH"]
-        CE["CORRELATION ENGINE<br/>Time · Identity · Behaviour<br/>35 Wings"]
+        CE["CORRELATION ENGINE<br/>Time · Identity · Behaviour<br/>44 Wings"]
         DL["DYNAMIC LINKING<br/>SID · MAC · hash → name"]
         TL["TIMELINE<br/>heat map · day"]
         UBA["USER BEHAVIOR<br/>ANALYTICS"]
@@ -320,7 +250,7 @@ flowchart TB
     subgraph DOORS["② INGEST · six doors"]
         L1["CROW-CLAW<br/>crow_claw/<br/>copy · VSS · raw disk"]
         L3["OFFLINE IMPORTER<br/>Offline_Importer/<br/>SCAN → COLLECT → PARSE"]
-        L2["IMAGE PARSING<br/>Forensics_Image_parsing/<br/>dissect.target · no mounting"]
+        L2["IMAGE PARSING<br/>Forensics_Image_parsing/<br/>libyal readers · no mounting"]
         L0["LIVE PARSE<br/>Parse All Artifacts<br/>admin · up to 4 workers"]
         L4["IMPORT EVIDENCE<br/>FeatherImporter"]
         L5["RECOVERY TOOLS<br/>app_acquisition/<br/>File Browser · Shadow Copies<br/>App Acquisition · MFT carve"]
@@ -368,8 +298,8 @@ flowchart TB
 | Door | Module | What it does | Writes |
 |---|---|---|---|
 | **Live parse** | `Crow Eye.py` → `utils/concurrency/standalone_parsers.py` | Parses this machine in place. Needs administrator rights. Runs the parsers in a process pool (up to four workers), with MFT and USN in a process of their own beside it; their correlation runs once both finish. The `$MFT` is read through its own data runs, so a fragmented MFT is read whole (one examined C: drive was in 17 fragments; the first held 205,056 of 3.3 million records). | `Target_Artifacts/*.db` |
-| **Crow-Claw** | `Artifacts_Collectors/crow_claw/` | Live acquisition: copies registry hives with their `.LOG1`/`.LOG2`, NTUSER.DAT and UsrClass.dat, Prefetch, AmCache, LNK and Jump Lists, `$MFT`, the USN journal, Recycle Bin, event logs, SRUM, ShimCache, browsers and partition information. Standard copy always; Volume Shadow Copy and raw-disk access when elevated. | One folder per artifact type, and `collection_manifest.json` with MD5 and SHA-256 of every file |
-| **Image parsing** | `Artifacts_Collectors/Forensics_Image_parsing/` | Reads E01/Ex01, VHDX/VHD, VMDK, ISO and raw (`dd`/`img`/`001`, multi-part sets included) through `dissect.target` — nothing is mounted. Reuses the Offline Importer's collector and coordinator, then parses in `image` mode. | `Target_Artifacts/*.db` |
+| **Crow-Claw** | `Artifacts_Collectors/crow_claw/` | Live acquisition: copies registry hives with their `.LOG1`/`.LOG2`, NTUSER.DAT and UsrClass.dat, Prefetch, AmCache, LNK and Jump Lists, `$MFT`, the USN journal, Recycle Bin, event logs, SRUM, ShimCache, browsers and partition information. Standard copy always; Volume Shadow Copy and raw-disk access when elevated. The standard copy, and every live parser that reads evidence in place (Prefetch, LNK and Jump Lists, Recycle Bin, browsers, setupapi, custody hashing), reads through one helper, `crow_claw/core/source_read.py`, which holds each source's last-access time, so reading a file does not change it. A copy that fails part way leaves no partial file and never overwrites an earlier copy. | One folder per artifact type, and `collection_manifest.json` with MD5 and SHA-256 of every file |
+| **Image parsing** | `Artifacts_Collectors/Forensics_Image_parsing/` | Reads E01/Ex01, VHDX/VHD, VMDK, ISO and raw (`dd`/`img`/`001`, multi-part sets included) through the libyal readers (`pyewf`, `pyvhdi`, `pyvmdk`, `pyvsgpt`, `pyfsntfs`, `pyfsfat`, `pyfsext`) and Crow-Eye's own MBR and raw readers — nothing is mounted. Reuses the Offline Importer's collector and coordinator, then parses in `image` mode. | `Target_Artifacts/*.db` |
 | **Offline Importer** | `Artifacts_Collectors/Offline_Importer/` | **SCAN** detects artifact types by name and extension into `.artifact_scan_index.json`; **COLLECT** copies what was found into `live_acquisition/` with a SHA-256 of each file; **PARSE** hands each artifact to `ParserInvoker`, which calls the matching `offline_parsers/offline_*.py`. Works on any Velociraptor, KAPE or EDR collection. | `Target_Artifacts/*.db` |
 | **Import Evidence** | `correlation_engine/feather/importer.py` (`FeatherImporter`) | Brings in third-party output: SQLite is copied verbatim; CSV and JSON are converted to a feather-shaped SQLite with its own `feather_metadata`; documents (PDF, HTML, text, mail) are copied as they are. | `Target_Artifacts/Imported_Evidence/` and `imported_evidence_manifest.json` (SHA-256 of source and copy) |
 | **Recovery tools** | `Artifacts_Collectors/app_acquisition/` (`collector.py`, `deleted_recovery.py`, `restore.py`), `shadow_copies.py`, `vss_reader.py`, `shadow_compare.py` | Takes files themselves into the case: ticked in the File Browser from this machine, an image or a shadow copy; recovered from the shadow copy that still holds a deleted or changed file (Shadow Copies → *What changed*); a program with everything that belongs to it (App Acquisition); or a deleted file carved from its MFT record, refused when the record was reused and saved with its overwrite risk when some of its clusters are in use again. Each run is logged and written to the chain of custody. Listed under **Case → Recovered & Collected Files**. | `app_acquisition/<run>/` with `app_manifest.json` (SHA-256 of each file); `Restores/restore_*.json` for files put back on the machine |
@@ -384,12 +314,13 @@ flowchart TB
 | AmCache | `amcacheparser.py` | `offline_AmCacheClaw.py` | `amcache.db` | InventoryApplication, InventoryApplicationFile, InventoryDriver … |
 | ShimCache | `shimcash_claw.py` | `offline_ShimCacheClaw.py` | `shimcache.db` | shimcache_entries |
 | SRUM | `SRUM_Claw.py` | `offline_SRUM_Claw.py` | `srum_data.db` | application usage, network usage and connectivity, energy, app timeline (with the PE link time and CheckSum of the build that ran), metadata |
-| Event logs | `WinLog_Claw.py` | `offline_WinLog_Claw.py` | `Log_Claw.db` | SystemLogs, SecurityLogs, ApplicationLogs |
+| Event logs | `WinLog_Claw.py` | `offline_WinLog_Claw.py` | `Log_Claw.db` | SystemLogs, SecurityLogs, ApplicationLogs, partition_diagnostic, driver_frameworks_usermode, setupapi_dev_log |
 | Recycle Bin | `recyclebin_claw.py` | `offline_RecycleBinClaw.py` | `recyclebin_analysis.db` | recycle_bin_entries |
 | $MFT | `MFT_Claw.py` (+ `ntfs_integrity.py`, `ntfs_digest_map.py`, `logfile_restart.py`) | `offline_MFTClaw.py` | `mft_claw_analysis.db` | mft_records, mft_standard_info, mft_file_names, mft_data_attributes, ntfs_integrity_findings |
 | USN journal | `USN_Claw.py` | `offline_USNClaw.py` | `USN_journal.db` | journal_events, deleted_entries |
 | MFT ↔ USN | `mft_usn_correlator.py` | `offline_MFT_USN_Correlator.py` | `mft_usn_correlated_analysis.db` | mft_usn_correlated, filename_changes |
 | Browsers | `Browser_Claw.py` | `offline_BrowserClaw.py` | `browser_analysis.db` | 37 tables — history, downloads, cookies, Gecko history … |
+| AI Agents | `AI_Agent_Claw.py` | `offline_AIAgentClaw.py` | `ai_agents.db` | `ai_agent_sessions`, `ai_agent_steps`, `ai_agent_file_versions`, `ai_agent_processes`, `ai_agent_settings`, `ai_agent_memory`, `ai_agent_automations` — what Claude Code, Codex, Gemini CLI, GitHub Copilot, Antigravity and Roo/Kilo/Cline were asked, the commands and programs they ran, the files they changed and the copies saved before, their processes, what they were allowed to do, the instruction and memory files they read (with earlier versions), and what runs on its own (hooks, scheduled tasks, MCP servers, Windows tasks and Run keys that start an AI CLI) |
 
 **Two repairs happen before a parser reads anything, and neither touches the evidence:**
 
@@ -460,12 +391,12 @@ None of these requires another. Each opens the case databases **read-only**, and
 
 | Reader | Module | What it does |
 |---|---|---|
-| **Chart dashboards** | `visualizations/` | Six dashboards — SRUM, MFT/USN, LNK & Jump Lists, Prefetch, User Activity (Shell Items & Registry), Browser — opened by the **Charts** button on their own tables. Each is a Qt dialog hosting a React page; a `QWebChannel` bridge serves the page its data from the case databases. |
+| **Chart dashboards** | `visualizations/` | Seven dashboards — SRUM, MFT/USN, LNK & Jump Lists, Prefetch, User Activity (Shell Items & Registry), Browser, AI Agents — opened by the **Charts** button on their own tables. Each is a Qt dialog hosting a React page; a `QWebChannel` bridge serves the page its data from the case databases. |
 | **Database Search** | `ui/database_search_dialog.py` → `data/unified_search_engine.py` | Searches every database it discovers in the case, imported evidence included. Case-sensitive, exact and regular-expression modes, and an optional time filter on each table's detected timestamp columns. |
 | **Timeline** | `timeline/` | Heat map (per day), week and lane views. `data/artifact_map.py` is the one map of what it plots: 18 artifact types and their time columns. Registry key write times are bounded (*no later than*) and drawn hollow, so they cannot pass for an exact event time. Applies its own lightweight grouping — no correlation run needed. |
 | **User Behavior Analytics** | `uba/` | Replays the case through 81 declarative rules in `uba/config/behavior_rules.json` (44 routine, 33 notable, 3 suspicious, 1 critical) into a plain-English activity story. Sign-in sessions are built from Security events 4624/4634/4647, paired by LogonId. Every statement opens its backing record. |
 | **Dynamic Linking** | `dynamic_mapping/` | 22 rules gather identity mappings — SID → user, MAC → network, hash → file name, USB serial → device, volume GUID → volume name and more — into `Crow_Intelligence.db` by `ATTACH`ing each case database read-only. The artifact tables then show the resolved name beside the raw value through a per-row lookup on the attached database. It changes how a record *reads*, never the record. After each run a statistics window (and `dynamic_linking.log`) shows what every rule read and added, from which database and table, and how many rows of each artifact table now carry a linked name. |
-| **Correlation Engine** | `correlation_engine/` | Turns artifacts into feathers, applies Wings with the Time-Window, Identity or Behavioural engine (each Wing's category picks the engine; 35 Wings ship: 11 Identity, 6 Time, 18 Behaviour), and runs them as Pipelines into `correlation_results.db`. Detailed in [Correlation Engine](#-correlation-engine). |
+| **Correlation Engine** | `correlation_engine/` | Turns artifacts into feathers, applies Wings with the Time-Window, Identity or Behavioural engine (each Wing's category picks the engine; 44 Wings ship: 11 Identity, 9 Time, 24 Behaviour), and runs them as Pipelines into `correlation_results.db`. Detailed in [Correlation Engine](#-correlation-engine). |
 
 #### ⑤ AI layer — how a question travels
 
@@ -487,6 +418,7 @@ sequenceDiagram
     B->>W: run off the UI thread
     W->>CM: process_query
     CM->>CM: history · Narrative Map · knowledge base (RAG)
+    CM->>CM: earlier questions folded: question · result digest · answer
     CM->>CM: older tool results compacted (recall_result brings one back)
     CM->>QP: prompt + 33 tool definitions
     loop until an answer or the iteration limit
@@ -507,15 +439,76 @@ sequenceDiagram
 | **ContextManager** | `eye/services/context_manager.py` | Builds each turn: conversation history, the Narrative Map, retrieved knowledge, and the tool catalogue. |
 | **QueryProcessor** | `eye/services/query_processor.py` | The agentic loop: ask the model, run the tool it calls, feed the result back, until it answers. |
 | **ModelRouter & backends** | `eye/services/model_router.py`, `eye/backends/` | Command-line agents (Claude Code and Codex on your own sign-in, Gemini CLI, Ollama CLI and others), local servers (Ollama, LM Studio, vLLM) or cloud APIs (OpenAI, Anthropic, Gemini, OpenRouter, Mistral, Groq and more). A local model keeps the whole loop on the machine; a command-line agent or cloud API sends the conversation to its provider. |
+| **Settings** | `eye/services/config_manager.py` | The investigator's model setup and Eye settings are kept per user in `%APPDATA%\CrowEye\config`, beside the case history, so an update or reinstall keeps them. The schema, presets, tool catalogue and knowledge base ship with the app. |
 | **Backend doctor** | `eye/services/backend_doctor.py` | Checks the model setup in order: provider, model name, API key, command-line tool or local server, connection, one tiny real request, tool use and effort. Each problem comes with its fix; results are kept in `EYE_Logs/eye_backend_doctor.jsonl`. |
 | **Tools** | `configs/llm_config.json` | 33 tools: database queries and schema, artifact and semantic search, the timeline sweep, user behaviour, correlation results and wing authoring, imported evidence, threat intelligence, recalling an earlier result, and the ten `report_*` tools. |
-| **Result compaction** | `eye/services/result_compaction.py` | Once the raw tool output in a request passes a threshold, older results go to the model as short digests; the newest stay whole. The full results stay in the sealed history, one `recall_result` call away. |
+| **Result compaction** | `eye/services/result_compaction.py` | Once the raw tool output in a request passes a threshold, older results go to the model as short digests; the newest stay whole. Each earlier question goes to the model as the question, one digest of its tool results and its answer. The full results stay in the sealed history, one `recall_result` call away, so a question late in a long conversation no longer pays for every earlier question's tool output. |
 | **Claim check** | `eye/services/claim_check.py` | Looks up every specific value in an answer (times to the minute, paths, SIDs, hashes, USB VID/PID) in the tool results the Eye read, and lists under the answer the ones it could not find. A time found only after a whole-hour shift is listed apart, as a time-zone conversion to verify. The answer itself is not changed. |
 | **Knowledge base** | `configs/knowledge_base/` | Artifact guides and the live schema reference, retrieved per question — by embeddings when a model is configured, by a built-in BM25 index when not. |
 | **Narrative Map** | `eye/services/narrative_map_service.py` | Verdict → narrative → evidence, written by the Eye and the analyst alike, hash-chained in `EYE_Logs/narrative_map_audit.jsonl` and injected into every prompt. |
 | **EvidenceSeal** | `eye/services/evidence_seal.py` | Seals the SHA-256 of the exact bytes of every prompt in a hash-chained `EYE_Logs/eye_payload_seal.jsonl`. |
 | **Compliance** | `ProtocolCompliancePanel` | Shows live per-rule GEP status verified from the seal chain and `EYE_Logs/`; **Export Audit JSON** writes `EYE_Logs/audit_trail.json`. |
 | **Living Report** | `report_*` tools | Built by the Eye alone — sections, data tables, images, charts, timelines, heat maps and chain of custody — exported as CSV, JSON or HTML. |
+
+## 📥 Download & Install
+
+> **Recommended:** get the packaged Windows build (**MSI installer / EXE**) from the official website — no Python setup, runs out of the box.
+
+### ▶️ [Download Crow-Eye for Windows → crow-eye.com/download](https://crow-eye.com/download)
+
+The **installed MSI/EXE build is the recommended way to run Crow-Eye**, and it is our **top priority for updates**:
+
+- 🛡️ **Fastest fixes.** When an issue is found or a bug is reported, we release an updated EXE **as soon as possible** — the packaged build is where fixes land first.
+- 🔄 **Built-in auto-update.** In the installed app, open **Settings → Updates** to **check for updates and install them automatically** — no manual reinstall.
+- 📦 **Zero setup.** No Python, Node, or dependency installation required.
+
+> Prefer to run from source? See **[Quick Start](#-quick-start)** below. The from-source build is intended for contributors and **does not include the auto-updater** — use the MSI/EXE for automatic updates.
+
+## 🚀 Quick Start
+
+### Option A — Installed build (recommended)
+Download the **MSI/EXE** from [crow-eye.com/download](https://crow-eye.com/download), install, and launch **Crow-Eye** as Administrator. Create a case and start analyzing.
+
+### Option B — Run from source (developers)
+
+> For contributors and advanced users. This path **does not include the auto-updater** — use the MSI/EXE for automatic updates.
+
+**Requirements** (installed automatically on first run):
+- Python 3.12.4
+- **Node.js & npm** — required for **Timeline Visualization**
+- Key packages: PyQt5, pywin32, pandas, streamlit, altair, olefile, windowsprefetch, sqlite3, colorama, setuptools
+
+**Recommended hardware**
+
+| | Minimum | Recommended for large cases |
+|---|---|---|
+| **RAM** | 8 GB | 16 GB+ (MFT/USN sets of millions of records) |
+| **Disk** | 5 GB free | Free space ≥ 2× the size of the evidence being parsed |
+| **CPU** | 4 cores | 8+ cores |
+| **OS** | Windows 10/11 (full) · Linux (offline & image analysis) | — |
+
+> Correlation streams in constant memory for very large datasets, so RAM is rarely the hard limit — disk throughput and free space usually are.
+
+**Launch** (run as Administrator so Crow-Eye can access system artifacts):
+
+```bash
+python "Crow Eye.py"
+```
+
+The main interface opens, you create a case, and all analysis output is organized under that case directory for later review and reporting.
+
+> 🖥️ **Cross-platform note:** on **Linux**, live parsers are disabled automatically and Crow-Eye runs in **offline / forensic-image** mode. Full live acquisition is Windows-only.
+
+**On Linux** (tested on Debian 12 with the system Python), install the venv module and Qt's system libraries once, then start Crow-Eye the same way. It creates `crow_eye_venv/` and installs everything else into it:
+
+```bash
+sudo apt install python3-venv libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 \
+    libxcb-image0 libxcb-render-util0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
+    libasound2 libpango-1.0-0 libpangoft2-1.0-0
+python3 "Crow Eye.py"
+```
+
+`requirements.txt` lists the same packages for a manual or container install. On a machine with no GPU (a VM without passthrough, a container), web views switch to software rendering on their own.
 
 ## 📂 Supported Artifacts
 
@@ -528,7 +521,7 @@ Crow-Eye parses a broad set of Windows execution, file-system, and user-activity
 | Registry — deleted keys & values | ✅ | ✅ | Records recovered from the hive's free space, marked as such (`record_state`) |
 | Registry — class names & key security | ✅ | ✅ | `nk` class names (where `Control\Lsa` keeps the boot key), owner/group/DACL from shared security descriptors |
 | Registry — transaction logs | ✅ | ✅ | `.LOG1`/`.LOG2` replayed onto a working copy, so a dirty hive is read in the state the machine was in |
-| Amcache (29 tables) | ✅ | ✅ | App execution, install time, SHA-1, file paths, drivers, PnP devices, device census |
+| Amcache (30 tables) | ✅ | ✅ | App execution, install time, SHA-1, file paths, drivers, PnP devices, device census |
 | ShimCache | ✅ | ✅ | Executed apps, last modified, size, and the decoded trailing blob (PE machine type, OS-binary flag) |
 | MUICache | ✅ | ✅ | Program presence and display names |
 | Jump Lists & LNK | ✅ | ✅ | File access, paths, timestamps, metadata |
@@ -561,6 +554,7 @@ Crow-Eye parses a broad set of Windows execution, file-system, and user-activity
 - **Prefetch** — parses `C:\Windows\Prefetch`, extracting execution history and forensic metadata (including per-run timestamps).
 - **Event Logs** — automatic parsing of System/Security/Application logs into a database for comprehensive analysis.
 - **Registry depth (0.13.0)** — the parser reads the hive **file** as well as the live registry, so it reaches what `winreg` denies even to an administrator (every device `Properties` subkey, and with it USB connect times), walks the hive's allocator to recover deleted keys and values, and reads class names and key security descriptors. Nineteen keys that held real data and were read by nothing are now parsed — including Explorer's **StartupApproved**, which says whether each autostart entry is actually allowed to launch.
+- **AI agent sessions** — `AI_Agent_Claw` reads the session records Claude Code, Gemini CLI and Codex keep in each user profile into `ai_agents.db`: one row per session (agent, account, project folder, model, approval mode, counts) and one per step, each saying who took it — the person's request, the agent's command, file change or answer, a sub-agent's instruction, a tool's output. A command in the record is proof the agent ran it. Prompts and commands are kept whole, a tool's output is cut at 4,000 characters, secrets are masked as they are read and credential files are never opened. The Activity Story tells each session and each request with the commands that answered it, and the Timeline has an **AI Agents** lane. Every agent found on the machine is read — Claude Code (CLI, desktop, agent mode and background jobs), Codex, Gemini CLI, GitHub Copilot CLI, Antigravity, and Roo, Kilo and Cline in VS Code — with the programs each command started, its exit code and duration, the browser pages and screen it drove, the copies saved before each file it changed (hashed, and saved into the case on request), its processes and PIDs, and what it was allowed and set up to do. Each step is matched to what Windows recorded of the same act — Prefetch, BAM, Security 4688, SRUM, the USN journal and browser history — every match naming its rule. On the Timeline a record done by an agent carries the AI badge and a line to the step, and a record with three or more links shows their count; the **AI Agents** dashboard shows the agents' acts day by day, each session's story beside Windows' record of it, and every program they ran; Feathers and Wings correlate agent commands with execution evidence and agent file changes with the MFT and USN journal; and Database Search covers all five tables.
 - **Browsers (0.14.0)** — `Browser_Claw` reads every Chromium-family browser (Chrome, Edge, Brave, Opera, Vivaldi and others, plus any it finds by profile layout), the Firefox family (Firefox, LibreWolf, Waterfox, Pale Moon, SeaMonkey, Tor Browser) and Electron apps (Slack, Discord, Teams, Signal and others) into `browser_analysis.db`. SQLite stores are read from a copy that keeps their `-wal` and `-journal` files, so rows not yet checkpointed are still seen. Passwords, cookie values and card data are stored as found and **never decrypted**. Live systems, collected folders and forensic images all produce the same tables: each profile's folder tree is collected intact, the owner is the `Users\<name>` folder it came from, and the SID is read from the evidence's own SOFTWARE hive (when the case holds a single source, so a hive can only belong to it). An **Include browser cache** option (on by default) leaves out the HTTP and Service Worker caches, which are most of a profile's size.
 - **ShellBags** — reveals folder access history and user navigation patterns.
 - **Recycle Bin** — parses `$RECYCLE.BIN` to recover deleted file names, original paths, deletion times, and sizes (live systems and disk images).
@@ -623,23 +617,8 @@ Correlate events across artifacts on a unified temporal grid, with **Heat Map**,
 
 The Timeline reads the case's parsed artifact databases **directly** and is **independent of the [Correlation Engine](#-correlation-engine)** — you do not need to build feathers, author wings, or run a pipeline to use it. It applies its own lightweight temporal grouping (exact-timestamp and time-window correlation, grouping by application, path, or user) to relate events on the grid. Evidence brought in through [Import Evidence](#-import-evidence-third-party-data) also appears on the timeline as the `imported` artifact type, with working time-window filtering and time bounds.
 
-<p align="center">
-  <img src="docs/images/timeline-visualization.png" alt="Crow-Eye Interactive Timeline — scoped 24-hour lane view" width="100%"/>
-</p>
-<p align="center"><em>The identity-threaded Timeline scoped to a single busy day (24-hour detail): the MFT/USN file-system, Browser, AI-Agent and Unified-Artifact lanes side by side, every mark labeled and placed by its exact time. Double-click any day in the Heat Map to zoom into its lanes.</em></p>
-
 ### 📊 Chart Dashboards
-Six dashboards, each opened by the **Charts** button above an artifact table — **SRUM**, **MFT / USN**, **LNK & Jump Lists**, **Prefetch**, **User Activity** and **Browser**. Every one draws a day-by-day heat strip (one cell is always one day, so a quiet stretch shows as one), six months at a time with a whole-range overview to jump through years of activity; drills from a day to an hour to an item; and ends at the item's **full source record**. Insights carry the records behind their counts, so "7 files ran from Temp" opens those seven files. The User Activity dashboard (Shell Items & Registry) covers twenty-seven registry tables — Shellbags, the MRUs, MUICache, User Shell Folders, shell extensions, and what the user ran: UserAssist, BAM, DAM, FeatureUsage, the Compatibility Assistant, file associations and the ProgramsCache — and opens filtered to the table it was launched from. The MFT / USN dashboard puts both sources on one strip: files created and modified from the MFT (counted as files, not rows) and one row per USN reason flag, each in its own colour; every count is taken over all the case's records, and journal-only events keep their names and folders, rebuilt from the journal when the folder is gone from the MFT. Renames read as *old name → new name* (with the folder when the file moved) — in the day's list, in a file's history and as an insight — and every list pages through all its records, down to an *all records* list across every day. A search accepts a path as Windows writes it (`C:\Users\…`).
-
-<p align="center">
-  <img src="docs/images/mftusn-dashboard.png" alt="Crow-Eye MFT/USN dashboard — file-system activity for a day" width="100%"/>
-</p>
-<p align="center"><em>The MFT / USN dashboard for a single day: files created, modified and renamed (<em>old → new</em>, rebuilt from the journal), an <strong>Anomalies &amp; anti-forensics</strong> panel (timestomp candidates, deleted-but-still-in-MFT, alternate data streams), USN records broken down by reason, and the most active directories and file types — every count taken over all the case's records.</em></p>
-
-<p align="center">
-  <img src="docs/images/srum-dashboard.png" alt="Crow-Eye SRUM dashboard — per-app resource and network usage" width="100%"/>
-</p>
-<p align="center"><em>The SRUM dashboard: every application that ran on a day laid out hour by hour, with bytes sent/received per app, CPU cycles, disk bytes and user presence — so network-heavy or off-hours activity stands out at a glance.</em></p>
+Seven dashboards, each opened by the **Charts** button above an artifact table — **SRUM**, **MFT / USN**, **LNK & Jump Lists**, **Prefetch**, **User Activity**, **Browser** and **AI Agents**. Every one draws a day-by-day heat strip (one cell is always one day, so a quiet stretch shows as one), six months at a time with a whole-range overview to jump through years of activity; drills from a day to an hour to an item; and ends at the item's **full source record**. Insights carry the records behind their counts, so "7 files ran from Temp" opens those seven files. The User Activity dashboard (Shell Items & Registry) covers twenty-seven registry tables — Shellbags, the MRUs, MUICache, User Shell Folders, shell extensions, and what the user ran: UserAssist, BAM, DAM, FeatureUsage, the Compatibility Assistant, file associations and the ProgramsCache — and opens filtered to the table it was launched from. The MFT / USN dashboard puts both sources on one strip: files created and modified from the MFT (counted as files, not rows) and one row per USN reason flag, each in its own colour; every count is taken over all the case's records, and journal-only events keep their names and folders, rebuilt from the journal when the folder is gone from the MFT. Renames read as *old name → new name* (with the folder when the file moved) — in the day's list, in a file's history and as an insight — and every list pages through all its records, down to an *all records* list across every day. A search accepts a path as Windows writes it (`C:\Users\…`). The AI Agents dashboard draws the agents' own record — the person's prompts, the commands run, files written or edited, pages and screen driven — and opens a session as its step-by-step story beside the Prefetch, BAM, 4688, USN and SRUM records matched to it, with insights for failed commands, credential stores an agent touched, sessions run with approvals off and sessions whose transcript is gone.
 
 ### 🔎 Search & Export
 Full-text search across the case database, plus export to **CSV** (spreadsheets), **JSON** (integration with other tools), and **Detailed HTML reports** (full dossiers consolidating every artifact tied to a search term).
@@ -687,27 +666,6 @@ The 81 detections span four severity classes and the full breadth of the parsed 
 
 > UBA is **rule-driven behavioral correlation and classification**, not statistical/ML anomaly scoring — every finding maps to an explicit, auditable rule. See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the full detection catalogue.
 
-## 🤖 AI Agent Forensics
-
-AI coding agents now run programs, change files and drive browsers on Windows machines of their own accord — and they leave a rich trail. Crow-Eye finds **every AI agent on the machine** — Claude Code (CLI and desktop), OpenAI Codex, Gemini CLI, Copilot, Antigravity and the VS Code agents (Roo / Kilo / Cline) — live or inside a forensic image, and reconstructs exactly what each one did.
-
-**What it reads**
-- **Sessions & prompts** — what the agent was asked, and who sent each prompt.
-- **Commands** — every command the agent ran, with the **program** it started, its **exit code** and its **duration**.
-- **File changes & saved versions** — the files an agent wrote or edited, listed and hashed; a button copies the chosen versions into the case, and a setting (off by default) copies them all at parse time.
-- **Browser control** — the web pages an agent drove (claude-in-chrome / computer-use steps).
-- **Permissions & processes** — the permissions and MCP servers in force, and the processes the agent started, matched to their PIDs.
-- The profile owner's **SID** is on every AI table, and credential files are never opened.
-
-**Linked to Windows' own record.** Every AI step is joined to the artifact that recorded the same act — a command to **Prefetch, SRUM, Amcache, ShimCache and EID 4688**; a file change to **MFT, USN** and the saved versions; a page to **browser history** — each link naming its rule and both rows. On the [Timeline](#️-interactive-timeline-visualization) an **AI badge** marks the Windows rows that recorded an AI step, and a dedicated **AI Agents dashboard** shows what the agents ran and changed. The [Correlation Engine](#-correlation-engine) carries AI-agent feathers and Wings, so you can **prove the program an agent asked for really ran, and when**.
-
-**Who drove it.** Alongside the AI trail, Crow-Eye's [UBA](#-user-behavior-analytics-uba) labels every activity as a **person**, a **person working remotely**, a **program on its own**, or **automation** (a script or an AI agent), and says whether a program was the **window in front** while it ran — so you can tell human activity from agent activity at a glance.
-
-<p align="center">
-  <img src="docs/images/ai-agents-dashboard.png" alt="Crow-Eye AI Agents dashboard — what the agents ran and changed" width="100%"/>
-</p>
-<p align="center"><em>The AI Agents dashboard: sessions and acts per day, the <strong>programs the agents started</strong> (each corroborated against Prefetch), insights such as failed commands, approvals-off sessions and lost transcripts, and the full command table — program, time and the exact command line.</em></p>
-
 ## 🧩 Correlation Engine
 
 > **Correlation Engine v1.7.0** — the reconstruction core. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for release history.
@@ -721,7 +679,7 @@ The **Crow-Eye Correlation Engine** is a production-grade forensic correlation s
 
 ### 🎯 Accuracy & Evidence-Completeness
 
-A focused accuracy pass **from the 0.11.0 cycle**, validated end-to-end against a real ~700K-record Windows case and layered on top of earlier reliability work. Every fix below is locked by the pytest regression suite and verified by a holistic validation harness; it exercised the seven default wings that shipped at the time — 35 ship today. The match counts quoted below were measured under the rules of that release: **0.13.0 changed what counts as a match** (a match must now span more than one feather) **and what a confidence score means**, so treat them as a record of that pass rather than as current figures.
+A focused accuracy pass **from the 0.11.0 cycle**, validated end-to-end against a real ~700K-record Windows case and layered on top of earlier reliability work. Every fix below is locked by the pytest regression suite and verified by a holistic validation harness; it exercised the seven default wings that shipped at the time — 40 ship today. The match counts quoted below were measured under the rules of that release: **0.13.0 changed what counts as a match** (a match must now span more than one feather) **and what a confidence score means**, so treat them as a record of that pass rather than as current figures.
 
 **The identity engine captures all the evidence**
 - **Fixed: the identity engine was iterating only the FIRST row of every feather** when a time filter was active (a timezone-aware vs naive datetime comparison raised `TypeError` and aborted the per-row loop). Records-seen jumped from 3,558 → **745,615** on the validation case.
@@ -750,7 +708,7 @@ The Correlation Engine is **production-ready** and actively used in investigatio
 
 - ✅ **Time-Window Scanning Engine** — production-ready, recommended for time-based analysis (O(N log N))
 - ✅ **Identity-Based Engine** — production-ready, recommended for identity tracking (O(N log N))
-- ✅ **Behavioural Engine** — chains of one person's behaviours from UBA (18 Behaviour Wings)
+- ✅ **Behavioural Engine** — chains of one person's behaviours from UBA (24 Behaviour Wings)
 - ✅ **Feather Builder / FeatherWriter** — imports CSV/JSON/SQLite from any tool; transactional batching + schema metadata
 - ✅ **Wings System & Pipeline Orchestration** — create/manage correlation rules and automate workflows
 - ✅ **Identity Grouping** — unified across engine, viewers, and the semantic phase
@@ -832,7 +790,7 @@ prefetch.db (Feather)
 
 #### 2. 🎯 Wings (Correlation Rules)
 
-**What they are.** A Wing is a JSON rule that answers one investigative question — *was this program executed?*, *was a USB device used?* — by naming the feathers that can prove it, how much each one counts, and how close in time they must be. **35 default Wings ship** in `correlation_engine/integration/default_wings/`. Eleven Identity Wings: account logon, anti-forensics, brute force and spray, execution proof, execution without trace, lateral movement, persistence, ransomware mass encryption, security-control tampering, USB and removable media, and user activity; six of them also ship as Time Wings. Eighteen Behaviour Wings follow one person through UBA's behaviour events: log clearing after an admin sign-in, enumeration then run-as then a new service, USB storage then mass copy, the ordered lateral-movement chain, ransomware bursts with and without recovery inhibition, mass deletion, files gathered then uploaded, an anonymiser around an upload, a risky download later opened, a remote-access or hacking site then a program download, a Defender exclusion near new persistence, failed sign-ins then a success, a network share then mass copy, an off-hours sign-in then a credential tool, a risky visit then a gap in browser history, and an unattributed log clear after an admin sign-in. Every Wing is **authorable and sealed** — it records who wrote it, why, and the evidence that motivated it.
+**What they are.** A Wing is a JSON rule that answers one investigative question — *was this program executed?*, *was a USB device used?* — by naming the feathers that can prove it, how much each one counts, and how close in time they must be. **44 default Wings ship** in `correlation_engine/integration/default_wings/`. Eleven Identity Wings: account logon, anti-forensics, brute force and spray, execution proof, execution without trace, lateral movement, persistence, ransomware mass encryption, security-control tampering, USB and removable media, and user activity. Nine Time Wings: six of the Identity Wings again as Time Wings, and three for AI agents - an agent running programs, an agent changing files, and the folders an agent explored (ShellBags). Twenty-four Behaviour Wings follow one person through UBA's behaviour events: log clearing after an admin sign-in, enumeration then run-as then a new service, USB storage then mass copy, the ordered lateral-movement chain, ransomware bursts with and without recovery inhibition, mass deletion, files gathered then uploaded, an anonymiser around an upload, a risky download later opened, a remote-access or hacking site then a program download, a Defender exclusion near new persistence, failed sign-ins then a success, a network share then mass copy, an off-hours sign-in then a credential tool, a risky visit then a gap in browser history, an unattributed log clear after an admin sign-in, and an AI agent's turn followed by mass file deletion, a cleared event log, or something set to start, and three signals: a program first seen on this machine that ran from a folder anyone can write, and a program run from a user folder, then set to start automatically, then online, with or without a browser download first. Every Wing is **authorable and sealed** — it records who wrote it, why, and the evidence that motivated it.
 
 **Key fields** (from the shipped *Execution Proof* wing):
 
@@ -882,13 +840,15 @@ Structural links come **first**; the weighted score is layered on top as *interp
 **Behavioural Engine** (`engine/behavioural_engine.py`) — best for "did this person do A, then B, then C?"
 1. **Read no feathers.** Its input is the behaviours User Behavior found (`<case>/UBA/uba_events.db`), each attributed to a person (SID).
 2. **Walk each person's behaviours in time order** and find the Wing's steps, in order or in any order, within `within_minutes`; two people's actions are never chained together.
-3. **Write each hit** to `behaviour_hits` / `behaviour_actors` / `behaviour_runs` in `correlation_results.db`: a hit is a pointer to the behaviours that matched, each of which points back to its artifact rows. **Behaviour Results** lists them, and **Open in User Behavior** shows the behaviours themselves.
+3. **Write each hit** to `behaviour_hits` / `behaviour_actors` / `behaviour_runs` in `correlation_results.db`: a hit is a pointer to the behaviours that matched, each of which points back to its artifact rows. **Behaviour Results** lists them, and **Open in User Behavior** shows the behaviours themselves. Signal Wings also store one alert per program in `signal_alerts`, kept across runs and naming no person; the **Signals** tab beside Behaviour Results lists them, with where each program came from (its Origin: a browser download's host, a web mark, a mail attachment, an archive, an installer, or unknown).
 
 **Scoring** (`engine/weighted_scoring.py`): score = the sum of the matched feathers' weights ÷ the sum of all the wing's weights, from 0 to 1. The wing's `score_interpretation` bands turn the number into words — *Confirmed*, *Probable*, *Weak*, *Not proven*.
 
 **Semantic rules** label matches after correlation, through one meaning in both rule paths: a `*` (wildcard) condition means *the field is present and not empty*, and an `AND` between conditions on the same feather must hold on **one row** of it. Match ids are derived from the execution, so a rerun of the same case gives the same ids.
 
 **Behaviour is context, not corroboration.** UBA's behaviour events are derived from the same artifact rows the engines correlate, so they never count toward a Wing's floor or its score. What they add is *who* and *what*: after a Time or Identity run, each match gains a `behaviour_context` - the people and the UBA activities recorded for the same program or file within 30 minutes of the match - shown in the match detail as "Behaviour (UBA)". UBA's events are also a feather (`Behaviour_Events_CrowEyeFeather`, built from `<case>/UBA/uba_events.db` with a program and a path taken from each event's details) that a Wing can include as context.
+
+**Files and programs** (`engine/file_links.py`, `gui/file_app_map.py`) — "which programs read or changed this file?" After the Wings, the Identity engine stores the case's proven file-program links (Prefetch resources, Jump Lists, Office recent and trusted files, the open/save dialog's last folder) in `correlation_results.db`, with paths placed through the case's own volume map. Nearby links come from MFT/USN changes made while a program ran (Prefetch runs, SRUM App Timeline spans) and say only "changed while X ran" - never proof. Search a file or a program from the Identity results; the search runs in the background and says when a limit was reached. The map opens in a window of its own, earlier programs on the left and later ones on the right, with a start/end time window to narrow it and a **Fit all** button to see the whole map at once; every path and name on it is masked. A typed path ending in a dot (`Report.docx.`) also finds the dotted file, a different file to Prefetch and the MFT, listed first. An unchanged case is not read again on the next run. A Time-Window result opens the same map at its window. How far a Prefetch run reaches with no window chosen is a setting (Settings, 10 minutes by default).
 
 **Engine selection:** Identity-Based for following one subject across artifacts; Time-Window for reconstructing a period. Both read feathers through indexed timestamp queries.
 
@@ -995,11 +955,6 @@ Identity: malware.exe
 > **A powerful assistant, not a replacement.** Eye automates and *verifies* an investigator's hypotheses — it never makes the call for you.
 
 **Eye** is Crow-Eye's built-in forensics AI assistant: a skilled forensic investigator backed by a real knowledge base of Windows artifacts. It gives you a natural-language interface to query, correlate, and document everything in a case — Prefetch, MFT, Registry, Event Logs, AmCache, ShimCache, SRUM, and more — while keeping an auditable, tamper-evident record of exactly what it did. Eye can run entirely on your own hardware (including **fully air-gapped**), in keeping with Crow-Eye's **"0 ms data sent off-device"** privacy stance. Full architecture: [`eye/README.md`](eye/README.md).
-
-<p align="center">
-  <img src="docs/images/eye-assistant.png" alt="Crow-Eye Eye — AI forensic assistant with a live Living Report" width="100%"/>
-</p>
-<p align="center"><em>Eye at work: the natural-language conversation on the left, and the auto-built <strong>Living Report</strong> on the right — findings, a generated authentication-patterns chart and a credential-logon table, all traceable to source records.</em></p>
 
 | Capability | What it means for you |
 |---|---|
@@ -1202,16 +1157,7 @@ Crow-Eye is more than software — it's an **open research platform** accelerati
 
 ## 📸 Screenshots
 
-A selection of Crow-Eye's interface and analysis views. See also the [Timeline](#️-interactive-timeline-visualization), [AI Agents](#-ai-agent-forensics), [MFT/USN & SRUM dashboards](#-chart-dashboards) and [Eye](#️-eye--the-forensics-ai-assistant) above.
-
-<p align="center"><img src="docs/images/user-activity-dashboard.png" alt="Crow-Eye User Activity dashboard (Shell Items & Registry)" width="100%"/></p>
-<p align="center"><em>User Activity dashboard — twenty-seven registry tables (Shellbags, the MRUs, MUICache, UserAssist, BAM/DAM, FeatureUsage, file associations) on one timeline of what the user touched and ran.</em></p>
-
-<p align="center"><img src="docs/images/browser-dashboard.png" alt="Crow-Eye Browser Forensics dashboard" width="100%"/></p>
-<p align="center"><em>Browser Forensics dashboard — history, downloads, cookies, cache and more across Chromium and Firefox profiles.</em></p>
-
-<p align="center"><img src="docs/images/prefetch-dashboard.png" alt="Crow-Eye Prefetch dashboard — program execution history" width="100%"/></p>
-<p align="center"><em>Prefetch dashboard — program-execution history: what ran, when, how often, and from where.</em></p>
+A selection of Crow-Eye's interface and analysis views.
 
 ![Crow-Eye screenshot](https://github.com/user-attachments/assets/f400d4b3-e8f6-4c57-a59e-7f24107bc9e7)
 

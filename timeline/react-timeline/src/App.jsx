@@ -9,7 +9,8 @@
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './styles/timeline.css';
-import { useBridge } from './hooks/useBridge';
+import { useBridge, NOT_LOADED } from './hooks/useBridge';
+import { useLoadingGate } from './hooks/useLoadingGate';
 import { useTimelineState } from './hooks/useTimelineState';
 import { useLinks } from './hooks/useLinks';
 import TopBar from './components/TopBar';
@@ -41,12 +42,22 @@ export default function App() {
     prefetch: null, lnk: null, bam: null, dam: null, registry: null,
     amcache: null, shimcache: null, recyclebin: null, imported: null,
     event_logs: null, browser: null, ai_agents: null, ai_links: null, aggregated: null,
+    processes: null, process_connections: null,
   });
   const [loading, setLoading] = useState(true);
   const [loadingMessage, setLoadingMessage] = useState('Initializing forensic engine...');
+  // The screen itself: shown late, kept a minimum, faded (useLoadingGate).
+  // Up from the first paint for the first load.
+  const showLoading = useLoadingGate(loading, { initiallyVisible: true });
+  // The first load failed: said in plain words, with a Retry - not a
+  // spinner that never stops.
+  const [initError, setInitError] = useState('');
+  const [initTry, setInitTry] = useState(0);
   const [availableDbs, setAvailableDbs] = useState({});
   const initDone = useRef(false);
   const lastFetchId = useRef(0);
+  // The id of the day fetch still running, or null.
+  const detailInFlight = useRef(null);
 
   // Task 3.1: Viewport range management
   const [loadedTimeRange, setLoadedTimeRange] = useState({ start: null, end: null });
@@ -107,7 +118,9 @@ export default function App() {
           'last_used', 'use_date', 'last_seen', 'mtime',
           'last_user_interaction_time',
           // AI agent steps.
-          'ts'
+          'ts',
+          // The live process snapshot.
+          'process_create_time', 'connection_create_time'
         ];
         // Case-insensitive manifest field lookup. Prefer a field that actually
         // holds a value: a browser cache row carries an empty request_time
@@ -192,6 +205,8 @@ export default function App() {
     merged.shimcache = mergeArray(existingData.shimcache, deduplicateBatch(newData.shimcache, 'last_modified'), 'last_modified');
     merged.recyclebin = mergeArray(existingData.recyclebin, deduplicateBatch(newData.recyclebin, 'deletion_time'), 'deletion_time');
     merged.event_logs = mergeArray(existingData.event_logs, deduplicateBatch(newData.event_logs, 'EventTimestampUTC'), 'EventTimestampUTC');
+    merged.processes = mergeArray(existingData.processes, deduplicateBatch(newData.processes, 'processes'), 'processes');
+    merged.process_connections = mergeArray(existingData.process_connections, deduplicateBatch(newData.process_connections, 'process_connections'), 'process_connections');
 
     return merged;
   }, []);
@@ -202,9 +217,11 @@ export default function App() {
     if (bridgeLoading || initDone.current) return;
     initDone.current = true;
 
+    let boundsFound = false;
     (async () => {
       try {
         setLoading(true);
+        setInitError('');
         setLoadingMessage('Connecting to forensic databases...');
 
         /* Auto-test jump disabled to prevent unsolicited view changes on case open */
@@ -228,6 +245,7 @@ export default function App() {
         }
 
         setGlobalBounds(bounds);
+        boundsFound = true;
         setLoadingMessage('Aggregating activity counts across all databases...');
 
         const aggregated = await callBridge('getAggregatedCounts', bounds.start, bounds.end);
@@ -239,14 +257,22 @@ export default function App() {
 
       } catch (e) {
         console.error('[App] Init error:', e);
-        setLoadingMessage('Error: ' + e.message);
+        setInitError(NOT_LOADED);
+        // The heatmap says so where its calendar would be; with no bounds
+        // the empty state does.
+        if (boundsFound) setViewModeOverride('heatmap');
         setLoading(false);
       }
     })();
-  }, [bridgeLoading, callBridge]);
+  }, [bridgeLoading, callBridge, initTry]);
+
+  const retryInit = useCallback(() => {
+    initDone.current = false;
+    setInitError('');
+    setInitTry(n => n + 1);
+  }, []);
 
   const loadedDayIdRef = useRef(null);
-  const loadingTimerRef = useRef(null);
 
   // ─── Phase 2: Load detailed lane data when timeRange changes ───
   const loadDetailData = useCallback(async (signal) => {
@@ -255,6 +281,15 @@ export default function App() {
     // Clear tracked day if we are in heatmap, so re-entering the same day triggers a refresh
     if (viewMode === 'heatmap') {
       loadedDayIdRef.current = null;
+      // Back to the heatmap while a day was still loading: that fetch is
+      // abandoned. Fence it out - its late answer must neither overwrite the
+      // data nor raise the loading screen again - and take the screen down
+      // now rather than when the abandoned fetch finally answers.
+      if (detailInFlight.current !== null) {
+        detailInFlight.current = null;
+        lastFetchId.current += 1;
+        setLoading(false);
+      }
       return;
     }
 
@@ -268,8 +303,6 @@ export default function App() {
     // We only skip if the day is already loaded AND we haven't just come from heatmap
     if (loadedDayIdRef.current === dayId) {
       setLoading(false);
-      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-      
       return;
     }
 
@@ -286,6 +319,7 @@ export default function App() {
           prefetch: null, lnk: null, bam: null, dam: null, registry: null,
           amcache: null, shimcache: null, recyclebin: null, imported: null,
           event_logs: null, browser: null, ai_agents: null, aggregated: data.aggregated,
+          processes: null, process_connections: null,
         });
       }
     }
@@ -296,8 +330,7 @@ export default function App() {
       dataCache.current.delete(firstKey);
     }
 
-    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-
+    let fetchId = null;
     try {
       if (cached) {
         console.log('[App] Using cached data for day:', dayId);
@@ -318,7 +351,8 @@ export default function App() {
       }
 
       // Task 3.5: Race Condition Prevention (Request Fencing)
-      const currentFetchId = ++lastFetchId.current;
+      const currentFetchId = fetchId = ++lastFetchId.current;
+      detailInFlight.current = currentFetchId;
 
       const safeParse = (raw) => {
         if (!raw) return null;
@@ -334,10 +368,12 @@ export default function App() {
         }
       };
 
-      loadingTimerRef.current = setTimeout(() => {
-        setLoading(true);
-        setLoadingMessage('Loading detailed forensic events for selected day...');
-      }, 150);
+      // This load owns the loading screen (HeatmapView no longer sets it),
+      // and only a real fetch turns it on - a cached day or the same day
+      // never does. The gate (useLoadingGate) keeps a quick answer from
+      // showing it at all.
+      setLoading(true);
+      setLoadingMessage('Loading detailed forensic events for selected day...');
 
       const results = await Promise.allSettled([
         callBridge('getSessionData', start, end),
@@ -368,11 +404,17 @@ export default function App() {
         // USN, browser history): the marks it names carry the AI badge.
         // Last, for the same positional reason.
         callBridge('getAiLinks', start, end),
+        // The live process snapshot (processes.db): process starts and
+        // connection opens. Last, for the same positional reason.
+        callBridge('getProcessData', start, end),
       ]);
 
+      // A newer fetch owns the screen now (or the day was left: fenced out).
       if (currentFetchId !== lastFetchId.current) return;
-      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-      if (signal.aborted) return;
+      detailInFlight.current = null;
+      // Cancelled with nothing newer started (back to the heatmap while it
+      // ran): the screen must not stay up.
+      if (signal.aborted) { setLoading(false); return; }
 
       const val = (i) => results[i].status === 'fulfilled' ? safeParse(results[i].value) : null;
 
@@ -393,6 +435,7 @@ export default function App() {
       const rawBrowser = val(13);
       const rawAiAgents = val(14);
       const rawAiLinks = val(15);
+      const rawProcesses = val(16);
 
       // DIAGNOSTIC LOGGING: Backend Response
       console.log('[DIAG] Bridge Responses:', {
@@ -441,6 +484,8 @@ export default function App() {
         browser: heuristicFlatten(rawBrowser),
         ai_agents: heuristicFlatten(rawAiAgents),
         ai_links: Array.isArray(rawAiLinks) ? rawAiLinks : [],
+        processes: heuristicFlatten(rawProcesses?.processes),
+        process_connections: heuristicFlatten(rawProcesses?.connections),
       };
 
       // Registry table normalization (case-insensitive keys for easier discovery)
@@ -478,9 +523,9 @@ export default function App() {
       setLoading(false);
 
     } catch (e) {
-      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
-      if (signal.aborted) return;
       console.error('[App] Detail load error:', e);
+      if (fetchId !== null && fetchId !== lastFetchId.current) return;
+      detailInFlight.current = null;
       setLoading(false);
     }
   }, [timeRange, viewMode, callBridge, getCachedData, setCachedData, data.aggregated,
@@ -555,12 +600,20 @@ export default function App() {
               <div>No QWebChannel bridge detected. Run inside Crow-Eye.</div>
             </div>
           ) : !globalBounds.start && !loading ? (
-            <div className="empty-state">
-              <div>No forensic data available</div>
-              <div style={{ fontSize: 11 }}>Load a case to begin timeline analysis</div>
-            </div>
+            initError ? (
+              <div className="empty-state">
+                <div className="load-failed">{initError}</div>
+                <button className="load-retry" onClick={retryInit}>Retry</button>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <div>No forensic data available</div>
+                <div style={{ fontSize: 11 }}>Load a case to begin timeline analysis</div>
+              </div>
+            )
           ) : viewMode === 'heatmap' ? (
-            <HeatmapView globalBounds={globalBounds} data={data} state={state} setLoading={setLoading} setLoadingMessage={setLoadingMessage} />
+            <HeatmapView globalBounds={globalBounds} data={data} state={state}
+              loadError={initError} onRetry={retryInit} />
           ) : viewMode === 'week' ? (
             <WeekView data={data} state={state} />
           ) : (
@@ -585,34 +638,30 @@ export default function App() {
         />
       )}
 
-      {/* ─── Full-Screen Loading Overlay ─── */}
-      {loading && (
+      {/* ─── Full-Screen Loading Overlay ───
+          Always in the page and faded with opacity: mounting and unmounting
+          it per request made it blink. No backdrop-filter: blur() over the
+          whole viewport flickers on QtWebEngine 5.15's Chromium under
+          Intel graphics, ANGLE, VMs and RDP, so the backing is near-opaque. */}
+      <div className={'tl-loading' + (showLoading ? ' is-visible' : '')}
+        aria-hidden={!showLoading} data-testid="tl-loading">
         <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%',
-          backgroundColor: 'rgba(10, 14, 26, 0.85)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center',
-          color: 'var(--text-primary)', zIndex: 9999,
+          width: 60, height: 60,
+          border: '3px solid var(--border-default)',
+          borderTopColor: 'var(--accent-cyan)',
+          borderRadius: '50%',
+          animation: 'spin 0.8s linear infinite',
+        }} />
+        <h2 style={{
+          marginTop: 25, fontSize: 20, fontWeight: '500',
+          letterSpacing: '0.5px', color: 'var(--accent-cyan)',
         }}>
-          <div style={{
-            width: 60, height: 60,
-            border: '3px solid var(--border-default)',
-            borderTopColor: 'var(--accent-cyan)',
-            borderRadius: '50%',
-            animation: 'spin 0.8s linear infinite',
-          }} />
-          <h2 style={{
-            marginTop: 25, fontSize: 20, fontWeight: '500',
-            letterSpacing: '0.5px', color: 'var(--accent-cyan)',
-          }}>
-            Crow-Eye Timeline
-          </h2>
-          <p style={{ marginTop: 10, color: 'var(--text-secondary)', fontSize: 13 }}>
-            {loadingMessage}
-          </p>
-        </div>
-      )}
+          Crow-Eye Timeline
+        </h2>
+        <p style={{ marginTop: 10, color: 'var(--text-secondary)', fontSize: 13 }}>
+          {loadingMessage}
+        </p>
+      </div>
     </div>
   );
 }

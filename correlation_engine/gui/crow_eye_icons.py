@@ -56,9 +56,9 @@ ICON_NAMES = (
 # Wing illustrations shared with the website, not authored UI glyphs, and they
 # cannot be expressed as SVG. ICON_NAMES is manifest-tested against icons/*.svg
 # in both directions, so listing them there would fail that test; they get their
-# own tuple and their own coverage instead. Since 2026-10-30 (Ghassan: "the
-# Feather and wings should be drawn like that exactly", the User Guide's
-# Feathers / Wings cards) they are how the app marks every Wing and Feather.
+# own tuple and their own coverage instead. Drawn exactly as the User Guide's
+# Feathers / Wings cards draw them, they are how the app marks every Wing and
+# Feather.
 RASTER_ICON_NAMES = ("feather", "wing")
 
 # Each brand art ships at 128 px (<name>.png) and 256 px (<name>@2x.png), the

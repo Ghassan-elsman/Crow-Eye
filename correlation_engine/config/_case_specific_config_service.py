@@ -84,14 +84,18 @@ class CaseSpecificConfigurationManager:
     and scoring weights that override global configurations.
     """
     
-    def __init__(self, cases_directory: str = "cases"):
+    def __init__(self, cases_directory: Optional[str] = None):
         """
         Initialize case-specific configuration manager.
-        
+
         Args:
-            cases_directory: Root directory for storing case configurations
+            cases_directory: Root directory for storing case configurations.
+                The default is the configs folder's cases/
+                (config_manager.resolve_cases_directory), never the working
+                folder.
         """
-        self.cases_dir = Path(cases_directory)
+        from .config_manager import resolve_cases_directory
+        self.cases_dir = resolve_cases_directory(cases_directory)
         self.cases_dir.mkdir(parents=True, exist_ok=True)
         
         # Configuration file names

@@ -1391,7 +1391,7 @@ class OptimizedFeatherQuery:
         # `+col, rowid`, not `col`: with a plain ORDER BY on the first column
         # SQLite answers an OR over several timestamp columns by walking the
         # whole table through that column's index, every window - 5 s a window
-        # on the 16-2-2026 case's 200,000-row MFT/USN feather. The unary plus
+        # on an example case's 200,000-row MFT/USN feather. The unary plus
         # keeps the index out of the ORDER BY, so each column's index is
         # searched for its range (MULTI-INDEX OR) and the few rows found are
         # sorted; `rowid` breaks ties as the index walk did, so the rows come
@@ -4125,6 +4125,9 @@ class TimeWindowScanningEngine(BaseCorrelationEngine):
         except Exception as e:
             # Check if this was a cancellation
             if self.cancellation_manager.is_cancelled():
+                # a Stop raised inside the windows (start_window's check):
+                # a partial run, saved PAUSED (D152-RESUME2 R9)
+                result._stopped_mid_run = True
                 # Perform graceful shutdown
                 context = self.cancellation_manager.perform_graceful_shutdown(
                     correlation_result=result,
@@ -4467,7 +4470,7 @@ class TimeWindowScanningEngine(BaseCorrelationEngine):
         # It was built once per engine and kept for every later Wing, so a
         # Wing run after another was enriched from the first Wing's timeless
         # feathers: Execution Proof run after Account Logon carried RecentDocs
-        # records it never names (8 of 2,357 matches on the 16-2-2026 case),
+        # records it never names (8 of 2,357 matches on an example case),
         # and the same Wing gave different matches alone and in a pipeline.
         self._timeless_identity_index = None
 
@@ -6303,6 +6306,9 @@ class TimeWindowScanningEngine(BaseCorrelationEngine):
                 # Cancellation requested - break out of loop
                 if self.debug_mode:
                     logger.info(f"[TimeWindow] Cancellation detected at window {window_count}")
+                # stopped before its windows ran out: save_result writes the
+                # wing's row PAUSED, never COMPLETED (D152-RESUME2 R9)
+                result._stopped_mid_run = True
                 break
             
             # Start window processing tracking with time-window-specific formatting

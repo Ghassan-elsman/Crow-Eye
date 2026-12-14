@@ -11,6 +11,8 @@ import re
 import logging
 import threading
 import sqlite3
+
+from utils.evidence_db import connect as _evidence_connect   # short read-only opens (D152-PERF2)
 import time
 import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -22,6 +24,7 @@ from .database_manager import DatabaseManager, SearchResult, DatabaseInfo, Times
 from .search_history_manager import SearchHistoryManager, SearchHistoryEntry, SavedSearch
 from .database_discovery_manager import DatabaseDiscoveryManager, EnhancedDatabaseInfo, TimestampColumnInfo
 from .timestamp_parser import TimestampParser
+from .timestamp_detector import TimestampDetector
 from data.search_engine import DatabaseSearchEngine, SearchResults
 from data.base_loader import BaseDataLoader, value_matcher
 
@@ -781,8 +784,7 @@ class UnifiedDatabaseSearchEngine:
     def _shadow_tables(cls, path):
         """Names of the shadow tables of every virtual table in one database."""
         try:
-            conn = sqlite3.connect("file:%s?mode=ro" % Path(path).as_posix(), uri=True,
-                                   timeout=5)
+            conn = _evidence_connect(str(path), timeout=5)
         except sqlite3.Error:
             return set()
         try:
@@ -802,8 +804,7 @@ class UnifiedDatabaseSearchEngine:
         view or an unreadable one is left out and read whole."""
         out = {}
         try:
-            conn = sqlite3.connect("file:%s?mode=ro" % Path(path).as_posix(), uri=True,
-                                   timeout=5)
+            conn = _evidence_connect(str(path), timeout=5)
         except sqlite3.Error:
             return out
         try:
@@ -1268,9 +1269,28 @@ class UnifiedDatabaseSearchEngine:
         for ts_col in timestamp_columns:
             col_name = ts_col.name
             col_conditions = []
-            
+
             # Handle different timestamp formats
-            if ts_col.format in ['iso8601', 'datetime']:
+            if ts_col.format == TimestampDetector.LIST_FORMAT:
+                # A JSON list of times (a .pf's run_times, D152-FIX2 L7):
+                # taken apart with json_each, each entry compared on its own;
+                # a value that is not a list reads as an empty one. The
+                # parser below checks every entry again.
+                entries = []
+                if start_time:
+                    entries.append("datetime(j.value) >= '%s'"
+                                   % start_time.strftime('%Y-%m-%d %H:%M:%S'))
+                if end_time:
+                    entries.append("datetime(j.value) <= '%s'"
+                                   % end_time.strftime('%Y-%m-%d %H:%M:%S'))
+                if entries:
+                    col_conditions.append(
+                        f'EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid("{col_name}") '
+                        f'THEN CASE WHEN json_type("{col_name}") = \'array\' '
+                        f'THEN "{col_name}" ELSE \'[]\' END ELSE \'[]\' END) AS j '
+                        f'WHERE {" AND ".join(entries)})')
+
+            elif ts_col.format in ['iso8601', 'datetime']:
                 # String-based timestamp comparison
                 if start_time:
                     start_str = start_time.strftime('%Y-%m-%d %H:%M:%S')
@@ -1367,6 +1387,39 @@ class UnifiedDatabaseSearchEngine:
         
         return query
     
+    def _row_times(self, row, table_name, timestamp_columns, ts_names):
+        """(column info, original value, parsed time) for each time a row
+        holds in its timestamp columns: one per ordinary column, one per entry
+        of a JSON-list time column (a .pf's run_times, D152-FIX2 L7).
+
+        A list that is not a list (malformed, blank) gives nothing and breaks
+        nothing. A list entry equal to the column it repeats (a .pf lists its
+        last run, `last_executed`, first in run_times) is that same run, given
+        once, under the repeated column - when that column is a time column
+        here too."""
+        for ts_col in timestamp_columns:
+            col_name = ts_col.name
+            value = row.get(col_name)
+            if value is None:
+                continue
+            is_list, repeats = TimestampDetector.list_time_column(table_name, col_name)
+            if is_list or ts_col.format == TimestampDetector.LIST_FORMAT:
+                same = row.get(repeats) if repeats in ts_names else None
+                seen = set()
+                for entry in TimestampDetector.list_entries(value):
+                    text = str(entry)
+                    if text in seen or (same is not None and text == str(same)):
+                        continue
+                    seen.add(text)
+                    parsed = self.timestamp_parser.parse_timestamp(entry)
+                    if parsed is not None:
+                        yield ts_col, entry, parsed
+                continue
+            parsed = self.timestamp_parser.parse_timestamp(
+                value, hint=ts_col.format if ts_col.format != 'mixed' else None)
+            if parsed is not None:
+                yield ts_col, value, parsed
+
     def _parse_and_filter_timestamps(
         self,
         results: List[Dict[str, Any]],
@@ -1431,22 +1484,15 @@ class UnifiedDatabaseSearchEngine:
             matched_timestamps = []
             has_valid_timestamp = False
             
-            # Check each timestamp column
-            for ts_col in timestamp_columns:
+            # Check each timestamp column - and each entry of a JSON-list
+            # time column (a .pf's run_times, D152-FIX2 L7): a row is found
+            # by any of its runs, and the hit names run_times at that run's
+            # own time.
+            ts_names = {c.name for c in timestamp_columns}
+            for ts_col, original, parsed_dt in self._row_times(
+                    row, table_name, timestamp_columns, ts_names):
                 col_name = ts_col.name
-                
-                if col_name not in row or row[col_name] is None:
-                    continue
-                
-                # Parse the timestamp
-                parsed_dt = self.timestamp_parser.parse_timestamp(
-                    row[col_name],
-                    hint=ts_col.format if ts_col.format != 'mixed' else None
-                )
-                
-                if parsed_dt is None:
-                    continue
-                
+
                 # Check if timestamp falls within range
                 in_range = True
                 
@@ -1488,7 +1534,7 @@ class UnifiedDatabaseSearchEngine:
                     matched_timestamps.append(
                         TimestampMatch(
                             column_name=col_name,
-                            original_value=row[col_name],
+                            original_value=original,
                             parsed_value=parsed_dt,
                             formatted_display=formatted_display,
                             format_type=ts_col.format

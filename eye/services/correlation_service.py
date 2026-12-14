@@ -17,6 +17,28 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 
+def _listed(conn, alias: str = "") -> str:
+    """The Correlation Engine's filter for the results a run lists (no
+    SKIPPED Wing row, no SUPERSEDED partial run a Resume ran again):
+    " AND <alias.>status NOT IN (...)", or "" for a database without the
+    status column."""
+    from correlation_engine.engine.database_persistence import not_skipped_sql
+    return not_skipped_sql(conn, alias)
+
+
+def _listed_matches(conn, alias: str = "m") -> str:
+    """The same filter for a query of the matches table: the result_ids the
+    run does not list, read once and written in (listed_matches_sql) - a
+    million matches are not each joined through the rule."""
+    from correlation_engine.engine.database_persistence import listed_matches_sql
+    return listed_matches_sql(conn, alias)
+
+
+def _excluded(conn):
+    from correlation_engine.engine.database_persistence import excluded_result_ids
+    return excluded_result_ids(conn)
+
+
 class CorrelationService:
     """
     Provides read-only access to correlation analysis results.
@@ -183,7 +205,7 @@ class CorrelationService:
                 JOIN results r ON m.result_id = r.result_id
                 JOIN executions e ON r.execution_id = e.execution_id
                 WHERE m.timestamp BETWEEN ? AND ?
-                AND m.time_spread_seconds <= ?
+                AND m.time_spread_seconds <= ?""" + _listed_matches(conn, "m") + """
                 ORDER BY m.timestamp ASC, m.match_score DESC
                 LIMIT ?
             """
@@ -320,7 +342,7 @@ class CorrelationService:
                 FROM matches m
                 JOIN results r ON m.result_id = r.result_id
                 JOIN executions e ON r.execution_id = e.execution_id
-                WHERE {where_clause}
+                WHERE ({where_clause}){_listed_matches(conn, 'm')}
                 ORDER BY m.timestamp ASC, m.match_score DESC
                 LIMIT ?
             """
@@ -469,12 +491,24 @@ class CorrelationService:
             cursor = conn.execute("SELECT COUNT(*) FROM executions")
             stats["total_executions"] = cursor.fetchone()[0]
             
+            # The matches of the results listed: not those of a partial run a
+            # Resume ran again (SUPERSEDED), a SKIPPED row or an unfinished run
+            # the run does not list. A match with no results row is kept.
+            # Every match is counted from the indexes and the excluded rows'
+            # matches taken away: joining a million matches through the rule
+            # took 10.8 s where the release took 0.67 s (D152-CEBAR3).
+            excluded = _excluded(conn)
+            marks = ",".join(str(int(i)) for i in excluded)
+
             # Total matches
-            cursor = conn.execute("SELECT COUNT(*) FROM matches")
-            stats["total_matches"] = cursor.fetchone()[0]
-            
+            total = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+            if excluded:
+                total -= conn.execute(
+                    f"SELECT COUNT(*) FROM matches WHERE result_id IN ({marks})").fetchone()[0]
+            stats["total_matches"] = total
+
             # Total results (wings)
-            cursor = conn.execute("SELECT COUNT(*) FROM results")
+            cursor = conn.execute("SELECT COUNT(*) FROM results WHERE 1 = 1" + _listed(conn))
             stats["total_results"] = cursor.fetchone()[0]
             
             # Latest execution
@@ -485,30 +519,39 @@ class CorrelationService:
             row = cursor.fetchone()
             stats["latest_execution_time"] = row[0] if row else None
             
-            # Time range of matches
-            cursor = conn.execute(
-                "SELECT MIN(timestamp), MAX(timestamp) FROM matches"
-            )
-            row = cursor.fetchone()
+            # Time range of matches: the first and the last listed match on
+            # the timestamp index
+            if excluded:
+                edge = ("SELECT timestamp FROM matches WHERE timestamp IS NOT NULL "
+                        f"AND result_id NOT IN ({marks}) ORDER BY timestamp %s LIMIT 1")
+                first = conn.execute(edge % "ASC").fetchone()
+                last = conn.execute(edge % "DESC").fetchone()
+                row = (first[0] if first else None, last[0] if last else None)
+            else:
+                row = conn.execute("SELECT MIN(timestamp), MAX(timestamp) FROM matches").fetchone()
             stats["match_time_range"] = {
                 "earliest": row[0] if row else None,
                 "latest": row[1] if row else None
             }
-            
-            # Top applications
-            cursor = conn.execute("""
-                SELECT matched_application, COUNT(*) as count
-                FROM matches
-                WHERE matched_application IS NOT NULL
-                GROUP BY matched_application
-                ORDER BY count DESC
-                LIMIT 5
-            """)
+
+            # Top applications: every match by application, less the excluded
+            # rows' matches
+            counts = dict(conn.execute(
+                "SELECT matched_application, COUNT(*) FROM matches "
+                "WHERE matched_application IS NOT NULL GROUP BY matched_application").fetchall())
+            if excluded:
+                for app, n in conn.execute(
+                        "SELECT matched_application, COUNT(*) FROM matches "
+                        f"WHERE result_id IN ({marks}) AND matched_application IS NOT NULL "
+                        "GROUP BY matched_application"):
+                    counts[app] = counts.get(app, 0) - n
+            top = sorted(((n, app) for app, n in counts.items() if n > 0),
+                         key=lambda na: (-na[0], str(na[1])))[:5]
             stats["top_applications"] = [
-                {"application": row[0], "count": row[1]}
-                for row in cursor.fetchall()
+                {"application": app, "count": n}
+                for n, app in top
             ]
-            
+
             self.logger.info("Retrieved correlation statistics")
             
             return {

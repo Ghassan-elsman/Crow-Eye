@@ -516,6 +516,13 @@ def _build_parallel_tasks(case_paths, windows_partition):
         tasks.append((parse_ai_agent_data, (), {
             'case_artifacts_dir': artifacts_dir, 'windows_partition': windows_partition
         }, "AI agent sessions", 12, "ai_agents"))
+
+    # Running processes: one snapshot of the live process list (no offline form)
+    from Artifacts_Collectors.Process_Claw import parse_process_data
+    if artifacts_dir:
+        tasks.append((parse_process_data, (), {
+            'case_artifacts_dir': artifacts_dir, 'windows_partition': windows_partition
+        }, "Running processes", 13, "processes"))
     return tasks
 
 

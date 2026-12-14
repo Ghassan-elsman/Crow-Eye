@@ -34,6 +34,9 @@ from urllib3.util.retry import Retry
 
 from eye.backends.base import LLMBackend
 
+# The connection test: (connect, read) seconds, one attempt, no retries.
+PROBE_TIMEOUT = (2, 5)
+
 
 class OllamaBackend(LLMBackend):
     """
@@ -363,10 +366,12 @@ class OllamaBackend(LLMBackend):
             bool: True if Ollama is reachable, False otherwise
         """
         try:
-            # Use a short timeout for health checks (5 seconds)
-            response = self.session.get(
+            # One attempt, outside the retrying session: through it a refused
+            # port took about 25 s ("Test connection" in setup), retried with
+            # backoff. A refused connection now fails at once.
+            response = requests.get(
                 f"{self.api_endpoint}/api/tags",
-                timeout=self.connect_timeout
+                timeout=PROBE_TIMEOUT
             )
             return response.status_code == 200
         except Exception as e:

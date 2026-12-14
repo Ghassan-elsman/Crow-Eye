@@ -33,7 +33,7 @@ FAKE = textwrap.dedent(r'''
                 {"name": "query_database", "arguments_json": "{\"sql\": \"SELECT 1\"}"},
                 {"name": "format_disk", "arguments_json": "{}"}]}
         else:
-            reply = {"answer": "CROW-PC", "tool_calls": []}
+            reply = {"answer": "WORKSTATION-01", "tool_calls": []}
         ev({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": json.dumps(reply)}})
         ev({"type": "turn.completed", "usage": {"input_tokens": 15000, "cached_input_tokens": 14000,
                                                 "output_tokens": 20, "reasoning_output_tokens": 5}})
@@ -61,7 +61,7 @@ def test_answer_flags_usage_and_sign_in(fake):
     be = fake("answer", effort="xhigh")
     out = be.generate("CORE\n\n## Context for this step\nSTEP", "computer name?",
                       history=[{"role": "user", "content": "earlier"}])
-    assert out["content"] == "CROW-PC"
+    assert out["content"] == "WORKSTATION-01"
     assert out["usage"]["cache_read_input_tokens"] == 14000 and out["usage"]["input_tokens"] == 1000
     assert out["usage"]["output_tokens"] == 25
     r = fake.rec()

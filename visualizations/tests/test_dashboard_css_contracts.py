@@ -409,7 +409,7 @@ class ClickingAnHourOpensThatHour(unittest.TestCase):
 class NetworkNumbersWearTheFlowBadge(unittest.TestCase):
     """Data sent and received (and a file downloaded) reads the same in every
     view: the User Behavior window's fact badge - an arrow in a rounded square,
-    the value in white, a faint label, no hue (Ghassan, 2026-11-04).
+    the value in white, a faint label, no hue.
 
     `FlowBadge.jsx` carries its own stylesheet and is duplicated, like
     Icons.jsx and DayAxis.jsx, into the six dashboards and the timeline."""

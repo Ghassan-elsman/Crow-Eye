@@ -161,6 +161,16 @@ def _ledger_details(event, f):
             return "%s on %s" % (f.get("shadow_copy_id", ""), f.get("volume", ""))
         if event == "behaviour engine run":
             return json.dumps(f, default=str)[:300]
+        if event == "file owners attempt":
+            how = ("elevated" if f.get("elevated") else "not elevated")
+            if not f.get("parse_ok"):
+                outcome = "the MFT parse failed before $Secure was reached"
+            elif f.get("owners_written"):
+                outcome = "file owners were written"
+            else:
+                outcome = "the MFT was read, but $Secure gave no file owners"
+            return "File owners: Crow-Eye %s, %s - %s" % (
+                f.get("tool_version") or "(version unknown)", how, outcome)
         if event == "image scanned":
             return "%s  (%s, %s partition(s))" % (", ".join(os.path.basename(p) for p in
                                                            f.get("image") or []),

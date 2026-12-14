@@ -216,8 +216,8 @@
           "examples": ["EventID", "CommandLine", "executable_name", "KeyPath", "ValueName", "FilePath", "RemotePort", "ObjectName"]
         },
         "value": {
-          "type": "string",
-          "description": "Value to match against the field. For 'equals' and 'contains' operators, this is a literal string (case-insensitive). For 'regex' operator, this is a regular expression pattern. For 'wildcard' operator, use '*' to match any non-empty value. Always a string, even for numeric values.",
+          "type": ["string", "number", "boolean"],
+          "description": "Value to match against the field. For 'equals' and 'contains' operators, this is a literal string (case-insensitive). For 'regex' operator, this is a regular expression pattern. For 'wildcard' operator, use '*' to match any non-empty value. A string as a rule, even for numeric values; a number for the numeric operators, and a JSON boolean (true or false) is compared as a boolean (\"quiet\" equals false: the value read as yes/no, 1/0 or true/false).",
           "examples": ["4624", "chrome.exe", ".*-encodedcommand.*", ".*\\\\Run.*", "*", "4444"]
         },
         "operator": {

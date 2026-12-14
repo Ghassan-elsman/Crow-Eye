@@ -172,7 +172,7 @@ UBA_LIME = "#BEF264"
 
 # Two-tone gradients from the site's palette only (--cyan #22D3EE, --indigo #6366F1, --lime
 # #BEF264, and the violet the app pairs with indigo), in deep shades - no glow, nothing bright
-# (Ghassan, 2026-10-31: "don't use neon"). No rose (urgent only), no amber (not ours).
+# (no neon). No rose (urgent only), no amber (not ours).
 # Each tool: (gradient from, gradient to, lit edge, text, icon colour or None).
 NEON = {
     "search_button": ("#0E7490", "#3730A3", "#22D3EE", "#FFFFFF", "#A5F3FC"),
@@ -201,7 +201,7 @@ def _neon(button, name, height):
     button.setStyleSheet(NEON_QSS % {
         "h": height, "a": a, "b": b, "lit": lit, "text": text, "edge": _mix(b, "#0B111E", 0.55),
         # _mix(colour, base, amount) keeps `amount` of colour: (a, "#FFFFFF", 0.12) was 88% WHITE,
-        # white text on a near-white fill (Ghassan, 2026-11-01: "so bright that I cannot read").
+        # white text on a near-white fill (too bright to read).
         # The hover deepens the button a little instead; the lit edge says it is hovered.
         "a_hover": _mix(a, "#0B111E", 0.82), "b_hover": _mix(b, "#0B111E", 0.82)})
     if icon:

@@ -396,6 +396,13 @@ class AppAcquisitionDialog(QtWidgets.QDialog):
             self._say("The image's partitions could not be read: %s" % exc, error=True)
 
     def _close_source(self):
+        # The view first: it holds the image's hive copies open (mapped), and
+        # the source removes those copies when it closes.
+        if self._view is not None:
+            try:
+                self._view.close()
+            except Exception:
+                pass
         if self._source is not None and self._source is not self._preset_source:
             try:
                 self._source.close()
@@ -711,7 +718,7 @@ class AppAcquisitionDialog(QtWidgets.QDialog):
         if busy:
             try:
                 from ui import busy_guard
-                self._busy_token = busy_guard.begin(busy, alive=worker.isRunning)
+                self._busy_token = busy_guard.begin(busy, alive=worker.isRunning, writes_case=True)
             except Exception:
                 self._busy_token = None
 

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTime } from '../timeContext.js'
 
 // Severity -> bar colour. Matches ActivityMapView so the two views agree.
 const SEV_COLOR = { 4: '#ff3b56', 3: '#ff3b56', 2: '#f0a93b', 1: '#4f8eff' }
@@ -26,10 +27,14 @@ function dayLabel(iso) {
  * beginning, with no way to land on a particular day.
  *
  * Built entirely from summary.heatmap, which the backend already returns.
+ * Its cells are UTC hours; the rail draws the days of the zone the window
+ * reads times in (the filter bar's Time choice), and a day picked is that
+ * zone's midnight to midnight, sent as UTC (round MX42).
  */
 export default function TimelineRail({ summary, filters, onChange }) {
+  const time = useTime()
   const days = useMemo(() => {
-    const cells = (summary && summary.heatmap) || []
+    const cells = time.rebin((summary && summary.heatmap) || [])
     if (cells.length === 0) return []
     const totals = new Map()
     for (const c of cells) {
@@ -66,7 +71,7 @@ export default function TimelineRail({ summary, filters, onChange }) {
       first: before[0] || null,
     }
     return out
-  }, [summary])
+  }, [summary, time.pref, time.machine])
 
   if (days.length <= 1) return null
 
@@ -78,15 +83,14 @@ export default function TimelineRail({ summary, filters, onChange }) {
   // exactly the ones worth finding.
   const barHeight = (n) => (n ? Math.max(4, Math.round(RAIL_H * Math.sqrt(n / maxEvents))) : 2)
   // Which day (if any) the current time filter has narrowed to.
-  const selected = filters.start && filters.end
-    && filters.start.slice(0, 10) === filters.end.slice(0, 10)
-    ? filters.start.slice(0, 10) : null
+  const selected = time.filterDay(filters)
 
   const pick = (day) => {
     if (selected === day) {
       return onChange({ ...filters, start: '', end: '' })   // toggle off
     }
-    onChange({ ...filters, start: `${day} 00:00:00`, end: `${day} 23:59:59` })
+    const b = time.dayRange(day)
+    onChange({ ...filters, start: b.start, end: b.last })
   }
 
   const busiest = days.reduce((a, b) => (b.events > a.events ? b : a), days[0])
@@ -95,6 +99,7 @@ export default function TimelineRail({ summary, filters, onChange }) {
     <div className="rail">
       <div className="rail-head">
         <span className="rail-title">Jump to a day</span>
+        <span className="rail-zone" title="Days are drawn in the zone the window reads times in">{time.words(`${days[days.length - 1].day} 12:00:00`)}</span>
         <span className="rail-hint">
           {days.length} days, {active} with activity · busiest {dayLabel(busiest.day)}
           {' '}({busiest.events.toLocaleString()})

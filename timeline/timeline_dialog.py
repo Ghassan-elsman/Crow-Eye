@@ -11,13 +11,12 @@ import json
 import logging
 from PyQt5.QtWidgets import QDialog, QVBoxLayout, QMessageBox
 from PyQt5.QtCore import Qt, pyqtSignal, QUrl
-from PyQt5.QtWebEngineWidgets import QWebEngineView
 from PyQt5.QtWebChannel import QWebChannel
 
 from timeline.timeline_bridge import TimelineBridge, SOURCE_KEYS
 from timeline.utils.error_handler import ErrorHandler
-from timeline.utils.loading_indicator import LoadingOverlay
 from ui.row_detail_dialog import RowDetailDialog
+from visualizations import web_host
 
 # Configure logger
 logger = logging.getLogger(__name__)
@@ -49,11 +48,10 @@ class TimelineDialog(QDialog):
         self.web_view = None
         self.web_channel = None
         self.bridge = None
-        self.loading_overlay = None
-        
+
         # Initialize error handler
         self.error_handler = ErrorHandler(self)
-        
+
         try:
             self.case_directory = self._get_case_directory()
             self._init_ui()
@@ -63,11 +61,17 @@ class TimelineDialog(QDialog):
             self.error_handler.handle_error(e, "loading case", show_dialog=True)
         except Exception as e:
             self.error_handler.handle_error(e, "initializing timeline", show_dialog=True)
-            
+
     def _init_ui(self):
-        """Initialize the user interface components."""
+        """Initialize the user interface components.
+
+        Everything is built before the window is shown, and it is not shown
+        here: it opens maximized on the caller's single show(). It used to be
+        shown maximized first and then styled and filled, so it appeared
+        empty and repainted as each part arrived."""
         self.setWindowTitle("Forensic Timeline Visualization")
-        self.setMinimumSize(1200, 800)
+        # Fits a 1366x768 screen's work area; it was 1200x800, taller than that.
+        self.setMinimumSize(900, 600)
         # Enable standard minimize/maximize/close buttons on the dialog title bar
         self.setWindowFlags(
             Qt.Window |
@@ -83,43 +87,34 @@ class TimelineDialog(QDialog):
             _CES.give_window_a_taskbar_button(self)
         except Exception:
             pass
-        self.showMaximized()
-        
+
         # Apply dark theme base
         self.setStyleSheet("""
             QDialog {
                 background-color: #0A0E1A;
             }
         """)
-        
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        
-        # Create QWebEngineView to hold React App
-        self.web_view = QWebEngineView(self)
-        # Suppress Qt's default WebEngine right-click menu ("View page source",
-        # "Save page", "Reload", …) — it doesn't work in this embedded app and isn't
-        # needed. The React app's own DOM/JS context menus (e.g. LaneDataModal's
-        # "Show in Timeline") are unaffected by this Qt widget policy.
-        self.web_view.setContextMenuPolicy(Qt.NoContextMenu)
-        # Forward JS console messages to Python terminal
-        self.web_view.page().javaScriptConsoleMessage = self._handle_console_message
-        
-        # Hide the web view initially
-        self.web_view.hide()
-        
+
+        # The web view, painted the page's own navy before anything loads (a
+        # view paints white until the page's first frame), with a page that
+        # writes the console and a render-process crash to the log, and no
+        # Qt context menu (web_host.make_web_view). The React app's own
+        # context menus (LaneDataModal's "Show in Timeline") are unaffected.
+        #
+        # Shown from the start, under ONE loading screen: the page's own.
+        # A grey Qt overlay used to sit over a hidden view until loadFinished,
+        # which can fire before the page has painted - so the hand-over showed
+        # the grey overlay, then nothing, then the page's overlay.
+        self.web_view = web_host.make_web_view(
+            self, "timeline", web_host.TIMELINE_BACKGROUND)
         layout.addWidget(self.web_view)
-        
-        # Add loading overlay
-        self.loading_overlay = LoadingOverlay(self)
-        self.loading_overlay.set_message("Initializing Forensic Timeline...")
-        
-    def resizeEvent(self, event):
-        """Resize the overlay when the dialog resizes."""
-        super().resizeEvent(event)
-        if hasattr(self, 'loading_overlay') and self.loading_overlay:
-            self.loading_overlay.resize(event.size())
-            
+
+        # Opens maximized on the caller's show(), once, with everything built.
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
+
     def _setup_bridge(self):
         """Setup QWebChannel bridge for Python <-> JavaScript communication."""
         self.web_channel = QWebChannel(self.web_view.page())
@@ -145,9 +140,6 @@ class TimelineDialog(QDialog):
         react_build_path = os.path.join(base_dir, 'react-timeline', 'dist', 'index.html')
         
         if not os.path.exists(react_build_path):
-            if hasattr(self, 'loading_overlay') and self.loading_overlay:
-                self.loading_overlay.hide()
-            
             err_msg = f"React timeline build not found at:\n{react_build_path}\n\nPlease run 'npm run build' inside timeline/react-timeline/"
             QMessageBox.critical(self, "Build Missing", err_msg)
             
@@ -163,33 +155,24 @@ class TimelineDialog(QDialog):
             </body></html>
             """
             self.web_view.setHtml(fallback_html)
-            self.web_view.show()
             return
-            
+
         url = QUrl.fromLocalFile(react_build_path)
         logger.info(f"Loading React Timeline: {url.toString()}")
-        
+
         self.web_view.loadFinished.connect(self._on_load_finished)
         self.web_view.load(url)
-        
+
     def _on_load_finished(self, ok):
-        """Called when the web view finishes loading the React app."""
-        if ok:
-            if hasattr(self, 'loading_overlay') and self.loading_overlay:
-                self.loading_overlay.hide()
-            self.web_view.show()
-        else:
+        """Called when the web view finishes loading the React app.
+
+        The view is visible from the start and the page draws its own loading
+        screen, so a successful load has nothing to hand over. A failed one
+        is reported; nothing is left covering the window (there is no Qt
+        overlay to leave up)."""
+        if not ok:
+            logger.error("The Timeline page did not load")
             self.error_handler.handle_error(Exception("Failed to load React Timeline HTML"), "loading web view", show_dialog=True)
-        
-    def _handle_console_message(self, level, message, line, source):
-        """Forward JavaScript console messages to Python logging."""
-        level_map = {0: 'INFO', 1: 'WARN', 2: 'ERROR'}
-        level_name = level_map.get(level, 'LOG')
-        print(f"[JS {level_name}] {message}  (line {line})")
-        if level >= 2:
-            logger.error(f"[React] {message}")
-        else:
-            logger.debug(f"[React] {message}")
 
     def _open_event_detail_dialog(self, event_json):
         """Open the native RowDetailDialog with data from React."""

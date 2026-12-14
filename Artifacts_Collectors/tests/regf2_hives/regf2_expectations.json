@@ -1,0 +1,550 @@
+{
+ "rules": {
+  "default-name": "the default value's name: python-registry's \"(default)\" becomes \"\" (winreg's, and what the live parser stores); tables normalised through _default_name keep \"(Default)\"",
+  "inline-text": "an inline REG_SZ of fewer than 4 bytes: python-registry read all 4 bytes of the offset field (\"a\\0b\" read as \"ab\"); crow_regf reads the stored length (\"a\")",
+  "multisz-trailing-empty": "a REG_MULTI_SZ: python-registry kept the empty strings its terminator leaves; crow_regf gives winreg's list",
+  "name-cp1252": "a compressed name with a byte 0x80-0x9F: python-registry read it as cp1252 (0x80 as the euro sign); crow_regf reads Latin-1, as Windows wrote it",
+  "python-registry-raised": "python-registry raised on the key or value (a name with byte 0x81, which cp1252 does not define) and the caller lost the rows around it; crow_regf reads them",
+  "replayed": "the hive is dirty and its logs are beside it: the caller read it as collected; through crow_regf (replay=True) it reads the hive as the logs leave it",
+  "time-rounding": "a key's last-write time: python-registry rounds the FILETIME's 100 ns digit to the nearest microsecond; crow_regf floors it, as utils/time_utils does",
+  "wrong-width-integer": "a REG_DWORD / REG_QWORD whose data is not 4 / 8 bytes: python-registry read the record's offset field as the number; crow_regf keeps the stored bytes"
+ },
+ "sources": {
+  "machine": {
+   "amcache": {},
+   "devprop_time": {
+    "devprop_time": {
+     "replayed": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0067\", \"time\": \"2024-03-02 08:42:28\"}"
+       ],
+       "sha256": "e9b88af406aa5aeb5605e792e6c8e9c47075d1bde4a1d9619529afd3801be434"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"device\": \"Disk&Ven_Fixture&Prod_Stick&Rev_1.00\", \"enum\": \"Enum\\\\USBSTOR\", \"instance\": \"0123456789ABCDEF&0\", \"pid\": \"0067\", \"time\": \"\"}"
+       ],
+       "sha256": "db596326f6d4d7c48471b746273711ddf40eba45cda416daacae22c9f7f5955a"
+      }
+     }
+    }
+   },
+   "image_view": {
+    "image_view": {
+     "inline-text+time-rounding": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402899\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\TypedPaths\", \"subkeys\": [], \"values\": {\"url1\": \"C:\\\\Fixture\", \"url2\": \"a\"}}"
+       ],
+       "sha256": "c9af5da43466cab22a6b49541582cfabb932ea8e9501fbbb8e05ac5e709183fd"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402900\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\TypedPaths\", \"subkeys\": [], \"values\": {\"url1\": \"C:\\\\Fixture\", \"url2\": \"ab\"}}"
+       ],
+       "sha256": "cf8c307b1164ced1746cde4d1b5199c096363d3342090a0bfcfec435773d0320"
+      }
+     },
+     "name-cp1252": {
+      "expected_only": {
+       "count": 2,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [\"Caf\\u0080App\", \"FixtureApp\"], \"values\": {}}",
+        "{\"export\": {\"hive\": \"HKLM\\\\SOFTWARE\", \"key\": {\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [{\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Caf\\u0080App\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Cafe App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}, {\"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\FixtureApp\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Fixture App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}], \"values\": {}}, \"keys_exported\": 3}}"
+       ],
+       "sha256": "1b11a310b2e4a3335e0f111507d0f38f43f52e57e0b905458ba7c272f2520769"
+      },
+      "golden_only": {
+       "count": 2,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [\"Caf\\u20acApp\", \"FixtureApp\"], \"values\": {}}",
+        "{\"export\": {\"hive\": \"HKLM\\\\SOFTWARE\", \"key\": {\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\", \"subkeys\": [{\"last_written\": \"2026-11-27T22:16:29.382733\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Caf\\u20acApp\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Cafe App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}, {\"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\FixtureApp\", \"subkeys\": [], \"values\": {\"DisplayName\": \"Fixture App\", \"DisplayVersion\": \"1.2.3\", \"InstallDate\": \"20240115\", \"InstallLocation\": \"C:\\\\Program Files\\\\Fixture\", \"Publisher\": \"Fixture Ltd\"}}], \"values\": {}}, \"keys_exported\": 3}}"
+       ],
+       "sha256": "7a18f5478cc0fe261a1c9077733f56a69bc62364892bfe60c2c628a208cdeca2"
+      }
+     },
+     "name-cp1252+python-registry-raised": {
+      "expected_only": {
+       "count": 2,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u0080\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"short\": \"a\", \"x\\u0081y\": \"C:\\\\Fixture\\\\undefined.exe\"}}",
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"microsoft\\\\windows\\\\currentversion\\\\RUN\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u0080\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"short\": \"a\", \"x\\u0081y\": \"C:\\\\Fixture\\\\undefined.exe\"}}"
+       ],
+       "sha256": "0e0d995394bf6a77d3ca2dd84f393cff7fb32560ebd412879ad644c40956cbfb"
+      },
+      "golden_only": {
+       "count": 2,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u20ac\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\"}}",
+        "{\"exists\": true, \"hive\": \"SOFTWARE\", \"last_written\": \"2026-11-27T22:16:29.382206\", \"path\": \"microsoft\\\\windows\\\\currentversion\\\\RUN\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\Fixture\\\\default.exe\", \"Caf\\u20ac\": \"C:\\\\Fixture\\\\euro.exe\", \"FixtureApp\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\"}}"
+       ],
+       "sha256": "961498fbc0fff913e812da4df778fb31ae7c967a2a3d7107601ad68ced63d09b"
+      }
+     },
+     "time-rounding": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402899\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\u.exe\", \"UserApp\": \"C:\\\\Users\\\\fixtureuser\\\\app.exe\"}}"
+       ],
+       "sha256": "a4aa92315457f7699d1544bec511f801b6ca1c4f113650d6ef26b5f2c55b32dc"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"exists\": true, \"hive\": \"USER:user0\", \"last_written\": \"2026-11-27T22:16:29.402900\", \"path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"subkeys\": [], \"values\": {\"\": \"C:\\\\u.exe\", \"UserApp\": \"C:\\\\Users\\\\fixtureuser\\\\app.exe\"}}"
+       ],
+       "sha256": "2c188c6c84a64427375fea430cd6d0df536d00e02a1c99ba3b34f66891e28781"
+      }
+     }
+    }
+   },
+   "regclaw": {
+    "AutoStartPrograms": {
+     "default-name": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"command\": \"C:\\\\u.exe\", \"disabled_at\": null, \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKCU Run\", \"program_name\": \"\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}"
+       ],
+       "sha256": "4691f09a1e548f62d57b5fbb9f513435c0d8dcdf8dba8495e67d472e4381e9ee"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"command\": \"C:\\\\u.exe\", \"disabled_at\": null, \"key_path\": \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKCU Run\", \"program_name\": \"(default)\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}"
+       ],
+       "sha256": "32a3f7d9be7d125393f7e23d0f5a5e6d817cc9cdf3b45be05978f5ab90f2e92e"
+      }
+     },
+     "python-registry-raised": {
+      "expected_only": {
+       "count": 5,
+       "rows": [
+        "{\"command\": \"C:\\\\Fixture\\\\default.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+        "{\"command\": \"C:\\\\Fixture\\\\euro.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"Caf\\u0080\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+        "{\"command\": \"C:\\\\Fixture\\\\undefined.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"x\\u0081y\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+        "{\"command\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"FixtureApp\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}",
+        "{\"command\": \"a\", \"disabled_at\": null, \"key_path\": \"Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"last_written\": null, \"location\": \"HKLM Run\", \"program_name\": \"short\", \"record_state\": \"live\", \"startup_state\": \"unknown\", \"time_basis\": null}"
+       ],
+       "sha256": "416e67eeec9c5ed788862c82f21dd93e33006abc291d2684e9a875f0597f57e7"
+      },
+      "golden_only": {
+       "count": 0,
+       "rows": [],
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+     }
+    },
+    "SystemServices": {
+     "inline-text": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"description\": \"a\", \"display_name\": \"Fixture Service\", \"error_control\": 0, \"image_path\": \"C:\\\\Program Files\\\\Fixture\\\\svc.exe\", \"service_name\": \"FixtureSvc\", \"service_type\": 16, \"start_type\": 2, \"status\": \"Auto Start\"}"
+       ],
+       "sha256": "303ae5858477fcff5a862183ab7c897df855e11bccf955b2825e23b766a0e00b"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"description\": \"ab\", \"display_name\": \"Fixture Service\", \"error_control\": 0, \"image_path\": \"C:\\\\Program Files\\\\Fixture\\\\svc.exe\", \"service_name\": \"FixtureSvc\", \"service_type\": 16, \"start_type\": 2, \"status\": \"Auto Start\"}"
+       ],
+       "sha256": "0847d2f59bb12b218ec74a13b6c2821d987f9c0e33777fef209b00ed47cd6403"
+      }
+     }
+    },
+    "TypedPaths": {
+     "inline-text": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 1, \"name\": \"url2\", \"row_data\": \"a\", \"type\": \"REG_SZ\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+       ],
+       "sha256": "ece149e4a1b3ff1cc6730cf4837ee208cbcf961882095eb392f65456f3231256"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"key_last_write\": \"2026-11-27 22:16:29\", \"mru_position\": 1, \"name\": \"url2\", \"row_data\": \"ab\", \"type\": \"REG_SZ\", \"user_name\": \"FIXTURE-HOST\\\\fixtureuser\"}"
+       ],
+       "sha256": "e31fcd250833608fe48bebefc30ca24938115cf1534df28e0b643477ec677cb5"
+      }
+     }
+    },
+    "USBProperties": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"HardwareID\", \"property_type\": \"REG_MULTI_SZ\", \"property_value\": \"['USBSTOR\\\\\\\\DiskFixture_Stick', 'GenDisk', '', '']\"}"
+       ],
+       "sha256": "be4d6c221655d7b5584b33da0b0f03c9ec6901199ec370ce658a7e756a2acc48"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"device_id\": \"VID_1234&PID_5678\\\\0123456789ABCDEF\", \"property_name\": \"HardwareID\", \"property_type\": \"REG_MULTI_SZ\", \"property_value\": \"['USBSTOR\\\\\\\\DiskFixture_Stick', 'GenDisk', '', '', '', '']\"}"
+       ],
+       "sha256": "f8999d7b4e2a82ab6e9b2d65dc3196fe0a07e8c23fcef8ded3d94e7a3fee177a"
+      }
+     }
+    },
+    "machine_run": {
+     "python-registry-raised": {
+      "expected_only": {
+       "count": 5,
+       "rows": [
+        "{\"name\": \"\", \"row_data\": \"C:\\\\Fixture\\\\default.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+        "{\"name\": \"Caf\\u0080\", \"row_data\": \"C:\\\\Fixture\\\\euro.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+        "{\"name\": \"FixtureApp\", \"row_data\": \"C:\\\\Program Files\\\\Fixture\\\\app.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+        "{\"name\": \"short\", \"row_data\": \"a\", \"row_decoded\": null, \"type\": \"REG_SZ\"}",
+        "{\"name\": \"x\\u0081y\", \"row_data\": \"C:\\\\Fixture\\\\undefined.exe\", \"row_decoded\": null, \"type\": \"REG_SZ\"}"
+       ],
+       "sha256": "111579f5090aef97938cb366463b1d2327a008079ff64bfd4b574140e010683a"
+      },
+      "golden_only": {
+       "count": 0,
+       "rows": [],
+       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+     }
+    },
+    "user_run": {
+     "default-name": {
+      "expected_only": {
+       "count": 1,
+       "rows": [
+        "{\"name\": \"\", \"row_data\": \"C:\\\\u.exe\", \"type\": \"REG_SZ\"}"
+       ],
+       "sha256": "a1fa5618ca47069389ddf47a95542ffbd0235517ae3aeb91f434477cb4129e94"
+      },
+      "golden_only": {
+       "count": 1,
+       "rows": [
+        "{\"name\": \"(default)\", \"row_data\": \"C:\\\\u.exe\", \"type\": \"REG_SZ\"}"
+       ],
+       "sha256": "f4233e04d41c8e260ab297a19ed720749cace160fe3af06aff1189d937cf5b54"
+      }
+     }
+    }
+   },
+   "shimcache": {},
+   "srum_sids": {},
+   "system_values": {
+    "system_values": {
+     "replayed": {
+      "expected_only": {
+       "count": 2,
+       "rows": [
+        "{\"name\": \"enable_prefetcher\", \"value\": 0}",
+        "{\"name\": \"srum_start\", \"value\": 4}"
+       ],
+       "sha256": "883278342601d0961cbba66687b20f59b014839d87f603cbce9057d52ec98cb8"
+      },
+      "golden_only": {
+       "count": 2,
+       "rows": [
+        "{\"name\": \"enable_prefetcher\", \"value\": 3}",
+        "{\"name\": \"srum_start\", \"value\": 2}"
+       ],
+       "sha256": "a91730049ccebbcf2ab9edeb9a920ea93cf46350c30619762e4c44fa0340259c"
+      }
+     }
+    }
+   },
+   "validates": {},
+   "zone": {
+    "zone": {
+     "replayed": {
+      "expected_only": {
+       "count": 4,
+       "rows": [
+        "{\"basis\": \"local time converted by the image's time zone (W. Europe Standard Time, its current rules)\", \"converter\": true}",
+        "{\"local\": \"2023-10-29T01:30:00\", \"utc\": \"2023-10-29T00:30:00+00:00\"}",
+        "{\"local\": \"2024-01-15T12:00:00\", \"utc\": \"2024-01-15T11:00:00+00:00\"}",
+        "{\"local\": \"2024-07-15T12:00:00\", \"utc\": \"2024-07-15T11:00:00+00:00\"}"
+       ],
+       "sha256": "8e32f0f0d7dd593a28c96e7da4183600faf74e653678af9f516db5b1a10a52c0"
+      },
+      "golden_only": {
+       "count": 4,
+       "rows": [
+        "{\"basis\": \"local time converted by the image's time zone (GMT Standard Time, its current rules)\", \"converter\": true}",
+        "{\"local\": \"2023-10-29T01:30:00\", \"utc\": \"2023-10-29T01:30:00+00:00\"}",
+        "{\"local\": \"2024-01-15T12:00:00\", \"utc\": \"2024-01-15T12:00:00+00:00\"}",
+        "{\"local\": \"2024-07-15T12:00:00\", \"utc\": \"2024-07-15T12:00:00+00:00\"}"
+       ],
+       "sha256": "99651be923a4bc38185345eb7b470b01ca371da73ef5176ba12731f2f90b53a6"
+      }
+     }
+    }
+   }
+  },
+  "set-009614fe": {
+   "amcache": {},
+   "devprop_time": {},
+   "image_view": {
+    "image_view": {
+     "time-rounding": {
+      "expected_only": {
+       "count": 3,
+       "sha256": "59f6f743956de83938ac8d2e0047c80303e59a584be1084d37cc9a34e6171545"
+      },
+      "golden_only": {
+       "count": 3,
+       "sha256": "5e612d32ef6e3aeb5e485197c616dea363343b36b07299ec7b141def109970ad"
+      }
+     }
+    }
+   },
+   "regclaw": {
+    "USBProperties": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 18,
+       "sha256": "7d2ac278974e0430d91a976fccffa167fcdbda4566846b290204269bc1383e91"
+      },
+      "golden_only": {
+       "count": 18,
+       "sha256": "f7da0092d32b57281201b1788f6d0f0f858a38191c9eefae2812012f5df16b93"
+      }
+     }
+    }
+   },
+   "shimcache": {},
+   "srum_sids": {},
+   "system_values": {},
+   "validates": {},
+   "zone": {}
+  },
+  "set-02150135": {
+   "devprop_time": {},
+   "image_view": {
+    "image_view": {
+     "time-rounding": {
+      "expected_only": {
+       "count": 3,
+       "sha256": "5e11da1db8dfd56bba4cd7b5412aabec69f794124d09d2c55cf004beea31b22f"
+      },
+      "golden_only": {
+       "count": 3,
+       "sha256": "14077427b2c701737895baee7c1ee1839e5aa1e3f1351350b6da402938764979"
+      }
+     }
+    }
+   },
+   "regclaw": {
+    "USBProperties": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 24,
+       "sha256": "1e1d51aba08000593a63aea394e850ae42fcdd62e86ac8ae4822eedf0c3cada6"
+      },
+      "golden_only": {
+       "count": 24,
+       "sha256": "f450c0e510fc398dc5c41179760e1766b0f3d62a34d013fb2fbf1190b7acf6e6"
+      }
+     }
+    },
+    "group_policy_history": {
+     "wrong-width-integer": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "b48b84a1bb486839b0a53e316b064fcaee07d7eed681d2406a411a1e6bd3e7a7"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "d2d7b43082198c44e84d4b90165b042b4ee959a6739b2d8c15a8c75c6e003dca"
+      }
+     }
+    },
+    "system_configuration": {
+     "default-name": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "5d9c7d7f79d7295f26846995f07bb4b5ab87dc7d3e190a7700b4543f91afbbc3"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "384bcf246b1109f8f79e41eabc76404a9a41dc841d5c14d2a15751b6d8a264fc"
+      }
+     }
+    }
+   },
+   "shimcache": {},
+   "srum_sids": {},
+   "system_values": {},
+   "validates": {},
+   "zone": {}
+  },
+  "set-1f792f3c": {
+   "amcache": {},
+   "devprop_time": {},
+   "image_view": {
+    "image_view": {
+     "time-rounding": {
+      "expected_only": {
+       "count": 4,
+       "sha256": "011eeff65ee632fc8cc5191eddfd829b021d473b7d4482dd8ecd4c923d194b12"
+      },
+      "golden_only": {
+       "count": 4,
+       "sha256": "08dd5c94a7ea10bb5af7db5402373ecd1c9942144ce905dee32ea03e8ed9c940"
+      }
+     }
+    }
+   },
+   "regclaw": {
+    "USBProperties": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 39,
+       "sha256": "32fdc941af4a3dab0ed5b9611d85c354ec077c0203c2b70f6637f4d3b388d67c"
+      },
+      "golden_only": {
+       "count": 39,
+       "sha256": "2425338c33f4ddb3c96a579351047cc46f0ddd0339db65f4464f69c2a0beea66"
+      }
+     }
+    },
+    "system_configuration": {
+     "default-name": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "8a9ad2c908905035688f013766e374925c869c0059a7a3c5434ffa29dd217467"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "066543125d1fda86793a1ad6df99d0750a5f0644b84b37a315eb5d28fdfd87ff"
+      }
+     }
+    }
+   },
+   "shimcache": {},
+   "srum_sids": {},
+   "system_values": {},
+   "validates": {},
+   "zone": {}
+  },
+  "set-216df939": {
+   "amcache": {
+    "UnknownSubkeys": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 26,
+       "sha256": "361f0396c732f724f106dd269b7c95fb12785ab7baf15e66b34da3f305dd21c2"
+      },
+      "golden_only": {
+       "count": 26,
+       "sha256": "487389fa1b94a8967fccaea14145f5aee70dca28e59ac09f3aa48b7622fc4dfc"
+      }
+     }
+    }
+   },
+   "devprop_time": {},
+   "image_view": {
+    "image_view": {
+     "multisz-trailing-empty+time-rounding": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "859f85fa13a900e87eec10f93ccaf8477991237c2a8e8c501db74f1049171a3c"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "371fdbf1f1ea714b27fdc106152ea7bae2ba8e134cadaa2810fd2bf776a3c84a"
+      }
+     },
+     "time-rounding": {
+      "expected_only": {
+       "count": 4,
+       "sha256": "0e9f8e975667a21cae5aca2d7ff97f9bcfa775865dc8ff41eebc7a0f44fd2970"
+      },
+      "golden_only": {
+       "count": 4,
+       "sha256": "40359c721ca251fba974cbb2ce8cb2f7615fa32aa3c739b359b3a919959a0885"
+      }
+     }
+    }
+   },
+   "regclaw": {
+    "NetworkShares": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "d318812f547d2edf2dd1b5464d29ef551f3b805bd0a0404c6552dfb4e466bd27"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "2daa195383c34d7b27196cda4934346ac384edd8d164a1e3f9b362e71ac2ed49"
+      }
+     }
+    },
+    "SystemServices": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "0ce885801234b67459de9bcaeb82ed8e04a64dfd535f394c19459a5326165362"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "1573772419bc02a403bc0d31526bfe6bff5deaa853688952c0304fefb09cf79a"
+      }
+     }
+    },
+    "USBProperties": {
+     "multisz-trailing-empty": {
+      "expected_only": {
+       "count": 8,
+       "sha256": "593bf5cb19cd043511a44c7b52b95f8f424e9565e50fec4337e4e5a8454f5b61"
+      },
+      "golden_only": {
+       "count": 8,
+       "sha256": "fc70fe9bbd69623100133f0df9fe7498e3261589b997127e858db185ca0353fb"
+      }
+     }
+    },
+    "system_configuration": {
+     "default-name": {
+      "expected_only": {
+       "count": 1,
+       "sha256": "10511efd3ef38d8a6c1fbdfa76be799b69b415dc8f961c0e521e32dc28ca583a"
+      },
+      "golden_only": {
+       "count": 1,
+       "sha256": "d89f4884fa020b1af9a2d1db2bc63d4ea0f94850ce38543d4658e3646f5739ff"
+      }
+     }
+    },
+    "volume_info_cache": {
+     "wrong-width-integer": {
+      "expected_only": {
+       "count": 2,
+       "sha256": "33bf347aa24ef269d519bb6749f095e07168613f17ab0971d0105c1dff68f2b2"
+      },
+      "golden_only": {
+       "count": 2,
+       "sha256": "bbb3417854fbb97bb5b0cd9de88f04dc4a45f70c261e7885294e4b4c6055c773"
+      }
+     }
+    }
+   },
+   "shimcache": {},
+   "srum_sids": {},
+   "system_values": {},
+   "validates": {},
+   "zone": {}
+  },
+  "set-b210f8bd": {
+   "amcache": {}
+  },
+  "set-e84bcaa3": {
+   "amcache": {}
+  }
+ }
+}

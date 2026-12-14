@@ -8,6 +8,7 @@ event system, time estimation, and cancellation support.
 
 import time
 import threading
+import weakref
 import logging
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, Callable, List
@@ -16,6 +17,338 @@ from enum import Enum
 from abc import ABC, abstractmethod
 
 logger = logging.getLogger(__name__)
+
+# ProgressTracker passes at most one WINDOW_PROGRESS event per this many seconds
+# to its listeners (the GUI); the rest are dropped, except the last of a run or
+# of a phase (_is_phase_end).
+WINDOW_PROGRESS_THROTTLE_S = 0.25
+
+
+def _is_phase_end(event) -> bool:
+    """True for a phase event that says the phase is done (done >= total)."""
+    phase = (getattr(event, 'additional_data', None) or {}).get('phase_progress')
+    if not isinstance(phase, dict):
+        return False
+    if phase.get('final'):               # a step's end, counted or not (StepProgress)
+        return True
+    try:
+        total = int(phase.get('total') or 0)
+        return total > 0 and int(phase.get('done') or 0) >= total
+    except (TypeError, ValueError):
+        return False
+
+
+# ------------------------------------------- after the identities (D152-CEBAR3)
+# What a wing does once its identities are correlated, and what each step cost
+# on a timed test run (EXE build #5, a real test case, Execution Proof
+# (Identity): 620,482 identities, 11,785 matches, 39 min 36 s; the times are the
+# case's correlation.log): reading and correlating 1,829 s, then the semantic
+# phase 66 s, the Wing rule hits 10 s, the behaviour context 20 s and the file
+# and program links 449 s. None of them told the bar anything, so it stood at
+# 97% for all of it, with no new log line for the 7.5 minutes of the links.
+# Each step now has its own share of the wing, sized from these costs, and
+# reports n of N (StepProgress).
+WING_CORE_COST_S = 1829.0
+POST_STEP_COST_S = {"semantic": 66.0, "rule_hits": 10.0, "behaviour": 20.0, "file_links": 449.0}
+POST_STEP_ORDER = ("semantic", "rule_hits", "behaviour", "file_links")
+POST_STEP_LABELS = {"semantic": "Semantic mapping", "rule_hits": "Wing rule hits",
+                    "behaviour": "Behaviour context", "file_links": "File and program links"}
+# The matches of the measured run: a step that works match by match is
+# expected to take its measured time scaled by the matches it has.
+MEASURED_MATCHES = 11785
+
+# A step tells the bar about every STEP_BAR_EVERY_S (just over the tracker's
+# throttle, as the loading phase does), writes a log line every
+# STEP_LOG_EVERY_S, and when it has said nothing for STEP_IDLE_S its ticker
+# (every STEP_TICK_S) moves the bar on by itself: a part of a step that cannot
+# count (a commit, the case's volume map) must not leave the bar standing.
+STEP_BAR_EVERY_S = WINDOW_PROGRESS_THROTTLE_S + 0.02
+STEP_LOG_EVERY_S = 5.0
+STEP_IDLE_S = 2.0
+STEP_TICK_S = 1.0
+# How far an idle tick moves the step's own fraction toward STEP_CAP: a few
+# per cent of what is left, so the bar keeps moving but never claims the end.
+STEP_IDLE_CREEP = 0.02
+STEP_CAP = 0.995
+# What a step's count carries it to: its last n of N is not its end (the
+# links' rows are read before they are written and committed), so the count
+# fills STEP_COUNTED_SHARE of the step and the idle ticks the rest.
+STEP_COUNTED_SHARE = 0.9
+
+
+def _now() -> float:
+    """The steps' clock (a test replaces it)."""
+    return time.monotonic()
+
+
+def plan_wing_steps(steps):
+    """(core share, {step: (start, share)}) for a wing that runs `steps`
+    (names from POST_STEP_ORDER) after its identities: reading and correlating
+    get the core share, from 0; each step follows in POST_STEP_ORDER with its
+    share of the wing (all sized by WING_CORE_COST_S / POST_STEP_COST_S)."""
+    wanted = [s for s in POST_STEP_ORDER if s in set(steps or ())]
+    whole = WING_CORE_COST_S + sum(POST_STEP_COST_S[s] for s in wanted)
+    core = WING_CORE_COST_S / whole
+    slots, start = {}, core
+    for step in wanted:
+        share = POST_STEP_COST_S[step] / whole
+        slots[step] = (start, share)
+        start += share
+    return core, slots
+
+
+def expected_step_seconds(step, matches=None):
+    """What `step` is expected to take: its measured cost, scaled by the
+    matches when the step works match by match."""
+    cost = POST_STEP_COST_S.get(step, 10.0)
+    if step in ("semantic", "rule_hits", "behaviour") and matches:
+        cost = cost * max(1, int(matches)) / float(MEASURED_MATCHES)
+    return max(5.0, cost)
+
+
+def format_seconds(seconds) -> str:
+    """'45 s', '7 min 29 s', '1 h 02 min'."""
+    s = int(max(0, round(float(seconds or 0))))
+    if s < 60:
+        return "%d s" % s
+    if s < 3600:
+        return "%d min %02d s" % (s // 60, s % 60)
+    return "%d h %02d min" % (s // 3600, (s % 3600) // 60)
+
+
+# The steps whose ticker is running: a run killed by terminate() never
+# finishes them, so the window stops them (stop_step_tickers) - the ticker
+# would go on sending the bar a dead run's progress (the review's F7).
+_LIVE_STEPS = weakref.WeakSet()
+_LIVE_STEPS_LOCK = threading.Lock()
+
+
+def stop_step_tickers():
+    """Stop every running step's ticker, at once and for good: the step says
+    nothing more (no bar event, no log line). The number stopped.
+
+    It takes no lock: it runs on the window's thread after a terminate(),
+    which may have killed the worker while it held _LIVE_STEPS_LOCK or a
+    step's own lock - waiting for either would hang the window."""
+    steps = []
+    for _ in range(5):
+        try:
+            steps = list(_LIVE_STEPS)
+            break
+        except RuntimeError:                    # the set changed while read: again
+            continue
+    for step in steps:
+        step.halt()
+    return len(steps)
+
+
+class StepProgress(object):
+    """One step after a wing's identities, on the run's bar and in the log.
+
+    `emit(phase)` gets the phase events the run's bar reads ({'label', 'done',
+    'total', 'unit', 'wing_fraction', 'placed'}); `slot` is (start, share) of
+    the wing (plan_wing_steps), or None when the wing has no plan - then only
+    the log hears of it. `log(text)` writes the step's lines: "started", n of N
+    every STEP_LOG_EVERY_S, and the end with its time.
+
+    update(done, total) reports what the step can count; what it cannot is
+    covered by the ticker (a daemon thread, every STEP_TICK_S): a step that has
+    said nothing for STEP_IDLE_S moves on by itself - by its expected time while
+    it has counted nothing (`expected_s`), else a little toward the end of its
+    slot - so the bar never stands still while the step works. A step that has
+    counted nothing is shown as time: done = seconds so far, total = 0."""
+
+    def __init__(self, emit, label, slot=None, expected_s=None, log=None, prefix="[Pipeline]",
+                 ticker=True):
+        self._emit = emit
+        self.label = label
+        self.slot = slot
+        self.expected_s = max(1.0, float(expected_s or 30.0))
+        self._log = log
+        self.prefix = prefix
+        self._use_ticker = ticker
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread = None
+        self.done = 0
+        self.total = 0
+        self.unit = "items"
+        self.fraction = 0.0              # how far through the step the bar is (0-1)
+        self._count_base = None          # the fraction when the step first counted
+        self.started_at = None
+        self._last_said = None           # the last update() or emitted tick
+        self._last_bar = None
+        self._last_log = None
+        self.events = 0
+        self.finished = False
+        self._halted = False             # stopped by stop_step_tickers: says nothing more
+
+    # -------------------------------------------------------------- public
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.finish(failed=exc_type is not None)
+        return False
+
+    def start(self):
+        now = _now()
+        with self._lock:
+            self.started_at = now
+            self._last_said = now
+            self._last_log = now
+        self._say("%s %s: started" % (self.prefix, self.label))
+        self._send(force=True)
+        if self._use_ticker:
+            with _LIVE_STEPS_LOCK:
+                _LIVE_STEPS.add(self)
+            self._thread = threading.Thread(target=self._run_ticker, name="step-progress", daemon=True)
+            self._thread.start()
+        return self
+
+    def halt(self):
+        """Stop the ticker and say nothing more - not even the end (the run
+        it belonged to is gone). Never waits, and takes no lock (a killed
+        worker may hold one): plain assignments and an Event."""
+        self._halted = True
+        self.finished = True
+        self._stop.set()
+        try:
+            _LIVE_STEPS.discard(self)
+        except Exception:
+            pass
+
+    def update(self, done, total, unit=None):
+        """n of N: the bar every STEP_BAR_EVERY_S (and the last one), a log
+        line every STEP_LOG_EVERY_S."""
+        now = _now()
+        with self._lock:
+            if self.finished:
+                return
+            self.done, self.total = int(done), int(total)
+            if unit:
+                self.unit = unit
+            self._last_said = now
+            if self.total > 0:
+                # The count fills what is left of the step from where its
+                # time had already carried the bar, so every count moves it.
+                if self._count_base is None:
+                    self._count_base = min(self.fraction, STEP_COUNTED_SHARE)
+                ratio = min(max(self.done, 0) / float(self.total), 1.0)
+                base = self._count_base
+                self.fraction = max(self.fraction, base + (STEP_COUNTED_SHARE - base) * ratio)
+            last_step = self.total > 0 and self.done >= self.total
+            bar_due = last_step or self._last_bar is None or now - self._last_bar >= STEP_BAR_EVERY_S
+            log_due = now - (self._last_log if self._last_log is not None else now) >= STEP_LOG_EVERY_S
+        if bar_due:
+            self._send()
+        if log_due:
+            self._log_progress(now)
+
+    def tick(self):
+        """The ticker's turn: after STEP_IDLE_S of silence, move on by itself.
+        True when it told the bar something."""
+        now = _now()
+        with self._lock:
+            if self.finished or self.started_at is None:
+                return False
+            if now - (self._last_said if self._last_said is not None else now) < STEP_IDLE_S:
+                return False
+            creep = self.fraction + (STEP_CAP - self.fraction) * STEP_IDLE_CREEP
+            if self.total > 0:
+                self.fraction = max(self.fraction, creep)
+            else:
+                # by its expected time, and never less than the creep
+                import math
+                elapsed = now - self.started_at
+                self.fraction = max(self.fraction, creep,
+                                    STEP_CAP * (1.0 - math.exp(-elapsed / self.expected_s)))
+            log_due = now - (self._last_log if self._last_log is not None else now) >= STEP_LOG_EVERY_S
+        self._send(force=True)
+        if log_due:
+            self._log_progress(now)
+        return True
+
+    def finish(self, note=None, failed=False):
+        with self._lock:
+            if self.finished:
+                return
+            self.finished = True
+            self.fraction = 1.0
+            elapsed = _now() - (self.started_at if self.started_at is not None else _now())
+        self._stop.set()
+        with _LIVE_STEPS_LOCK:
+            _LIVE_STEPS.discard(self)
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2.0)
+        if self.total > 0:
+            self.done = max(self.done, self.total)
+        self._send(force=True, final=True)
+        if failed:
+            self._say("%s %s: stopped after %s" % (self.prefix, self.label, format_seconds(elapsed)))
+        else:
+            self._say("%s %s: done in %s%s" % (self.prefix, self.label, format_seconds(elapsed),
+                                               (" (%s)" % note) if note else ""))
+
+    # ------------------------------------------------------------- inside
+    def _run_ticker(self):
+        while not self._stop.wait(STEP_TICK_S):
+            try:
+                self.tick()
+            except Exception as e:                      # never let the ticker break a run
+                logger.debug("step ticker: %s", e)
+
+    def phase(self):
+        """The phase event as it stands now."""
+        with self._lock:
+            if self.total > 0:
+                done, total, unit = self.done, self.total, self.unit
+            else:
+                done, total, unit = int(_now() - (self.started_at if self.started_at is not None else _now())), 0, "s"
+            phase = {'label': self.label, 'done': done, 'total': total, 'unit': unit, 'placed': True}
+            if self.slot is not None:
+                start, share = self.slot
+                phase['wing_fraction'] = float(start) + float(share) * min(max(self.fraction, 0.0), 1.0)
+            return phase
+
+    def _send(self, force=False, final=False):
+        if self._emit is None or self._halted:
+            return
+        phase = self.phase()
+        if final:
+            phase['final'] = True
+        if self.slot is None and phase['total'] <= 0:
+            return                       # no plan and nothing counted: the log carries it
+        with self._lock:
+            self._last_bar = _now()
+            self.events += 1
+            if force:
+                self._last_said = self._last_bar
+        try:
+            self._emit(phase)
+        except Exception as e:
+            logger.debug("step progress not emitted: %s", e)
+
+    def _log_progress(self, now):
+        with self._lock:
+            self._last_log = now
+            if self.total > 0:
+                pct = self.done / float(self.total) * 100.0
+                text = "%s %s: %s/%s %s (%.0f%%)" % (self.prefix, self.label, format(self.done, ","),
+                                                    format(self.total, ","), self.unit, pct)
+            else:
+                text = "%s %s: %s so far" % (self.prefix, self.label,
+                                             format_seconds(now - (self.started_at if self.started_at is not None else now)))
+        self._say(text)
+
+    def _say(self, text):
+        if self._log is None or self._halted:
+            return
+        try:
+            self._log(text)
+        except Exception as e:
+            logger.debug("step log line not written: %s", e)
 
 
 class ProgressTerminology:
@@ -1287,18 +1620,21 @@ class ProgressTracker:
         if event.event_type == ProgressEventType.DATABASE_QUERY_PROGRESS:
             throttle_duration = 0.5 # 500ms for database queries (very frequent)
         elif event.event_type == ProgressEventType.WINDOW_PROGRESS:
-            throttle_duration = 0.25 # 250ms for progress updates
+            throttle_duration = WINDOW_PROGRESS_THROTTLE_S # 250ms for progress updates
         elif event.event_type == ProgressEventType.WINDOW_COMPLETE:
             # Always throttle window completion to 250ms to prevent GUI flooding when processing empty windows rapidly
             if self.windows_processed < self.total_windows:
                 throttle_duration = 0.25
-        
+
         # Apply throttling
         if throttle_duration > 0:
             last_time = self._last_event_times.get(event.event_type, 0.0)
             if (current_time - last_time) < throttle_duration:
                 # Still within throttle window, skip unless it's the very last item
-                if self.windows_processed < self.total_windows:
+                # - of the run, or of a phase: a phase's final N/N was dropped
+                # whenever it came within 250 ms of the one before, so the bar
+                # and status line never showed the phase finished (D152-CEBAR).
+                if self.windows_processed < self.total_windows and not _is_phase_end(event):
                     return
         
         # Update last event time

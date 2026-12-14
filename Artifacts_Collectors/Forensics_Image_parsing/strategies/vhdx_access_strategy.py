@@ -2,7 +2,7 @@
 VHDX/VHD Access Strategy Implementation
 
 This module implements the VHDXAccessStrategy for accessing VHDX/VHD
-virtual disk images using the dissect ecosystem for file system access.
+virtual disk images: pyvhdi (libyal, LGPL-3.0) reads the container.
 """
 
 import logging as _logging_mod
@@ -11,13 +11,16 @@ import os
 import time
 from typing import List, Optional
 
-# Optional imports - gracefully handle missing dependencies
+# The container is read by the libyal library for its format (LGPL-3.0) or Crow-Eye's own
+# code, not by the AGPL dissect.target. disk_streams raises in words naming
+# the image when it cannot open or read it.
 try:
-    from dissect.target.container import open as open_container
-    DISSECT_AVAILABLE = True
-except ImportError:
-    DISSECT_AVAILABLE = False
-    _log.warning("Warning: dissect not available - VHDX file system access will be limited")
+    if __package__ or "." in __name__:
+        from ..disk_streams import open_vhd
+    else:
+        from disk_streams import open_vhd
+except (ImportError, ValueError):
+    from disk_streams import open_vhd
 
 # Handle both relative and absolute imports
 try:
@@ -48,7 +51,7 @@ except (ImportError, ValueError):
 
 class VHDXAccessStrategy(FileAccessStrategy):
     """
-    Strategy for accessing VHDX/VHD disk images using dissect.
+    Strategy for accessing VHDX/VHD disk images through pyvhdi.
     """
     
     VHDX_EXTENSIONS = {'.vhdx', '.vhd'}
@@ -117,18 +120,18 @@ class VHDXAccessStrategy(FileAccessStrategy):
     def requires_admin(self) -> bool:
         return False
     
-    def _open_image(self, file_path: str) -> bool:
-        if not DISSECT_AVAILABLE:
-            _log.error("Cannot open VHDX image: dissect is not installed")
-            return False
-        
+    def _open_image(self, file_path) -> bool:
+        if isinstance(file_path, (list, tuple)):
+            file_path = file_path[0]
+        self._close_image()
         try:
-            self.img_info = open_container(file_path)
+            self.img_info = open_vhd(file_path)
             return True
         except Exception as e:
+            self.last_error = str(e)
             _log.error(f"Failed to open VHDX image: {e}")
             return False
-    
+
     def _close_image(self):
         if self.img_info:
             try:

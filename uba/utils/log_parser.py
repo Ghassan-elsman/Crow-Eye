@@ -7,8 +7,8 @@ holds the template sentence, e.g. "An account was successfully logged on.").
 Field meaning is therefore positional per Event ID, matching the EventData
 order of that event type. Verified against real case rows:
 
-  4624: S-1-5-18,DAN$,WORKGROUP,0x3e7,S-1-5-18,SYSTEM,NT AUTHORITY,0x3e7,5,...
-  4634: S-1-5-21-...-1001,Gass3,DAN,0x5fc1d,7
+  4624: S-1-5-18,WORKSTATION-01$,WORKGROUP,0x3e7,S-1-5-18,SYSTEM,NT AUTHORITY,0x3e7,5,...
+  4634: S-1-5-21-...-1001,analyst,WORKSTATION-01,0x5fc1d,7
   4688: S-1-5-18,-,-,0x3e7,0x398,C:\\Windows\\System32\\lsass.exe,%%1936,...
 
 Fields that can themselves contain commas (command lines, privilege lists)
@@ -18,6 +18,7 @@ returns an empty dict; callers treat that as "no attribution" (never guess).
 """
 
 import logging
+import re
 from typing import Dict, List
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,10 @@ def parse_4624(keywords) -> Dict[str, str]:
         "logon_type": parts[8],
         "logon_type_label": LOGON_TYPE_LABELS.get(parts[8], "logon type {}".format(parts[8])),
     }
+    # LogonProcessName (9): User32 for a console / unlock sign-in, Advapi for a
+    # service or a program's LogonUser call (round UA, round 12, R12-6).
+    if len(parts) > 9 and parts[9]:
+        info["logon_process"] = parts[9]
     # ProcessName sits at a stable position before any comma-capable field.
     if len(parts) > 17 and ("\\" in parts[17] or parts[17] == "-"):
         info["process_name"] = parts[17]
@@ -95,6 +100,23 @@ def parse_4647(keywords) -> Dict[str, str]:
     }
 
 
+def parse_lock(keywords) -> Dict[str, str]:
+    """Workstation locked (4800) / unlocked (4801). Payload: TargetUserSid,
+    TargetUserName, TargetDomainName, TargetLogonId, SessionId."""
+    parts = _split(keywords)
+    if len(parts) < 4:
+        return {}
+    out = {
+        "target_sid": parts[0],
+        "target_user": parts[1],
+        "target_domain": parts[2],
+        "logon_id": parts[3],
+    }
+    if len(parts) > 4:
+        out["session_id"] = parts[4]
+    return out
+
+
 def parse_4625(keywords) -> Dict[str, str]:
     """Failed logon. Payload: SubjectUserSid, SubjectUserName,
     SubjectDomainName, SubjectLogonId, TargetUserSid, TargetUserName,
@@ -121,6 +143,14 @@ def parse_4625(keywords) -> Dict[str, str]:
     }
     if len(parts) > 13:
         info["workstation"] = parts[13]
+    # LogonProcessName (11) and ProcessName (18): which Windows component
+    # submitted the attempt - User32 by winlogon/LogonUI at the console,
+    # Advapi by a service or a program (round UA, round 12, R12-6). Both sit
+    # before IpAddress, the first field that can carry text of its own.
+    if len(parts) > 11 and parts[11]:
+        info["logon_process"] = parts[11]
+    if len(parts) > 18 and ("\\" in parts[18] or parts[18] == "-"):
+        info["process_name"] = parts[18]
     return info
 
 
@@ -154,13 +184,139 @@ def parse_4648(keywords) -> Dict[str, str]:
     parts = _split(keywords)
     if len(parts) < 7:
         return {}
-    return {
+    info = {
         "subject_sid": parts[0],
         "subject_user": parts[1],
         "subject_domain": parts[2],
         "target_user": parts[5],
         "target_domain": parts[6],
     }
+    # ProcessName (11), after ProcessId (10): the program that asked for the
+    # credentials (round UBA-R2, R2-1). Only a path-shaped value or '-'.
+    if len(parts) > 11 and ("\\" in parts[11] or parts[11] == "-"):
+        info["process_name"] = parts[11]
+    return info
+
+
+def parse_4616(keywords) -> Dict[str, str]:
+    """The system time was changed. Payload: SubjectUserSid,
+    SubjectUserName, SubjectDomainName, SubjectLogonId, PreviousTime,
+    NewTime, ProcessId, ProcessName (round UBA-R2, R2-1)."""
+    parts = _split(keywords)
+    if len(parts) < 4:
+        return {}
+    info = {
+        "subject_sid": parts[0],
+        "subject_user": parts[1],
+        "subject_domain": parts[2],
+    }
+    if len(parts) > 7 and ("\\" in parts[7] or parts[7] == "-"):
+        info["process_name"] = parts[7]
+    return info
+
+
+def parse_kernel_time_change(keywords, description=None) -> Dict[str, object]:
+    """The kernel's clock record (Microsoft-Windows-Kernel-General, event 1;
+    round UBA-R2, R2-2): {"reason": int, "process_name": str}, either key
+    only when recorded.
+
+    The offline parser keeps the EventData named in the description
+    ("NewTime: ...; OldTime: ...; Reason: 2; ProcessName: ...; ProcessID:
+    ..."); the live parser keeps the values comma-joined in Keywords:
+    NewTime, OldTime, the change in milliseconds, the reason code, then
+    ProcessName and ProcessID on the builds that record them (round UBA-R4,
+    revision 20, R3: "new_time", "old_time", "delta_ms" and "reason_code";
+    "reason" only from the description's named field). A three-value
+    Keywords is NewTime, OldTime and the size of the change, never a reason
+    (revision 21, item 14). Reason 1 is an application or component, 2 the
+    hardware clock (start and resume), 3 a new time zone (Microsoft's
+    manifest; verified read-only on real data during the lead's real-data
+    UBA check before ship). Anything unreadable gives {}."""
+    out: Dict[str, object] = {}
+    text = str(description or "")
+    if " | " in text:
+        text = text.split(" | ", 1)[1]
+    named = {}
+    if ":" in text:
+        for chunk in text.split(";"):
+            name, sep, value = chunk.partition(":")
+            if sep:
+                named[name.strip().lower()] = value.strip()
+    if "reason" in named:
+        # the description names its fields: Reason is the reason code
+        try:
+            out["reason_code"] = int(named["reason"])
+            out["reason"] = out["reason_code"]
+        except ValueError:
+            pass
+        proc = named.get("processname", "")
+        if proc and ("\\" in proc or "/" in proc):
+            out["process_name"] = proc
+        return out
+    parts = _split(keywords)
+    if len(parts) >= 4 and parts[2].lstrip("-").isdigit() and parts[3].lstrip("-").isdigit():
+        # Kernel-General event 1's data fields (round UBA-R4, revision 20,
+        # R3): NewTime, OldTime, the change in milliseconds, then the reason
+        # code, then ProcessName and ProcessID on the builds that record
+        # them. The third value is the size of the change, never the reason.
+        out["new_time"] = parts[0]
+        out["old_time"] = parts[1]
+        out["delta_ms"] = int(parts[2])
+        out["reason_code"] = int(parts[3])
+        if len(parts) > 4 and ("\\" in parts[4] or "/" in parts[4]):
+            out["process_name"] = parts[4]
+        return out
+    if len(parts) >= 3 and parts[2].lstrip("-").isdigit():
+        # three values: NewTime, OldTime and the size of the change; no
+        # reason is recorded (revision 21, item 14)
+        out["new_time"] = parts[0]
+        out["old_time"] = parts[1]
+        out["delta_ms"] = int(parts[2])
+        if len(parts) > 3 and ("\\" in parts[3] or "/" in parts[3]):
+            out["process_name"] = parts[3]
+    return out
+
+
+# the user read whole up to the reason, "NT AUTHORITY\\SYSTEM" with its space
+# included (revision 21, item 16)
+_1074_TEXT = re.compile(r"The process (.+?) \([^)]*\) has initiated the (.+?) of computer \S+ on behalf of user "
+                        r"(.+?)(?:\s+for the following reason\b|\s*$)", re.I | re.S)
+
+
+def parse_1074(keywords, description=None, user=None) -> Dict[str, str]:
+    """User32 event 1074, a shutdown or restart someone asked for (round
+    UBA-R4, revision 20, R11): {"process_path", "user", "user_sid",
+    "shutdown_type", "reason"}, each only when recorded. The live parser
+    keeps the payload comma-joined in Keywords: the process with the
+    computer in brackets, the computer, the reason, its code, the shutdown
+    type, the comment, then the user; the description's sentence names the
+    same process and user. Read by position: the first five fields from
+    the start and the user from the end, so a comment holding a comma never
+    moves them (revision 21, item 16)."""
+    out: Dict[str, str] = {}
+    parts = _split(keywords)
+    if len(parts) >= 7:
+        proc = re.sub(r"\s*\([^)]*\)\s*$", "", parts[0]).strip()
+        if proc:
+            out["process_path"] = proc
+        if parts[2]:
+            out["reason"] = parts[2]
+        if parts[4]:
+            out["shutdown_type"] = parts[4]
+        comment = ",".join(parts[5:-1]).strip()
+        if comment:
+            out["comment"] = comment
+        if parts[-1] and parts[-1] not in ("N/A", "-"):
+            out["user"] = parts[-1]
+    m = _1074_TEXT.search(str(description or ""))
+    if m:
+        out.setdefault("process_path", m.group(1).strip())
+        out.setdefault("shutdown_type", m.group(2).strip())
+        out.setdefault("user", m.group(3).strip())
+    sid = str(user or "").strip()
+    if sid and sid.upper().startswith("S-1-"):
+        out["user_sid"] = sid
+    return out
 
 
 def parse_4672(keywords) -> Dict[str, str]:
@@ -207,8 +363,8 @@ def parse_account_target(keywords) -> Dict[str, str]:
     positions: TargetSid is the first account/well-known SID; TargetUserName
     is two tokens before it; SubjectUserSid is the next SID after it and
     SubjectUserName the token following that. Verified against real 4720
-    (`Gass3,Dan,S-1-5-21-…-1001,S-1-5-18,DAN$,…`) and 4738
-    (`-,Gass3,Dan,S-1-5-21-…-1001,S-1-5-18,DAN$,…`)."""
+    (`analyst,WORKSTATION-01,S-1-5-21-…-1001,S-1-5-18,WORKSTATION-01$,…`) and 4738
+    (`-,analyst,WORKSTATION-01,S-1-5-21-…-1001,S-1-5-18,WORKSTATION-01$,…`)."""
     parts = _split(keywords)
     if len(parts) < 5:
         return {}
@@ -235,7 +391,7 @@ def parse_group_member(keywords) -> Dict[str, str]:
 
     Payload (verified): MemberName, MemberSid, TargetGroupName,
     TargetDomainName, TargetSid, SubjectUserSid, SubjectUserName, ...
-    e.g. '-,S-1-5-21-…-1001,Administrators,Builtin,S-1-5-32-544,S-1-5-18,DAN$,…'
+    e.g. '-,S-1-5-21-…-1001,Administrators,Builtin,S-1-5-32-544,S-1-5-18,WORKSTATION-01$,…'
     """
     parts = _split(keywords)
     if len(parts) < 7:
@@ -274,6 +430,7 @@ _NAMED_FIELDS = {
     "targetdomainname": "target_domain",
     "logontype": "logon_type",
     "processname": "process_name",
+    "logonprocessname": "logon_process",
     "newprocessname": "new_process_name",
     "parentprocessname": "parent_process_name",
     "commandline": "command_line",
@@ -340,9 +497,12 @@ PARSERS = {
     4624: parse_4624,
     4634: parse_4634,
     4647: parse_4647,
+    4800: parse_lock,
+    4801: parse_lock,
     4625: parse_4625,
     4688: parse_4688,
     4648: parse_4648,
+    4616: parse_4616,
     4672: parse_4672,
     4798: parse_4798_4799,
     4799: parse_4798_4799,

@@ -1,0 +1,160 @@
+{
+  "config_name": "shellbag_explored_by_ai_agent_correlation_time",
+  "wing_name": "ShellBag Explored by AI Agent (Time)",
+  "wing_id": "default_wing_shellbag_ai_agent_001_time",
+  "wing_category": "time",
+  "host_scope": "same_host",
+  "description": "Puts each folder an AI agent worked in beside Windows' own record that the folder's Explorer view was rendered - a ShellBag carrying a NodeSlot ('has explored'), with the Bags-key write time - minutes apart. A ShellBag proves the shell displayed a folder, not that a person did it; this attributes the bag to the agent that drove it instead of assuming a human browsed. Also shows the person's own traces of the same folder (RecentDocs, LNK), so human and agent activity are told apart.",
+  "proves": "A folder an AI agent worked in, and Windows' record that its view was rendered (a ShellBag), minutes apart",
+  "narrative": "{ai_steps.agent} ({ai_steps.kind}) worked in {ai_steps.file_path} at {ai_steps.timestamp} in session '{ai_steps.session_name}'. Windows recorded a ShellBag for {shellbags.file_name} (explored={shellbags.has_explored}, view written {shellbags.bag_last_written}, hosted by {shellbags.bag_views}) under {shellbags.registry_path}.",
+  "author": "Crow-Eye Team",
+  "created_date": "2026-11-10T00:00:00Z",
+  "last_modified": "2026-11-10T00:00:00Z",
+  "version": "1.0",
+  "feathers": [
+    {
+      "feather_config_name": "AIAgentSteps_CrowEyeFeather",
+      "feather_database_path": "feathers/AIAgentSteps_CrowEyeFeather.db",
+      "artifact_type": "AIAgents",
+      "feather_id": "ai_steps",
+      "weight": 0.4,
+      "tier": 1,
+      "tier_name": "The AI agent's own record of working in the folder"
+    },
+    {
+      "feather_config_name": "ShellBags_CrowEyeFeather",
+      "feather_database_path": "feathers/ShellBags_CrowEyeFeather.db",
+      "artifact_type": "ShellBags",
+      "feather_id": "shellbags",
+      "weight": 0.4,
+      "tier": 2,
+      "tier_name": "Windows recorded the folder's view was rendered (ShellBag)"
+    },
+    {
+      "feather_config_name": "RecentDocs_CrowEyeFeather",
+      "feather_database_path": "feathers/RecentDocs_CrowEyeFeather.db",
+      "artifact_type": "Registry",
+      "feather_id": "recentdocs",
+      "weight": 0.1,
+      "tier": 3,
+      "tier_name": "A person opened something here (RecentDocs)"
+    },
+    {
+      "feather_config_name": "LNK_CrowEyeFeather",
+      "feather_database_path": "feathers/LNK_CrowEyeFeather.db",
+      "artifact_type": "LNK",
+      "feather_id": "lnk",
+      "weight": 0.1,
+      "tier": 3,
+      "tier_name": "A person opened something here (LNK)"
+    }
+  ],
+  "time_window_minutes": 5,
+  "minimum_matches": 1,
+  "target_application": "",
+  "target_file_path": "",
+  "target_event_id": "",
+  "apply_to": "all",
+  "anchor_priority": [
+    "AIAgents",
+    "ShellBags",
+    "Registry",
+    "LNK"
+  ],
+  "use_weighted_scoring": true,
+  "scoring": {
+    "enabled": true,
+    "score_interpretation": {
+      "confirmed": {
+        "min": 0.6,
+        "label": "The agent's act and Windows' ShellBag agree"
+      },
+      "probable": {
+        "min": 0.35,
+        "label": "Corroborated in part"
+      },
+      "weak": {
+        "min": 0.0,
+        "label": "The agent's record alone"
+      }
+    }
+  },
+  "semantic_rules": [
+    {
+      "rule_id": "ai_folder_work",
+      "confidence": 0.5,
+      "name": "AI agent worked in a folder",
+      "semantic_value": "AI Agent Folder Activity",
+      "description": "The agent ran in, read or changed something under this folder.",
+      "conditions": [
+        {
+          "feather_id": "ai_steps",
+          "field_name": "cwd",
+          "operator": "wildcard",
+          "value": "*"
+        }
+      ],
+      "logic_operator": "AND",
+      "scope": "wing",
+      "category": "user_activity",
+      "severity": "info"
+    },
+    {
+      "rule_id": "shellbag_explored",
+      "confidence": 0.5,
+      "name": "The folder's Explorer view was rendered (explored)",
+      "semantic_value": "ShellBag Explored",
+      "description": "A ShellBag carrying a NodeSlot - the folder's view was actually displayed by the shell, not merely traversed on the way to a deeper target. The shell does not distinguish who drove it, so this attributes the display to the agent working here at the same time.",
+      "conditions": [
+        {
+          "feather_id": "shellbags",
+          "field_name": "node_slot",
+          "operator": "wildcard",
+          "value": "*"
+        }
+      ],
+      "logic_operator": "AND",
+      "scope": "wing",
+      "category": "user_activity",
+      "severity": "info"
+    },
+    {
+      "rule_id": "shellbag_via_dialog",
+      "confidence": 0.5,
+      "name": "The view was hosted by a file dialog, not an Explorer window",
+      "semantic_value": "ShellBag from File Dialog",
+      "description": "The bag was written under ComDlg - a File Open/Save dialog inside a program hosted the view, which an automated or AI-driven tool commonly uses, rather than a person browsing in an Explorer window.",
+      "conditions": [
+        {
+          "feather_id": "shellbags",
+          "field_name": "bag_views",
+          "operator": "regex",
+          "value": "ComDlg"
+        }
+      ],
+      "logic_operator": "AND",
+      "scope": "wing",
+      "category": "user_activity",
+      "severity": "info"
+    },
+    {
+      "rule_id": "shellbag_archive",
+      "confidence": 0.5,
+      "name": "An archive was browsed as a folder",
+      "semantic_value": "Archive Browsed",
+      "description": "The ShellBag is for an archive opened as a folder (zip, 7z, rar, tar, tgz...) - a common staging or exfiltration shape when an agent gathers files.",
+      "conditions": [
+        {
+          "feather_id": "shellbags",
+          "field_name": "archive_format",
+          "operator": "regex",
+          "value": ".+"
+        }
+      ],
+      "logic_operator": "AND",
+      "scope": "wing",
+      "category": "user_activity",
+      "severity": "info"
+    }
+  ]
+}

@@ -153,6 +153,48 @@ host. Record the measurement next to the code, or the signal gets "fixed" back i
 the first payload and can never show again. `<LoadingOverlay>` covers `.dash` only, so the header,
 search and date picker stay usable while a filter change runs.
 
+**Loading screens never blink.** Every request goes through one pending count (`usePending()` in
+`loading.js`), never a flag per request: three flags handed over to each other turned the overlay
+off and on again between the strip, the overview and the default day. `begin(key)` returns the
+`end` for that request; beginning the same key again replaces the earlier one, because `latest()`
+leaves a superseded call pending for good. `useLoadingScreens(busy, ready)` gives the first-load
+screen (held until the data *and* the default day are in) and the overlay, which goes through the
+gate in `loadingGate.js`: nothing for an answer under 250 ms (a cache hit), at least 400 ms once
+shown, off only after the count has stayed at zero for a frame. `<LoadingOverlay>` is always
+mounted and fades on `is-visible` - mounting and unmounting it was a blink in itself. No
+`backdrop-filter` anywhere: a full-window `blur()` re-composites every frame and flickers on
+QtWebEngine's GPU path on some machines. `loadingGate.js` is the same file in every dashboard and in
+react-timeline (`src/utils/`); `loading.js` and `LoadingOverlay.jsx` are identical across the
+dashboards. Guarded by react-timeline's `loadingGate.test.js` and `src/test/dashboards.flicker.test.js`.
+
+**A failed call ends in "This view didn't load." and Retry, never a loading screen for good.**
+`parseAnswer` throws a `BridgeError` on `__asyncError` (it used to return null, which left the view
+loading). A slow call is never cut off: after 60 s the page asks `AsyncBridge.asyncRunning(id)` and
+keeps waiting while Crow-Eye is still running it. Only an explicit "no" fails it at once; a check
+left unanswered for 30 s (the GUI thread that answers it can be that busy) is asked again, and the
+call fails only after three unanswered checks in a row. The channel handshake fails after 15 s, and
+Retry waits on the same handshake. The error is amber, not red.
+
+**Retry runs again what failed.** `useLoadError(hold)` (`loading.js`) gives
+`[loadErr, setLoadErr, retry, reloadKey]`. `setLoadErr(message)` is a failed main load: Retry
+bumps `reloadKey`, which the bounds, strip and day effects depend on. A side call - a record's
+detail, a page of events, an hour - passes its own rerun, `setLoadErr(message, rerun)`; a detail
+effect uses `sideRetry` and lists `sideTry` in its dependencies. Retry puts the overlay up
+(`hold()`) before it clears the error, so the overlay does not fade out and back in.
+
+**The window.** `<name>_dialog.py` builds its view with `web_host.make_web_view(self, name,
+background)`: the page's own background colour before anything loads (a view paints white until the
+page's first frame), the page's console and a render-process crash in Crow-Eye's log. The dialog
+does not show itself: `_init_ui` sets `Qt.WindowMaximized` and the caller's one `show()` opens it,
+built. Minimum size 900x600. A machine whose GPU path flickers can draw the web views in
+software (`utils/web_rendering.py`, read once at start, before the QApplication): set
+`"web_software_rendering": true` in `global_config.json` in the per-user config folder
+(`%APPDATA%\CrowEye\config`) - the way that lasts, and the one that works for the
+installed app - or start Crow-Eye with `CROW_EYE_WEB_SOFTWARE=1` or `--crow-eye-web-software`.
+The installed app relaunches itself elevated, and an elevated process does not inherit
+its parent's environment, so the relaunch passes the variable on as that argument.
+Guarded by `visualizations/tests/test_d152_flicker.py`.
+
 ---
 
 ## 4. Traps that fail quietly
@@ -262,14 +304,14 @@ password is not.
 Structural checks say nothing about how a dashboard looks. A heat map can be non-empty and
 unreadable; a list can be present and crushed to 8px.
 
-- Drive the real bridge through the render harness (`scratchpad/viz_harness.py` + headless Chrome
+- Drive the real bridge through the render harness (a harness script + headless Chrome
   over CDP), then **read the PNG**.
 - The harness redacts evidence to **same-length** placeholders, so layout, wrapping and overflow
   behave exactly as with the real strings while no path, host or file name reaches an image.
   Redact by field name **and** by value — it once redacted only `name`, and a screenshot of the
   Full record section carried real values.
 - Interaction needs driving, not rendering: a static shot cannot show that an overlay appears on a
-  reload and clears afterwards. `scratchpad/chain.js` and `reload.js` are the models.
+  reload and clears afterwards: drive it with a script over CDP.
 - **Prove a new guard fails** before trusting it. In one session that caught six tests that could
   not fail — two dead regexes, a gap masked by a dead CSS rule, a check an import line satisfied,
   one asserting a column the table does not have, and one matching its own documentation.

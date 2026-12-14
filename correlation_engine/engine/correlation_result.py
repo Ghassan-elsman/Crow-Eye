@@ -69,7 +69,7 @@ class CorrelationMatch:
     anchor_end_time: Optional[str] = None
     anchor_record_count: Optional[int] = None
 
-    # A run over several machines (engine/partitioned.py, Sentinel 14.4): the
+    # A run over several machines (Crow-Eye Sentinel): the
     # one machine a same_host match came from, the machines an any_host match's
     # rows came from, and - when they are two or more - how far apart their
     # clocks may be, in seconds. None on a single case.
@@ -77,7 +77,7 @@ class CorrelationMatch:
     hosts: Optional[List[str]] = None
     max_clock_skew_s: Optional[float] = None
     # The subjects the match's rows are about, across machines
-    # (engine/fleet_identity.py): {"user": [...], "program": [...]}.
+    # (Crow-Eye Sentinel's fleet identity): {"user": [...], "program": [...]}.
     subject_keys: Optional[Dict[str, List[str]]] = None
 
     def to_dict(self) -> dict:
@@ -201,12 +201,12 @@ class CorrelationResult:
     database_path: Optional[str] = None # Path to correlation_results.db
     execution_id: Optional[int] = None # Execution ID for database queries
 
-    # How a run over several machines was made (engine/partitioned.py): the
+    # How a run over several machines was made (Crow-Eye Sentinel): the
     # host scope, the agents, passes, workers, the time window asked for and
     # the one used. None on a single case.
     partition_info: Optional[Dict[str, Any]] = None
     # The Wing's absence / threshold / sequence / composition rules judged
-    # across the machines (engine/fleet_rules.py). None on a single case.
+    # across the machines (Crow-Eye Sentinel's fleet rules). None on a single case.
     fleet_rule_hits: Optional[List[Dict[str, Any]]] = None
     
     def add_match(self, match: CorrelationMatch):

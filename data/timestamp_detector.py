@@ -5,6 +5,7 @@ This module provides the TimestampDetector class for automatically detecting
 timestamp columns based on column names and data sampling.
 """
 
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -96,6 +97,7 @@ class TimestampDetector:
         """
         if cls._MAP_CACHE is None:
             out = {}
+            lists = {}
             try:
                 import os
                 import sys
@@ -108,10 +110,32 @@ class TimestampDetector:
                         out.setdefault(entry[0], {})[entry[1]] = (
                             "key upper bound" if amap.is_key_time(entry)
                             else "exact")
+                lists = dict(getattr(amap, "LIST_TIME_COLUMNS", {}) or {})
             except Exception:
-                out = {}
+                out, lists = {}, {}
+            cls._LIST_CACHE = lists
             cls._MAP_CACHE = out
         return cls._MAP_CACHE
+
+    # The format given a column that holds a JSON LIST of times (a .pf's
+    # `run_times`, up to eight runs) instead of one time.
+    LIST_FORMAT = "json_list"
+    _LIST_CACHE = None
+
+    @classmethod
+    def list_time_column(cls, table_name: str, column_name: str):
+        """(True, the column of the same row whose time the list may repeat,
+        or None) for a mapped JSON-list time column (artifact_map
+        LIST_TIME_COLUMNS); (False, None) for any other column.
+
+        `datetime()` of the list, or a parse of it as one time, is nothing:
+        a reader takes the list apart and compares each entry on its own, as
+        the timeline (B17) and Eye's query_timeline do (D152-FIX2 L7)."""
+        cls._map_columns()
+        key = (table_name, column_name)
+        if key in (cls._LIST_CACHE or {}):
+            return True, cls._LIST_CACHE[key]
+        return False, None
 
     # Columns whose NAME reads like a time and whose VALUE is not one. The
     # pattern matching accepted every one of these, so a time filter could key
@@ -240,7 +264,8 @@ class TimestampDetector:
         
         try:
             # Connect to database and sample data
-            conn = sqlite3.connect(db_path)
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(db_path)
             cursor = conn.cursor()
             
             # Get sample data (skip NULL values)
@@ -333,6 +358,76 @@ class TimestampDetector:
         
         return result
     
+    @staticmethod
+    def list_entries(value) -> List[Any]:
+        """The entries of a JSON-list time value, or [] when it is not a
+        list (blank, malformed, a single value): a bad list breaks nothing."""
+        if isinstance(value, (bytes, bytearray)):
+            try:
+                value = value.decode("utf-8")
+            except UnicodeDecodeError:
+                return []
+        if not isinstance(value, str) or not value.strip().startswith("["):
+            return []
+        try:
+            entries = json.loads(value)
+        except ValueError:
+            return []
+        return [e for e in entries if e not in (None, "")] \
+            if isinstance(entries, list) else []
+
+    def analyze_list_column_data(
+        self,
+        db_path: str,
+        table_name: str,
+        column_name: str,
+        sample_size: int = 100
+    ) -> Dict[str, Any]:
+        """analyze_column_data for a mapped JSON-list time column: a sampled
+        value is a list, each entry parsed on its own. A value that is not a
+        list is skipped like a blank one - one malformed row must not drop
+        the column (and every run it holds) from the time filter. The column
+        is a time column when 80% of the lists sampled hold an entry that
+        parses as a reasonable time; its format is LIST_FORMAT."""
+        result = {
+            'is_timestamp': False,
+            'format': None,
+            'sample_values': [],
+            'parse_success_rate': 0.0,
+            'parsed_samples': []
+        }
+        try:
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(db_path)
+            try:
+                rows = conn.execute(
+                    f'SELECT "{column_name}" FROM "{table_name}" '
+                    f'WHERE "{column_name}" IS NOT NULL LIMIT {int(sample_size)}'
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            result['error'] = str(e)
+            return result
+        lists = [self.list_entries(r[0]) for r in rows]
+        lists = [entries for entries in lists if entries]
+        result['sample_values'] = [json.dumps(e)[:100] for e in lists[:10]]
+        if not lists:
+            return result
+        good = 0
+        for entries in lists:
+            parsed = [self.parser.parse_timestamp(e) for e in entries]
+            parsed = [p for p in parsed if p and 1990 <= p.year <= 2100]
+            if parsed:
+                good += 1
+                result['parsed_samples'].extend(parsed[:2])
+        result['parsed_samples'] = result['parsed_samples'][:10]
+        result['parse_success_rate'] = good * 100.0 / len(lists)
+        if result['parse_success_rate'] >= 80.0:
+            result['is_timestamp'] = True
+            result['format'] = self.LIST_FORMAT
+        return result
+
     def detect_all_timestamp_columns(
         self,
         db_path: str,
@@ -361,7 +456,8 @@ class TimestampDetector:
         
         try:
             # Connect to database and get column names
-            conn = sqlite3.connect(db_path)
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(db_path)
             cursor = conn.cursor()
             
             # Get table schema
@@ -381,12 +477,19 @@ class TimestampDetector:
             # Verify with data sampling if requested
             if verify_data and candidate_columns:
                 for column_name in candidate_columns:
-                    analysis = self.analyze_column_data(
-                        db_path,
-                        table_name,
-                        column_name,
-                        sample_size
-                    )
+                    if self.list_time_column(table_name, column_name)[0]:
+                        # A JSON list of times does not parse as one time,
+                        # so the check below dropped it - and with it every
+                        # run but the last (D152-FIX2 L7).
+                        analysis = self.analyze_list_column_data(
+                            db_path, table_name, column_name, sample_size)
+                    else:
+                        analysis = self.analyze_column_data(
+                            db_path,
+                            table_name,
+                            column_name,
+                            sample_size
+                        )
                     
                     if analysis['is_timestamp']:
                         timestamp_columns.append({
@@ -399,10 +502,11 @@ class TimestampDetector:
             else:
                 # Just return candidates without verification
                 for column_name in candidate_columns:
+                    is_list = self.list_time_column(table_name, column_name)[0]
                     timestamp_columns.append({
                         'column_name': column_name,
                         'is_timestamp': True,  # Assumed based on name
-                        'format': 'unknown',
+                        'format': self.LIST_FORMAT if is_list else 'unknown',
                         'parse_success_rate': None,
                         'sample_values': []
                     })
@@ -428,7 +532,8 @@ class TimestampDetector:
             List of column names
         """
         try:
-            conn = sqlite3.connect(db_path)
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(db_path)
             cursor = conn.cursor()
             cursor.execute(f'PRAGMA table_info("{table_name}")')
             columns_info = cursor.fetchall()
@@ -449,7 +554,8 @@ class TimestampDetector:
             List of table names
         """
         try:
-            conn = sqlite3.connect(db_path)
+            from utils.evidence_db import connect as _evidence_connect   # read-only (D152-PERF2)
+            conn = _evidence_connect(db_path)
             cursor = conn.cursor()
             cursor.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"

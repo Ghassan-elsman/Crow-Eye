@@ -30,11 +30,14 @@ from uba.utils import sid_utils
 
 logger = logging.getLogger(__name__)
 
-# Path prefixes that identify OS-owned executables/files (lower-case).
-_SYSTEM_PATH_MARKERS = (
-    "c:\\windows\\system32", "c:\\windows\\syswow64", "\\systemroot\\",
-    "c:\\windows\\winsxs", "c:\\windows\\servicing",
-)
+# OS-owned executables/files are read by their path from the volume root (the
+# one predicate, the full edition's predicate): the whole Windows folder is the system's
+# (listing only System32, SysWOW64, WinSxS and servicing missed SystemApps,
+# ImmersiveControlPanel and SoftwareDistribution, round UA), and Defender
+# keeps its platform under ProgramData (the Windows list's 'paths').
+# C:\Windows\Temp is not the system's (anyone writes there), and
+# C:\Windows\explorer.exe is the person's own shell.
+_NOT_SYSTEM_PREFIXES = ("/windows/temp/", "/windows/explorer.exe")
 
 # Event-log account names with one well-known SID. Only these three: DWM-n,
 # UMFD-n and machine accounts have per-session or per-machine SIDs that a name
@@ -52,12 +55,39 @@ _PROFILE_DIR_RE = re.compile(r"[\\/]users[\\/]([^\\/]+)[\\/]", re.IGNORECASE)
 # Security events whose payload binds an account SID to the name it signed in
 # under - including MicrosoftAccount e-mail names - in the same record:
 # (event id, SID field index, name field index, domain field index).
+# the UserAccounts rows SAM itself wrote (revision 33, M1)
+_SAM_SOURCES = frozenset(("SAM", "SAM+PROFILELIST"))
+
 _ALIAS_LAYOUTS = (
     (4624, 4, 5, 6),     # TargetUserSid, TargetUserName, TargetDomainName
     (4634, 0, 1, 2),
     (4647, 0, 1, 2),
     (4672, 0, 1, 2),     # SubjectUserSid, SubjectUserName, SubjectDomainName
 )
+
+
+# The owner labels the registry parsers give the HKEY_USERS hives that belong to
+# no person (Artifacts_Collectors/user_identity.py SYSTEM_ACCOUNT_LABELS):
+# label -> (SID, where the row was read from). .DEFAULT is the profile in force
+# before anyone signs in; it is no account's SID.
+_SYSTEM_HIVE_OWNERS = {
+    "(LocalSystem)": ("S-1-5-18", "the LocalSystem account's registry hive"),
+    "(LocalService)": ("S-1-5-19", "the LocalService account's registry hive"),
+    "(NetworkService)": ("S-1-5-20", "the NetworkService account's registry hive"),
+    "(.DEFAULT profile)": ("", "the .DEFAULT profile's registry hive (in force before anyone signs in)"),
+}
+
+
+def _system_account_sid(owner):
+    """The well-known SID of a row owner written as NT AUTHORITY\\SYSTEM,
+    NT AUTHORITY\\LOCAL SERVICE or NT AUTHORITY\\NETWORK SERVICE, else "".
+    Only with the NT AUTHORITY domain: a bare 'SYSTEM' could be a profile
+    folder's name."""
+    text = str(owner or "").strip()
+    domain, sep, name = text.partition("\\")
+    if not sep or domain.strip().upper() != "NT AUTHORITY":
+        return ""
+    return _SYSTEM_NAME_SIDS.get(name.strip().upper(), "")
 
 
 class Actor(tuple):
@@ -111,7 +141,7 @@ class ActorResolver:
                             if name:
                                 self._folder_to_sid.setdefault(name.lower(), set()).add(sid)
             except Exception as e:
-                logger.warning("UBA: UserProfiles load failed: %s", e)
+                logger.warning("UBA: UserProfiles load failed (%s)", type(e).__name__)
 
         # AmCache's user inventory. The columns are 'original_name' (the account
         # name) and 'user_id' (the SID) — this query used to ask for
@@ -134,7 +164,7 @@ class ActorResolver:
                             and sid_utils.is_human_account_name(username)):
                         self._sid_to_user[sid] = str(username)
             except Exception as e:
-                logger.warning("UBA: amcache user map load failed: %s", e)
+                logger.warning("UBA: amcache user map load failed (%s)", type(e).__name__)
 
         logger.info("UBA: user map has %d human profiles", len(self._sid_to_user))
 
@@ -158,7 +188,7 @@ class ActorResolver:
                 "SELECT DISTINCT EventID, substr(Keywords, 1, 400) FROM SecurityLogs "
                 "WHERE EventID IN ({})".format(marks), list(layouts)).fetchall()
         except Exception as e:
-            logger.debug("UBA: alias scan failed: %s", e)
+            logger.debug("UBA: alias scan failed (%s)", type(e).__name__)
             return aliases
         for eid, keywords in rows:
             parts = [p.strip() for p in str(keywords or "").split(",")]
@@ -179,6 +209,83 @@ class ActorResolver:
     @property
     def known_users(self) -> Dict[str, str]:
         return dict(self._sid_to_user)
+
+    def profile_folders_by_sid(self) -> Dict[str, Set[str]]:
+        """{SID: its profile folder names (lower case)}, from ProfileList's
+        ProfileImagePath (UserProfiles): a renamed account keeps its first
+        folder (round UBA-R4, revision 30, L7)."""
+        out: Dict[str, Set[str]] = {}
+        for folder, sids in self._folder_to_sid.items():
+            for sid in sids:
+                out.setdefault(sid, set()).add(folder)
+        return out
+
+    def sam_names_by_sid(self) -> Dict[str, Set[str]]:
+        """{SID: SAM's account names for it}, from the registry parser's
+        UserAccounts (user_sid, username): a renamed account's SAM name,
+        which its hive label carries, beside ProfileList's first folder
+        (round UBA-R4, revision 31, H2). Only the rows SAM itself wrote
+        (source 'SAM' or 'SAM+ProfileList'): the parser also writes a
+        'ProfileList' row, its username the folder's name, for every profile
+        SAM does not describe, a domain account's among them, and that is no
+        SAM name (revision 33, M1). Empty without the table."""
+        out: Dict[str, Set[str]] = {}
+        conn = self.db_pool.get("registry")
+        if conn is None or not self.db_pool.has_table("registry", "UserAccounts") \
+                or not self.db_pool.has_column("registry", "UserAccounts", "username"):
+            return out
+        has_source = self.db_pool.has_column("registry", "UserAccounts", "source")
+        query = "SELECT user_sid, username, {} FROM UserAccounts".format("source" if has_source else "'SAM'")
+        try:
+            for sid, username, source in conn.execute(query):
+                sid = sid_utils.normalize_sid(sid)
+                name = str(username or "").strip()
+                if str(source or "").strip().upper() not in _SAM_SOURCES:
+                    continue
+                if sid and name and sid_utils.classify_sid(sid) == "human_candidate":
+                    out.setdefault(sid.upper(), set()).add(name)
+        except Exception as e:
+            logger.warning("UBA: UserAccounts load failed (%s)", type(e).__name__)
+        return out
+
+    def sign_in_accounts(self):
+        """({SID: {(domain, name)}}, machine names): the account names and
+        domains the Security log records each human SID signing in under
+        (4624's target, 4634/4647/4672's subject), and the machine names its
+        records carry (ComputerName, before the first dot), all lower case
+        (round UBA-R4, revision 32, M2: a hive label's host is read as the
+        machine or a domain by these). Empty without the log."""
+        names: Dict[str, Set[tuple]] = {}
+        machines: Set[str] = set()
+        conn = self.db_pool.get("logs")
+        if conn is None or not self.db_pool.has_table("logs", "SecurityLogs"):
+            return names, machines
+        layouts = {eid: (s, n, d) for eid, s, n, d in _ALIAS_LAYOUTS}
+        marks = ",".join("?" for _ in layouts)
+        computer_col = "ComputerName" if self.db_pool.has_column("logs", "SecurityLogs", "ComputerName") else "''"
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT EventID, substr(Keywords, 1, 400), {} FROM SecurityLogs "
+                "WHERE EventID IN ({})".format(computer_col, marks), list(layouts)).fetchall()
+        except Exception as e:
+            logger.debug("UBA: sign-in account scan failed (%s)", type(e).__name__)
+            return names, machines
+        for eid, keywords, computer in rows:
+            host = str(computer or "").strip().lower().split(".", 1)[0]
+            if host and host != "-":
+                machines.add(host)
+            parts = [p.strip() for p in str(keywords or "").split(",")]
+            s_i, n_i, d_i = layouts.get(eid, (None, None, None))
+            if s_i is None or len(parts) <= max(s_i, n_i, d_i):
+                continue
+            sid = sid_utils.normalize_sid(parts[s_i])
+            name, domain = parts[n_i], parts[d_i]
+            if not sid or sid_utils.classify_sid(sid) != "human_candidate" \
+                    or not sid_utils.is_human_account_name(name):
+                continue
+            domain = "" if domain in ("-",) else domain.lower()
+            names.setdefault(sid.upper(), set()).add((domain, name.lower()))
+        return names, machines
 
     def username_for_sid(self, sid) -> Optional[str]:
         return self._sid_to_user.get(sid_utils.normalize_sid(sid))
@@ -300,6 +407,21 @@ class ActorResolver:
             resolved = self.from_sid(sid, artifact_label)
             if resolved[0]:
                 return resolved
+        system = _SYSTEM_HIVE_OWNERS.get(str(owner or "").strip())
+        if system is not None:
+            # The registry parsers name the hives under HKEY_USERS that belong
+            # to no person with these labels: the computer's own accounts.
+            return Actor("System", "Windows",
+                         "{} was read from {}".format(artifact_label, system[1]), system[0])
+        account_sid = _system_account_sid(owner)
+        if account_sid:
+            # A row owned by NT AUTHORITY\SYSTEM (LOCAL SERVICE, NETWORK
+            # SERVICE): the account name has one well-known SID (round UA,
+            # round 11, R11-6: the Compatibility Assistant's rows on SYSTEM's
+            # profile carry S-1-5-18).
+            return Actor("System", "Windows",
+                         "{} belongs to the profile of '{}' (SID {})".format(
+                             artifact_label, str(owner).strip(), account_sid), account_sid)
         if owner:
             owner_sid = self.sid_for_profile_owner(owner)
             if owner_sid:
@@ -321,9 +443,26 @@ class ActorResolver:
         """Ladder step 4: OS-owned path -> System."""
         if not path:
             return Actor()
-        low = str(path).lower()
-        for marker in _SYSTEM_PATH_MARKERS:
-            if marker in low:
-                return Actor("System", "Windows",
-                             "path '{}' is inside the Windows system area".format(path))
+        # By prefix, never by a marker found anywhere in the text (the fresh
+        # review, F7): a user's 'C:\Users\a\x\c:\windows\y.exe' is not the
+        # system's. On the case's system drive, in a plain form (no '..',
+        # stream, short name or trailing dot), under the Windows folder or
+        # Defender's, outside the folders any user may write to
+        # (the Windows list's 'user_writable').
+        # Crow-Eye Sentinel's lists of Windows' own areas; the slim
+        # edition (uba/edition.py) ships none and names no System actor
+        # by a path
+        from uba.edition import private_module
+        computer_own = private_module("computer_own")
+        if computer_own is None:
+            return Actor()
+        rules = computer_own.load()
+        p = computer_own._plain_system(rules, path)
+        if not p or p.startswith(_NOT_SYSTEM_PREFIXES):
+            return Actor()
+        if any(p.startswith(f) for f in rules.user_writable):
+            return Actor()
+        if p.startswith("/windows/") or any(p.startswith(f) for f in rules.win_paths):
+            return Actor("System", "Windows",
+                         "path '{}' is inside the Windows system area".format(path))
         return Actor()

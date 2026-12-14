@@ -1,8 +1,14 @@
-import os
 import sys
 import logging
 from pathlib import Path
 import importlib.util
+
+# The interface build, inside the application.
+UI_BUILD = "eye/ui/react/dist/index.html"
+
+# Backends that run on this machine, with no API key.
+LOCAL_BACKENDS = ("ollama", "lm_studio", "vllm")
+
 
 class SystemDiagnostics:
     """
@@ -33,13 +39,17 @@ class SystemDiagnostics:
         alt_ui_path = Path("eye/ui/react/dist/index.html")
         
         exists = ui_path.exists() or alt_ui_path.exists()
-        path_used = ui_path if ui_path.exists() else alt_ui_path
-        
+
+        # No absolute path is shown: the diagnostics are read on screen and
+        # pasted into support requests, and the install folder (a user name,
+        # a drive layout) is nobody else's business. The path is the one
+        # inside the application.
         return {
             "name": "UI Interface",
             "status": "PASS" if exists else "FAIL",
-            "message": f"React build artifacts found at {path_used}" if exists else "React build artifacts missing! UI will fail to load.",
-            "path": str(path_used.absolute()) if exists else "None"
+            "message": ("The Eye's interface is installed." if exists
+                        else "The Eye's interface files are missing, so its window will not load."),
+            "path": UI_BUILD if exists else None
         }
         
     def check_backend_sdks(self):
@@ -64,10 +74,10 @@ class SystemDiagnostics:
         
     def check_environment(self):
         """Check Python environment details."""
+        # No working folder: it is an absolute path (see check_ui_artifacts).
         return {
             "python_version": sys.version,
             "platform": sys.platform,
-            "cwd": os.getcwd()
         }
         
     def check_config_integrity(self):
@@ -77,18 +87,32 @@ class SystemDiagnostics:
             
         try:
             config = self.config_manager.load_config()
-            has_config = bool(config and config.get("backend"))
-            
-            backend = config.get("backend") if has_config else "None"
-            has_key = False
-            if has_config and self.credential_manager:
-                key_name = f"{backend}_api_key"
-                has_key = bool(self.credential_manager.get_credential(key_name))
-                
+            backend = (config or {}).get("backend")
+            if not backend:
+                # Said plainly. It read "Configured for None. API Key missing!"
+                return {
+                    "name": "Configuration",
+                    "status": "WARNING",
+                    "message": "No AI backend is set up yet. Choose one in the Eye setup to start.",
+                    "backend": None
+                }
+
+            # Local servers and command-line agents need no API key.
+            integration = config.get("integration_type") or "cloud_api"
+            if integration != "cloud_api" or backend in LOCAL_BACKENDS:
+                key_note = "No API key is needed."
+                status = "PASS"
+            else:
+                has_key = False
+                if self.credential_manager:
+                    has_key = bool(self.credential_manager.get_credential(f"{backend}_api_key"))
+                key_note = "API key found." if has_key else "No API key is saved for it yet."
+                status = "PASS" if has_key else "WARNING"
+
             return {
                 "name": "Configuration",
-                "status": "PASS" if has_config else "WARNING",
-                "message": f"Configured for {backend}. " + ("API Key found." if has_key else "API Key missing!"),
+                "status": status,
+                "message": f"Set up for {backend}. {key_note}",
                 "backend": backend
             }
         except Exception as e:

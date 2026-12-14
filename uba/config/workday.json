@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "comment": "The Workday summary's other data (uba/engine/workday.py, uba/docs/WORKDAY.md). 'internal_devices': words in a device's name that mark it as part of the computer (a built-in camera, fingerprint reader, Bluetooth radio, hub), matched case-insensitively; such a device is never 'plugged in' and never data movement, and only a storage drive is data movement at all. 'site_kinds': how a site is grouped in 'What was done on the web', by the site's domain or any domain under it, after UBA's own site_categories.json (file sharing, paste, anonymiser, cryptocurrency, remote access, AI chat, hacking resource); a site in neither is under 'Other sites'. 'own_folders': the folders under a profile that hold a person's own files. 'unusual_hours': a sign-in before 'from' or from 'to' on (machine time, 24-hour) is worth a look. 'shared_failed_min': a sitting that opened after this many failed sign-ins or more (3 to 20) marks the Windows account as shared by several people, and the Workday says so. Crow-Eye Sentinel's server keeps the same file.",
+ "internal_devices": ["root hub", "integrated", "built-in", "internal", "camera", "webcam", "web cam", "fingerprint", "biometric", "bluetooth", "composite device", "usb hub", "generic usb hub", "hid-compliant", "touchpad", "touch screen", "ir camera", "infrared", "synaptics", "goodix"],
+ "site_kinds": [
+  {"id": "work_tools", "label": "Work tools", "domains": ["docs.google.com", "drive.google.com", "sheets.google.com", "slides.google.com", "calendar.google.com", "office.com", "office365.com", "microsoft365.com", "sharepoint.com", "onedrive.live.com", "teams.microsoft.com", "notion.so", "notion.site", "trello.com", "asana.com", "monday.com", "atlassian.net", "atlassian.com", "slack.com", "zoom.us", "meet.google.com", "github.com", "gitlab.com", "figma.com", "canva.com", "airtable.com", "clickup.com", "dropbox.com", "box.com", "wps.com", "superhuman.com", "grammarly.com", "reverso.net", "deepl.com", "translate.google.com"]},
+  {"id": "email", "label": "Web email", "domains": ["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "mail.yahoo.com", "proton.me", "mail.proton.me", "zoho.com"]},
+  {"id": "social", "label": "Social media", "domains": ["facebook.com", "fb.com", "instagram.com", "twitter.com", "x.com", "linkedin.com", "tiktok.com", "reddit.com", "snapchat.com", "pinterest.com", "threads.net", "web.whatsapp.com", "web.telegram.org"]},
+  {"id": "video", "label": "Video and music", "domains": ["youtube.com", "youtu.be", "netflix.com", "vimeo.com", "twitch.tv", "shahid.mbc.net", "watchit.com", "spotify.com", "anghami.com", "soundcloud.com", "primevideo.com", "disneyplus.com"]},
+  {"id": "shopping", "label": "Shopping", "domains": ["amazon.com", "amazon.eg", "amazon.co.uk", "amazon.de", "ebay.com", "aliexpress.com", "noon.com", "jumia.com.eg", "temu.com", "shein.com", "etsy.com", "walmart.com"]},
+  {"id": "news", "label": "News", "domains": ["bbc.com", "bbc.co.uk", "cnn.com", "aljazeera.net", "aljazeera.com", "reuters.com", "nytimes.com", "theguardian.com", "youm7.com", "masrawy.com", "ahram.org.eg", "skynewsarabia.com", "apnews.com"]},
+  {"id": "search", "label": "Search engines", "domains": ["google.com", "bing.com", "duckduckgo.com", "yahoo.com", "yandex.com", "baidu.com"]}
+ ],
+ "own_folders": ["desktop", "documents", "downloads", "pictures", "videos", "music", "onedrive"],
+ "unusual_hours": {"from": 6, "to": 22},
+ "shared_failed_min": 10
+}

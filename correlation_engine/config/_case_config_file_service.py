@@ -61,14 +61,18 @@ class CaseConfigurationFileManager:
     for case-specific configuration files.
     """
     
-    def __init__(self, cases_directory: str = "cases"):
+    def __init__(self, cases_directory: Optional[str] = None):
         """
         Initialize case configuration file manager.
-        
+
         Args:
-            cases_directory: Root directory for case configurations
+            cases_directory: Root directory for case configurations. The
+                default is the configs folder's cases/
+                (config_manager.resolve_cases_directory), never the working
+                folder: templates/ and archive/ are made under it.
         """
-        self.cases_dir = Path(cases_directory)
+        from .config_manager import resolve_cases_directory
+        self.cases_dir = resolve_cases_directory(cases_directory)
         self.templates_dir = self.cases_dir / "templates"
         self.archive_dir = self.cases_dir / "archive"
         

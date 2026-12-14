@@ -18,6 +18,7 @@ import json
 
 import pytest
 
+from uba.edition import FULL_ONLY_RULES, SLIM, edition
 from uba.engine.behavior_engine import BehaviorEngine
 from uba.tests._browser_rich_fixture import RICH_SECRETS
 
@@ -58,6 +59,10 @@ def _text(events):
 
 
 def test_sixteen_new_rules_are_loaded_and_active(browser_rich_dir):
+    if edition() == SLIM:
+        pytest.skip("the slim edition (public repository, desktop EXE) neither loads nor runs "
+                    "the full edition's rules %s, so it runs fewer rules than the rules file "
+                    "lists" % (FULL_ONLY_RULES,))
     eng = BehaviorEngine(browser_rich_dir)
     eng.run(progress_cb=lambda p, l: None)
     cat = eng.rules_catalog()
@@ -65,8 +70,13 @@ def test_sixteen_new_rules_are_loaded_and_active(browser_rich_dir):
     status = {r["rule_id"]: r["status"] for r in rows}
     # 81 after round 11; 86 since 2026-11-03 (printer, outbound RDP, cloud sync,
     # USB copy, files gathered: test_story_rules.py; 87 with input); 89 with the
-    # two AI agent rules (test_ai_agent_rules.py)
-    assert len(eng.rules_config["rules"]) == 89
+    # two AI agent rules (test_ai_agent_rules.py); 92 with bookmarks, the Open/Save
+    # window's programs and the Partition log's drives (test_user_activity_audit.py);
+    # 93 with the files Windows maintains itself (test_file_attribution.py);
+    # 97 with round MX42's four rules written as data (test_data_rules.py);
+    # 99 with CE48-2's two signal rules, program_first_seen and
+    # persistence_first_seen (re-taken by its test author 12-10)
+    assert len(eng.rules_config["rules"]) == 99
     assert {r: status.get(r) for r in NEW_RULES if status.get(r) != "active"} == {}
 
 
@@ -84,7 +94,7 @@ def test_searches_are_grouped_and_reloads_ignored(events):
 
 def test_category_visits_count_only_a_persons_own_navigation(events):
     fs = _of(events, "browser_visit_file_sharing")
-    chrome = [e for e in fs if e["app_name"] == "Chrome"]
+    chrome = [e for e in fs if e["app_name"] == "chrome"]   # the program, not the label
     assert chrome and "mega.nz" in chrome[0]["description"]
     assert "wetransfer.com" not in _text(fs), "a subframe is not a visit"
     assert any("gofile.io" in e["description"] for e in fs), "Firefox typed visit missed"

@@ -691,10 +691,24 @@ body { margin: 0; background: var(--bg); }
 .dash { position: relative; }
 .loading-overlay { position: absolute; inset: 0; z-index: 40;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(8, 12, 28, 0.74); backdrop-filter: blur(3px); }
+  background: rgba(8, 12, 28, 0.92);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .18s ease, visibility 0s linear .18s; }
+/* Always in the page and faded, not mounted per request (that blinked);
+   loading.js decides when it shows. No backdrop-filter: a blur() over the
+   dashboard flickers on QtWebEngine 5.15's Chromium under Intel graphics,
+   ANGLE, VMs and RDP, so the backing is nearly opaque instead. */
+.loading-overlay.is-visible { opacity: 1; visibility: visible; pointer-events: auto;
+  transition: opacity .18s ease, visibility 0s; }
 .loading-overlay .loading-title { max-width: 60ch; text-align: center; }
-.loading-overlay--error .loading-title { color: var(--red, #f87171); text-transform: none;
-  letter-spacing: 0; font-size: 13px; }
+/* A load that failed: amber, not red - red is kept for what is urgent. */
+.loading-overlay--error .loading-title,
+.loading-screen--error .loading-title { color: var(--amber); text-transform: none;
+  letter-spacing: 0; font-size: 13px; max-width: 60ch; text-align: center; }
+.loading-retry { font: inherit; font-size: 13px; color: var(--tx); cursor: pointer;
+  background: var(--bg-card); border: 1px solid var(--border2); border-radius: 8px;
+  padding: 6px 18px; }
+.loading-retry:hover { border-color: var(--indigo-soft); background: rgba(99, 102, 241, 0.12); }
 
 /* ---- full record / source records (under the curated reading) ---- */
 .fr-head { display: flex; align-items: baseline; gap: 10px; cursor: pointer; }

@@ -12,13 +12,15 @@ import time
 from typing import TYPE_CHECKING
 
 from .access_strategy import FileAccessStrategy
+from . import source_read as _source_read
 
 if TYPE_CHECKING:
     from .access_result import AccessResult
 
 
 class StandardCopyStrategy(FileAccessStrategy):
-    """Standard file copy strategy using shutil.copy2.
+    """Standard file copy strategy, reading through source_read.copy_source
+    (the source's last-access time is held; it was shutil.copy2).
     
     This strategy attempts to copy files using standard file system operations.
     It opens files with FILE_SHARE_READ and FILE_SHARE_WRITE flags to minimize
@@ -68,11 +70,17 @@ class StandardCopyStrategy(FileAccessStrategy):
             if dest_dir and not os.path.exists(dest_dir):
                 os.makedirs(dest_dir, exist_ok=True)
             
-            # Copy file with metadata preservation
-            # shutil.copy2 internally handles file opening/closing properly
-            # On Windows, it uses FILE_SHARE_READ | FILE_SHARE_WRITE by default
-            shutil.copy2(file_path, dest_path)
-            
+            # Copy through the shared reader (source_read.copy_source, D152-FIX
+            # D1): the source is opened sharing read, write and delete, with
+            # its last-access time held before the first byte is read, so the
+            # copy does not stamp the evidence. The copy takes the source's
+            # modified and accessed times, as shutil.copy2 gave it. A copy
+            # that fails part way leaves no partial file and does not spoil
+            # an earlier copy. A source that cannot be opened at all raises
+            # what open() raises (WinError 32 a PermissionError), so the
+            # ladder still moves on to the shadow copy.
+            _source_read.copy_source(file_path, dest_path)
+
             # Get file size after successful copy
             file_size = os.path.getsize(dest_path)
             
@@ -88,28 +96,17 @@ class StandardCopyStrategy(FileAccessStrategy):
                 status="success"
             )
             
-        except PermissionError as e:
-            # File is locked or insufficient permissions
-            duration = time.time() - start_time
-            return AccessResult(
-                success=False,
-                source_path=file_path,
-                dest_path=dest_path,
-                strategy_used="standard",
-                error=f"Permission denied: {str(e)}",
-                duration_seconds=duration,
-                status="failed"
-            )
-            
         except OSError as e:
-            # Other OS errors (file not found, disk full, etc.)
+            # Locked, refused, not found, disk full... Said by its class,
+            # Windows' words and the WinError ("PermissionError: The process
+            # cannot access the file because it is being used by another
+            # process (WinError 32)"), never by str(e), which names the
+            # evidence and the examiner's copy path (D152-FIX2 M1). A full
+            # disk ends "disk full (code 112)", the words the tree walk stops
+            # on, even as errno 28 with no winerror.
             duration = time.time() - start_time
-            error_msg = f"OS error: {str(e)}"
-            
-            # Add more specific error information if available
-            if hasattr(e, 'winerror'):
-                error_msg = f"OS error (code {e.winerror}): {str(e)}"
-            
+            error_msg = _source_read.error_words(e)
+
             return AccessResult(
                 success=False,
                 source_path=file_path,
@@ -128,7 +125,7 @@ class StandardCopyStrategy(FileAccessStrategy):
                 source_path=file_path,
                 dest_path=dest_path,
                 strategy_used="standard",
-                error=f"Unexpected error: {str(e)}",
+                error=f"Unexpected error: {_source_read.error_words(e)}",
                 duration_seconds=duration,
                 status="failed"
             )

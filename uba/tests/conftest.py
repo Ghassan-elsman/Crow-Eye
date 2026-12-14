@@ -111,6 +111,9 @@ def artifacts_dir(tmp_path):
         CREATE TABLE FeatureUsage (user_name TEXT, usage_type TEXT,
             program TEXT, count INTEGER, key_path TEXT, last_written TEXT,
             time_basis TEXT, parsed_at TEXT);
+        CREATE TABLE app_permissions (capability TEXT, app TEXT, user_name TEXT,
+            packaged INTEGER, permission TEXT, last_used_start TEXT, last_used_stop TEXT,
+            key_path TEXT, last_written TEXT, time_basis TEXT, parsed_at TEXT);
         CREATE TABLE CompatibilityAssistant (user_name TEXT, program_path TEXT,
             blob_size INTEGER, key_path TEXT, last_written TEXT,
             time_basis TEXT, parsed_at TEXT);
@@ -297,6 +300,22 @@ def artifacts_dir(tmp_path):
              "program": "notepad.exe", "count": 7, "key_path": "",
              "last_written": "2026-06-06 13:00:00",
              "time_basis": "key upper bound", "parsed_at": ""}],
+        # round MX42 LO6: a user's camera use, the machine's location use, and
+        # a microphone consent never used (no event).
+        "app_permissions": [
+            {"capability": "webcam", "app": "C:\\Apps\\meet.exe", "user_name": "Alice",
+             "packaged": 0, "permission": "Allow", "last_used_start": "2026-06-12 09:05:00",
+             "last_used_stop": "2026-06-12 09:41:00", "key_path": ""},
+            {"capability": "location", "app": "C:\\Program Files\\Maps\\mapsvc.exe", "user_name": "",
+             "packaged": 0, "permission": "Allow", "last_used_start": "2026-06-10 08:00:00",
+             "last_used_stop": "2026-06-10 08:00:05", "key_path": ""},
+            {"capability": "microphone", "app": "C:\\Apps\\meet.exe", "user_name": "Alice",
+             "packaged": 0, "permission": "Allow", "last_used_start": "", "last_used_stop": "",
+             "key_path": ""},
+            {"capability": "contacts", "app": "C:\\Apps\\meet.exe", "user_name": "Alice",
+             "packaged": 0, "permission": "Allow", "last_used_start": "2026-06-12 09:00:00",
+             "last_used_stop": "", "key_path": ""},
+        ],
         "CompatibilityAssistant": [
             {"user_name": "Alice", "program_path": "C:\\Tools\\legacy.exe",
              "blob_size": 24, "key_path": "",
@@ -488,7 +507,7 @@ def artifacts_dir(tmp_path):
         "SystemLogs": [
             {"EventID": 7045, "Source": "Service Control Manager", "EventType": "Information",
              "Category": "None", "EventTimestampUTC": "2026-06-12 08:30:00",
-             "ComputerName": "PC", "User": "Dan", "Keywords": "N/A",
+             "ComputerName": "PC", "User": "Carol", "Keywords": "N/A",
              "EventDescription": "A service was installed in the system."},
             {"EventID": 1, "Source": "Microsoft-Windows-Kernel-General", "EventType": "Information",
              "Category": "", "EventTimestampUTC": "2026-06-12 12:00:00",
@@ -496,7 +515,7 @@ def artifacts_dir(tmp_path):
              "EventDescription": "Description not available"},
             {"EventID": 7040, "Source": "Service Control Manager", "EventType": "Information",
              "Category": "None", "EventTimestampUTC": "2026-06-12 08:31:00",
-             "ComputerName": "PC", "User": "Dan", "Keywords": "N/A",
+             "ComputerName": "PC", "User": "Carol", "Keywords": "N/A",
              "EventDescription": "The start type of the service was changed."},
             # Winlogon's own sign-in / sign-out notifications. Note User and
             # Keywords are both 'N/A' - exactly as a real case records them, so
@@ -699,6 +718,15 @@ def artifacts_dir(tmp_path):
     # corroborating activity inside it, so the rule correctly produced nothing
     # and could not be proven to work from real data alone.
     _mk(str(d / "browser_analysis.db"), """
+        CREATE TABLE browser_network_predictor (browser TEXT, vendor TEXT, user_name TEXT,
+            sid TEXT, profile TEXT, source_path TEXT, parsed_at TEXT, user_text TEXT,
+            url_id INTEGER, hit_count INTEGER, miss_count INTEGER);
+        CREATE TABLE browser_top_sites (browser TEXT, vendor TEXT, user_name TEXT,
+            sid TEXT, profile TEXT, source_path TEXT, parsed_at TEXT, url TEXT,
+            title TEXT, url_rank INTEGER);
+        CREATE TABLE browser_reading_list (browser TEXT, vendor TEXT, user_name TEXT,
+            sid TEXT, profile TEXT, source_path TEXT, parsed_at TEXT, title TEXT,
+            url TEXT, date_added TEXT, date_last_opened TEXT, read_status TEXT);
         CREATE TABLE browser_history (browser TEXT, vendor TEXT, user_name TEXT,
             sid TEXT, profile TEXT, source_path TEXT, parsed_at TEXT, url TEXT,
             title TEXT, visit_count INTEGER, typed_count INTEGER,
@@ -741,6 +769,26 @@ def artifacts_dir(tmp_path):
             encryption_version TEXT);
     """, {
         # Two browsing days either side of a four-day silence.
+        # round MX42 LO6: the predictor, top sites and the reading list.
+        "browser_network_predictor": [
+            {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "user_text": "intra", "url_id": 1, "hit_count": 3, "miss_count": 0},
+            {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "user_text": "payroll export", "url_id": 2, "hit_count": 0, "miss_count": 2},
+            {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "user_text": "", "url_id": 3, "hit_count": 0, "miss_count": 0},
+        ],
+        "browser_top_sites": [
+            {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "url": "https://mail.example.com/inbox", "title": "Mail", "url_rank": 1},
+            {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "url": "https://intranet.example.com/", "title": "Intranet", "url_rank": 0},
+        ],
+        "browser_reading_list": [
+            {"browser": "Edge", "sid": "S-1-5-21-111-222-333-1001", "user_name": "Alice",
+             "profile": "Default", "title": "Guide", "url": "https://docs.example.org/guide",
+             "date_added": "2026-06-11 10:15:00", "date_last_opened": "", "read_status": "unread"},
+        ],
         "browser_history": [
             {"browser": "Chrome", "sid": "S-1-5-21-111-222-333-1001",
              "user_name": "Alice", "url": "https://example.test/a", "title": "A",

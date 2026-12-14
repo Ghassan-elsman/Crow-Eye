@@ -18,6 +18,12 @@
  * GEP-validated (R9 reason · R10 evidence-link · R11 eye-stamp) and sealed into a
  * backend hash-chained audit. The map hydrates from the active case and live-updates
  * whenever the Eye OR the investigator edits it.
+ *
+ * This window is always the investigator: every edit made here is written as the
+ * investigator (the Eye writes only through the investigation). An edit shows at once
+ * and is put back to the backend's version, with the reason in words, when the
+ * backend refuses it or cannot be reached; the Audit tab shows only rows the backend
+ * sealed.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -33,6 +39,7 @@ import {
   IconBrain, IconDatabase, IconCircleCheck, IconCircleMinus, IconAlertTriangle,
   IconLockCheck, IconLock, IconFlag, IconLoader, IconPlus, IconMinus, IconMaximize,
   IconSearch, IconChevronRight, IconTrash, IconShieldCheck, IconNote, IconLink, IconUser,
+  IconX, IconArrowLeft,
 } from './Icons';
 import './NarrativeMap.css';
 
@@ -42,7 +49,7 @@ export type Actor = 'eye' | 'investigator';
 export interface MapNote { by: Actor | 'system'; text: string; ts?: string }
 export interface Evidence {
   id: string; kicker: string; data: string; reason: string; ref: string;
-  authoredBy: string; sealed?: string; notes: MapNote[];
+  authoredBy: string; editedBy?: string; sealed?: string; notes: MapNote[];
   free?: boolean; x?: number; y?: number;
   // Source query + database that produced this evidence (for "Load source rows").
   query?: string; database?: string;
@@ -52,6 +59,11 @@ export interface Evidence {
 }
 export interface Narrative {
   id: string; state: State; title: string; reason: string; authoredBy: string;
+  // Who last edited it when that is not the author (an investigator edit keeps the
+  // Eye's authorship, so the Eye's evidence rule stays on).
+  editedBy?: string;
+  // The evidence rule's flag: the evidence under a claim the investigator proved is gone.
+  groundingLost?: string | null;
   evs: string[]; notes: MapNote[]; collapsed?: boolean;
   // Provenance: how the narrative was raised (e.g. the originating sub-question).
   // Kept as metadata — never shown as the card title.
@@ -60,10 +72,10 @@ export interface Narrative {
   x?: number; y?: number;
 }
 export type VerdictState = 'open' | 'proven' | 'unproven';
-export interface Verdict { id: string; title: string; reason: string; authoredBy: string; state?: VerdictState; x?: number; y?: number }
+export interface Verdict { id: string; title: string; reason: string; authoredBy: string; editedBy?: string; state?: VerdictState; groundingLost?: string | null; x?: number; y?: number }
 // A free-floating GLOBAL card — System Identity, Technical Observation, or a note.
 // Unconnected by default; floats in the left zone; can be linked later.
-export interface Global { id: string; kicker: string; title: string; body: string; authoredBy: string; notes: MapNote[]; x?: number; y?: number }
+export interface Global { id: string; kicker: string; title: string; body: string; authoredBy: string; editedBy?: string; notes: MapNote[]; x?: number; y?: number }
 export interface Link { id: string; from: string; to: string }
 export interface MapGraph {
   verdict: Verdict; narratives: Narrative[]; evidence: Record<string, Evidence>;
@@ -78,13 +90,16 @@ interface AuditRow {
   gep: { r9: string; r10: string; r11: string };
   prevHash: string; hash: string;
 }
+interface Integrity { ok: boolean; issues: string[] }
 type Sel = { k: 'n' | 'e' | 'v' | 'g'; id: string } | null;
 
 // ── Verdict lifecycle (Phase 1): 3 states / 3 colors ────────────────────
+// Red means urgent and nothing else: a verdict the evidence did not establish is a
+// conclusion, not an alarm, so it is slate.
 const VERDICT_STATE_META: Record<VerdictState, { color: string; label: string }> = {
   open:     { color: 'var(--color-warning)', label: 'Under investigation' },
   proven:   { color: 'var(--color-success)', label: 'Proven' },
-  unproven: { color: '#f43f5e',              label: 'Unproven' },
+  unproven: { color: '#7c8592',              label: 'Unproven' },
 };
 const verdictState = (v: Verdict): VerdictState =>
   (v.state === 'proven' || v.state === 'unproven') ? v.state : 'open';
@@ -102,7 +117,7 @@ const SUPPORT_LINK_COLOR = '#8b5cf6'; // narrative→narrative "supports" link
 const ALL_STATES: State[] = ['proven', 'open', 'negative', 'needs', 'absolute'];
 const EMPTY_NOTE: Record<State, string> = {
   proven: 'no evidence', open: 'investigating — no evidence yet',
-  negative: 'checked — nothing found', needs: '⚠ hypothesis — no evidence',
+  negative: 'checked — nothing found', needs: 'hypothesis — no evidence',
   absolute: 'stipulated fact — no evidence required',
 };
 
@@ -129,15 +144,60 @@ const stripMd = (s: string) => (s || '')
 const Md: React.FC<{ children?: string }> = ({ children }) => (
   <div className="nm-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{children || ''}</ReactMarkdown></div>
 );
-function fnv1a(s: string): string {
-  let x = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
-  return ('0000000' + x.toString(16)).slice(-8);
-}
 let _uid = 1000;
 const nid = (p: string) => `${p}_${Date.now().toString(36)}_${_uid++}`;
-const stampOf = (a: Actor) => (a === 'eye' ? 'eye:gemma-4-31b-it' : 'investigator');
+// Every change made in this window is the investigator's.
+const INVESTIGATOR = 'investigator';
 const isEye = (s: string) => (s || '').startsWith('eye');
+// The Eye's model, as the backend stamped it ("eye:<model>").
+const eyeModel = (s: string) => String(s || '').split(':').slice(1).join(':');
+// Every actor the backend writes has its own label: the investigator, the Eye, the
+// evidence rule (its own rows; never a person) and the system (the parser seed).
+const authorLabel = (s: string) => s === 'system' ? 'System (parser)'
+  : s === 'rule' ? 'Evidence rule'
+  : isEye(s) ? (eyeModel(s) ? `The Eye · ${eyeModel(s)}` : 'The Eye') : 'Investigator';
+// Who wrote a card, a note or an audit row: the app's icons, people blue / AI cyan (CSS).
+const AuthorTag: React.FC<{ by: string; long?: boolean; className?: string }> = ({ by, long, className }) => (
+  by === 'system'
+    ? <span className={`nm-author sys ${className || ''}`}>System</span>
+    : by === 'rule'
+      ? <span className={`nm-author rule ${className || ''}`} title="The evidence rule"><IconShieldCheck size={11} /> Rule</span>
+      : isEye(by)
+        ? <span className={`nm-author eye ${className || ''}`}><IconBrain size={11} /> Eye</span>
+        : <span className={`nm-author inv ${className || ''}`}><IconUser size={11} /> {long ? 'Investigator' : 'INV'}</span>
+);
+// The evidence rule's flag on a proven claim or verdict whose grounding is gone (or
+// never was): the short label on the card, the full sentence in its title and in
+// the Inspector. Amber (--color-warning): it needs a look, it is not an alarm.
+const groundingLabel = (flag: string) => (flag.split(':')[0] || 'Grounding lost').trim();
+const GroundingFlag: React.FC<{ flag?: string | null }> = ({ flag }) => (
+  flag ? <div className="nm-grounding" title={flag}><IconAlertTriangle size={11} /><span>{groundingLabel(flag)}</span></div> : null
+);
+// The backend's grounded rule: a narrative is grounded when its support bottoms out
+// in real evidence - its own, or a proven/absolute sub-narrative that is itself
+// grounded. An investigator's claim with no evidence under it grounds nothing, and
+// a cycle grounds nothing. An Eye narrative may be proven only when grounded.
+const groundedIds = (g: MapGraph): Set<string> => {
+  const byId = new Map(g.narratives.map(n => [n.id, n] as const));
+  const kids = new Map<string, string[]>();
+  g.links.forEach(l => { if (byId.has(l.from) && byId.has(l.to)) kids.set(l.to, [...(kids.get(l.to) || []), l.from]); });
+  const set = new Set(g.narratives.filter(n => n.evs.length > 0).map(n => n.id));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const n of g.narratives) {
+      if (set.has(n.id)) continue;
+      if ((kids.get(n.id) || []).some(c => set.has(c) && ['proven', 'absolute'].includes(byId.get(c)!.state))) {
+        set.add(n.id); changed = true;
+      }
+    }
+  }
+  return set;
+};
+// Card footprints on the board (match NarrativeMap.css), used to draw the wires in
+// world coordinates without measuring the DOM on every pan/zoom.
+const NARR_W = 340, GLOBAL_W = 240;
+// Fit to view: the widest card, a margin round the map, and the zoom range.
+const FIT_W = 340, FIT_MARGIN = 24, Z_MIN = 0.1, Z_MAX = 1.6;
 
 // ── Empty graph (shown until the active case hydrates from the backend) ──
 const EMPTY_GRAPH = (): MapGraph => ({
@@ -157,25 +217,39 @@ export default function NarrativeMap() {
   const graphRef = useRef<MapGraph>(init);
   graphRef.current = graph;
   const [audit, setAudit] = useState<AuditRow[]>([]);
-  const [actor, setActor] = useState<Actor>('eye');
   const [sel, setSel] = useState<Sel>(null);
   const [tab, setTab] = useState<'inspector' | 'audit'>('inspector');
   const [z, setZ] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [filters, setFilters] = useState<Set<State>>(new Set(ALL_STATES));
   const [search, setSearch] = useState('');
-  const [wires, setWires] = useState<{ id: string; d: string; color: string; dashed: boolean; dim: boolean; support?: boolean; from: string; to: string }[]>([]);
   const [pulse, setPulse] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; kind: 'narrative' | 'evidence'; id: string; mode: 'root' | 'note' | 'link' | 'unlink' } | null>(null);
   const [menuNote, setMenuNote] = useState('');
   const [caseName, setCaseName] = useState<string>('');
   const [chainOk, setChainOk] = useState(true);
-  // Evidence-detail window (double-click an evidence card).
-  const [evDetail, setEvDetail] = useState<Evidence | null>(null);
+  const [integrity, setIntegrity] = useState<Integrity>({ ok: true, issues: [] });
+  // Red is for what is urgent (a map or log changed outside the map, a broken
+  // chain). A read not yet verified, a change waiting to be written, a released
+  // lock or a restored map are cautions: amber.
+  const [urgentIssues, cautionIssues] = useMemo(() => {
+    const caution = /not yet verified|waiting to be written|was found and released|was restored from the copy/i;
+    return [integrity.issues.filter(i => !caution.test(i)), integrity.issues.filter(i => caution.test(i))];
+  }, [integrity]);
+  // Evidence-detail window (double-click an evidence card). Held by id so the open
+  // window follows live updates.
+  const [evDetailId, setEvDetailId] = useState<string | null>(null);
   // Narrative currently being (re)investigated by the Eye (right-click "Dive deeper") — spinner.
   const [investigatingId, setInvestigatingId] = useState<string | null>(null);
-  // Narrative-detail window (double-click a narrative card).
-  const [narrDetail, setNarrDetail] = useState<Narrative | null>(null);
+  // Narrative-detail window (double-click a narrative card), by id as well.
+  const [narrDetailId, setNarrDetailId] = useState<string | null>(null);
+  // Delete asks first (an in-page confirmation, not a browser dialog).
+  const [confirmDel, setConfirmDel] = useState<{ k: 'n' | 'e' | 'g'; id: string; label: string } | null>(null);
+  // A change the backend refused or never received, said in words.
+  const [notice, setNotice] = useState<string | null>(null);
+  // Changes sent and not yet answered (the commit runs off Crow-Eye's GUI thread
+  // and may wait for the case lock): "Saving…" while any is out.
+  const [saving, setSaving] = useState(0);
 
   // edit drafts
   const [titleDraft, setTitleDraft] = useState('');
@@ -187,16 +261,29 @@ export default function NarrativeMap() {
 
   const worldRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const prevHashRef = useRef('GENESIS');
-  const seqRef = useRef(0);
   const seenHashes = useRef<Set<string>>(new Set());
+  // The map as the backend last sent it: what a refused or failed edit goes back to.
+  const serverGraphRef = useRef<MapGraph>(init);
+  const envelopeSeq = useRef(0);
+  // The audit seq of the map on the board: a live update older than it (pushes can
+  // arrive out of order) is not applied over it (L4).
+  const mapSeqRef = useRef(-Infinity);
+  const seqOf = (d: { seq?: unknown } | null | undefined) => (typeof d?.seq === 'number' && isFinite(d.seq) ? d.seq : null);
+  // A focus request that arrived before the map loaded, applied once it has.
+  const pendingFocusRef = useRef<string | null>(null);
+  const loadedRef = useRef(false);
   const dragRef = useRef<any>(null);
   const panRef = useRef<any>(null);
   // Distinguishes single-click (select) from double-click (detail window) in onUp,
   // since the drag captures the pointer and suppresses native click/dblclick.
   const lastTapRef = useRef<{ id: string; t: number } | null>(null);
 
-  const [live, setLive] = useState(isBridgeReady());
+  // connecting → live (the bridge answered) | offline (no bridge: read-only, said so).
+  const [conn, setConn] = useState<'connecting' | 'live' | 'offline'>(isBridgeReady() ? 'live' : 'connecting');
+  const live = conn === 'live';
+  // Nothing is shown as the case's map until the backend's map has loaded.
+  const [loaded, setLoaded] = useState(false);
+  const ready = live && loaded;
 
   // ── helpers ────────────────────────────────────────────────────────
   const narrativeOf = useCallback((id: string) => graph.narratives.find(n => n.id === id), [graph]);
@@ -269,47 +356,97 @@ export default function NarrativeMap() {
     let off: (() => void) | undefined;
     let cancelled = false;
 
+    // Open a card another window asked for: select it and open its detail window.
+    const applyFocus = (cardId: string, g: MapGraph) => {
+      const pick = (s: Sel, o: any) => {
+        setSel(s); setTab('inspector');
+        if (o) { setTitleDraft(o.title ?? o.data ?? ''); setReasonDraft(o.reason ?? o.body ?? ''); setNoteDraft(''); }
+      };
+      if (cardId === g.verdict.id) { pick({ k: 'v', id: g.verdict.id }, g.verdict); return; }
+      const n = g.narratives.find(x => x.id === cardId);
+      if (n) { pick({ k: 'n', id: n.id }, n); setNarrDetailId(n.id); return; }
+      const ev = g.evidence[cardId];
+      if (ev) { pick({ k: 'e', id: ev.id }, ev); setEvDetailId(ev.id); return; }
+      const gc = g.globals.find(c => c.id === cardId);
+      if (gc) pick({ k: 'g', id: gc.id }, gc);
+    };
+
+    const takeMeta = (d: any) => {
+      if (typeof d.chain_intact === 'boolean') setChainOk(d.chain_intact);
+      if (d.integrity && typeof d.integrity === 'object') {
+        setIntegrity({ ok: d.integrity.ok !== false, issues: Array.isArray(d.integrity.issues) ? d.integrity.issues.map(String) : [] });
+      }
+    };
+
     const hydrate = () => {
-      getNarrativeMap().then((raw) => {
-        if (cancelled || !raw) return;
-        try {
-          const d = JSON.parse(raw);
-          if (d && (d.narratives || d.verdict)) {
-            setGraph(normalize(d));
-            if (Array.isArray(d.audit)) setAudit(d.audit.map(fromBackendAudit));
-            if (typeof d.chain_intact === 'boolean') setChainOk(d.chain_intact);
-          }
-        } catch (e) { console.error('hydrate failed', e); }
-      });
       off = onNarrativeMapUpdated((env) => {
         try {
           const e = JSON.parse(env);
-          if (e.kind === 'graph' && e.graph) setGraph(normalize(e.graph));
+          const pushSeq = seqOf(e) ?? seqOf(e.graph);
+          if (pushSeq !== null && pushSeq < mapSeqRef.current) {
+            // Older than the map already shown: keep its sealed row, not its map.
+            if (e.audit) addAuditRow(fromBackendAudit(e.audit));
+            return;
+          }
+          if (e.kind === 'graph' && e.graph) {
+            if (pushSeq !== null) mapSeqRef.current = pushSeq;
+            const g = normalize(e.graph);
+            envelopeSeq.current += 1;
+            serverGraphRef.current = g;
+            setGraph(g);
+            takeMeta(e.graph);
+            if (!loadedRef.current) { loadedRef.current = true; setLoaded(true); }
+          }
           if (e.audit) addAuditRow(fromBackendAudit(e.audit));
           const ids = e.change?.ids || [];
           if (ids.length) pulseCards(ids);
         } catch (err) { console.error('live update failed', err); }
       });
+      getNarrativeMap().then((raw) => {
+        if (cancelled) return;
+        if (!raw) { setNotice('The map could not be loaded from Crow-Eye.'); return; }
+        try {
+          const d = JSON.parse(raw);
+          const loadSeq = seqOf(d);
+          if (loadSeq !== null && loadSeq < mapSeqRef.current) return;   // a newer push came first
+          if (d && (d.narratives || d.verdict)) {
+            if (loadSeq !== null) mapSeqRef.current = loadSeq;
+            const g = normalize(d);
+            serverGraphRef.current = g;
+            graphRef.current = g;
+            setGraph(g);
+            if (Array.isArray(d.audit)) {
+              const rows = d.audit.map(fromBackendAudit);
+              rows.forEach((r: AuditRow) => { if (r.hash) seenHashes.current.add(r.hash); });
+              setAudit(rows);
+            }
+            takeMeta(d);
+            loadedRef.current = true;
+            setLoaded(true);
+            // A focus the backend kept for this window, or one that came before the map.
+            const f = (typeof d.focus === 'string' && d.focus) || pendingFocusRef.current;
+            pendingFocusRef.current = null;
+            if (f) applyFocus(f, g);
+          }
+        } catch (e) { console.error('hydrate failed', e); setNotice('The map from Crow-Eye could not be read.'); }
+      });
     };
 
     initializeBridge()
-      .then(() => { if (cancelled) return; setLive(true); hydrate(); })
-      .catch((err) => { console.error('Narrative Map: bridge init failed', err); });
+      .then(() => { if (cancelled) return; setConn('live'); hydrate(); })
+      .catch((err) => { if (cancelled) return; console.error('Narrative Map: bridge init failed', err); setConn('offline'); });
 
     const offInvestigate = onNarrativeInvestigationComplete((id) => {
       setInvestigatingId(cur => (cur === id ? null : cur));
     });
 
     // Deep-link from another window (Compliance panel): select the requested card
-    // and open its detail panel. Resolves against the latest graph via graphRef.
+    // and open its detail panel. Resolves against the latest graph via graphRef; a
+    // request that arrives before the map has loaded waits for it.
     const offFocus = onNarrativeMapFocus((cardId) => {
       if (!cardId) return;
-      const g = graphRef.current;
-      if (cardId === g.verdict.id) { setSel({ k: 'v', id: g.verdict.id }); return; }
-      const n = g.narratives.find(x => x.id === cardId);
-      if (n) { setSel({ k: 'n', id: n.id }); setNarrDetail(n); return; }
-      const ev = g.evidence[cardId];
-      if (ev) { setSel({ k: 'e', id: ev.id }); setEvDetail(ev); return; }
+      if (!loadedRef.current) { pendingFocusRef.current = cardId; return; }
+      applyFocus(cardId, graphRef.current);
     });
 
     return () => { cancelled = true; if (off) off(); offInvestigate(); offFocus(); };
@@ -323,55 +460,67 @@ export default function NarrativeMap() {
     setAudit(a => [row, ...a].slice(0, 400));
   }, []);
 
+  // Send one change to the backend, which validates and seals it. The board already
+  // shows it; if the backend refuses it, or cannot be reached, the board goes back to
+  // the backend's version and says why. Only a row the backend sealed reaches the
+  // Audit tab.
   const record = useCallback((action: MapAction, target: string, reason: string, evRefs: string[], event: any) => {
-    seqRef.current += 1;
-    const seq = seqRef.current;
-    const ts = new Date().toISOString();
-    const gep = {
-      r9: reason.trim() ? 'PASS' : 'FAIL',
-      r10: evRefs.length ? 'PASS' : (event.kind === 'narrative' && action !== 'NOTE' ? 'PARTIAL' : 'N-A'),
-      r11: actor === 'eye' ? 'PASS' : 'N-A',
+    if (!live) return;
+    const payload = JSON.stringify({ ...event, action, actor: INVESTIGATOR, reason, evidence: evRefs, label: target });
+    const seenEnvelopes = envelopeSeq.current;
+    const fail = (why: string) => {
+      setGraph(serverGraphRef.current);
+      setNotice(`Not saved: ${why}`);
     };
-    const body = [seq, action, actor, target, reason, evRefs.join(','), gep.r9 + gep.r10 + gep.r11].join('|');
-    const finish = (hash: string) => {
-      const row: AuditRow = { seq, ts, action, actor, target, reason, gep, prevHash: prevHashRef.current, hash };
-      prevHashRef.current = hash;
-      addAuditRow(row);
-    };
-    const payload = JSON.stringify({ ...event, action, actor, reason, evidence: evRefs, label: target });
-    if (live) {
-      bridgeCommit(payload).then((res) => {
-        if (res && res.ok) finish(res.seal_hash || fnv1a(prevHashRef.current + '::' + body));
-        else if (res && !res.ok) { /* backend rejected — surface as a failed row */ finish(fnv1a(prevHashRef.current + '::REJECT::' + body)); }
-        else finish(fnv1a(prevHashRef.current + '::' + body));
-      }).catch(() => finish(fnv1a(prevHashRef.current + '::' + body)));
-    } else {
-      finish(fnv1a(prevHashRef.current + '::' + body));
-    }
-  }, [actor, live, addAuditRow]);
+    setSaving(n => n + 1);
+    bridgeCommit(payload).finally(() => setSaving(n => Math.max(0, n - 1))).then((res) => {
+      if (res && res.ok) {
+        if (res.audit) addAuditRow(fromBackendAudit(res.audit));
+        // No live update came with it: the board as shown is the backend's now.
+        if (envelopeSeq.current === seenEnvelopes) serverGraphRef.current = graphRef.current;
+        return;
+      }
+      // The backend's words are shown as they are; only the join adds a full stop,
+      // and only when their sentence has no ending of its own (one, never two).
+      const ended = (t: string) => {
+        const w = String(t).trimEnd();
+        return /[.!?…]$/.test(w) ? w : `${w}.`;
+      };
+      if (res && res.transport && /did not answer/i.test(String(res.error || ''))) fail(`Crow-Eye ${String(res.error).trim().replace(/^Crow-Eye /, '')}. The change was put back; if it is still written, the map shows it then.`);
+      else if (!res || res.transport) fail(`lost the connection to Crow-Eye${res?.error ? ` (${String(res.error).trim()})` : ''}. The change was put back.`);
+      else fail(`the backend refused this change: ${ended(res.error || 'no reason given')} The change was put back.`);
+    }).catch((err) => fail(`lost the connection to Crow-Eye (${String(err)}). The change was put back.`));
+  }, [live, addAuditRow]);
 
-  // ── wire measurement (narrative → verdict roll-up + narrative → narrative support) ──
-  const computeWires = useCallback(() => {
-    const world = worldRef.current;
-    if (!world) return;
-    const vEl = world.querySelector<HTMLElement>('[data-verdict]');
-    const vx = vEl ? vEl.offsetLeft : 0, vy = vEl ? vEl.offsetTop + vEl.offsetHeight / 2 : 0;
+  // ── wires (narrative → verdict roll-up + narrative → narrative support) ──
+  // Drawn in world coordinates from the cards' positions and their measured heights,
+  // inside the zoomed/panned world: panning and zooming never re-measure the DOM.
+  const wires = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const next = graph.links.map((lk) => {
+    const posOf = (id: string, x?: number, y?: number) => ({ x: x ?? layout[id]?.x ?? 48, y: y ?? layout[id]?.y ?? 48 });
+    const heightOf = (id: string, fallback: number) => (cardH[id] && cardH[id] > 0 ? cardH[id] : fallback);
+    const v = graph.verdict;
+    const vp = { x: v.x ?? layout[v.id]?.x ?? 760, y: v.y ?? layout[v.id]?.y ?? 220 };
+    const vx = vp.x, vy = vp.y + heightOf('__verdict', CARD_H) / 2;
+    const narrBox = (n: Narrative) => {
+      const p = posOf(n.id, n.x, n.y);
+      const est = 172 + (n.collapsed ? 0 : (n.evs.length > 0 ? 16 + n.evs.length * 74 : 36));
+      return { x: p.x, y: p.y, w: NARR_W, h: heightOf(n.id, est) };
+    };
+    return graph.links.map((lk) => {
       // The link source may be a narrative OR a (later-linked) global card.
       const gFrom = graph.globals.find(c => c.id === lk.from);
-      const a = world.querySelector<HTMLElement>(`[data-narr="${lk.from}"]`)
-        || (gFrom ? world.querySelector<HTMLElement>(`[data-global="${lk.from}"]`) : null);
-      if (!a) return null;
       const n = narrativeOf(lk.from);
       if (!gFrom && (!n || !filters.has(n.state))) return null;
+      const a = gFrom
+        ? { ...posOf(gFrom.id, gFrom.x, gFrom.y), w: GLOBAL_W, h: heightOf(gFrom.id, 140) }
+        : narrBox(n!);
       const srcColor = gFrom ? '#64748b' : STATE_META[n!.state].color;
       const srcDashed = gFrom ? true : (n!.state === 'open' || n!.state === 'needs');
       const dim = !gFrom && !!q && !(`${n!.title} ${n!.reason}`.toLowerCase().includes(q));
-      const toVerdict = lk.to === graph.verdict.id;
-      if (toVerdict) {
-        if (!vEl) return null;
-        const x1 = a.offsetLeft + a.offsetWidth, y1 = a.offsetTop + a.offsetHeight / 2;
+      if (lk.to === v.id) {
+        if (!loaded) return null;
+        const x1 = a.x + a.w, y1 = a.y + a.h / 2;
         const dx = Math.max(40, (vx - x1) / 2);
         const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${vx - dx} ${vy}, ${vx} ${vy}`;
         return { id: lk.id, d, color: srcColor, dashed: srcDashed, dim, support: false, from: lk.from, to: lk.to };
@@ -380,20 +529,18 @@ export default function NarrativeMap() {
       // edge that FACES the parent into the parent's facing edge, so the branch
       // reads correctly whichever side the parent is on (a child sits left of its
       // parent in the auto tree-layout, but a manual drag can flip that).
-      const b = world.querySelector<HTMLElement>(`[data-narr="${lk.to}"]`);
       const tn = narrativeOf(lk.to);
-      if (!b || !tn || !filters.has(tn.state)) return null;
-      const ay = a.offsetTop + a.offsetHeight / 2, by = b.offsetTop + b.offsetHeight / 2;
-      const parentRight = b.offsetLeft >= a.offsetLeft;
-      const x1 = parentRight ? a.offsetLeft + a.offsetWidth : a.offsetLeft;
-      const x2 = parentRight ? b.offsetLeft : b.offsetLeft + b.offsetWidth;
+      if (!tn || !filters.has(tn.state)) return null;
+      const b = narrBox(tn);
+      const ay = a.y + a.h / 2, by = b.y + b.h / 2;
+      const parentRight = b.x >= a.x;
+      const x1 = parentRight ? a.x + a.w : a.x;
+      const x2 = parentRight ? b.x : b.x + b.w;
       const dx = Math.max(40, Math.abs(x2 - x1) / 2) * (parentRight ? 1 : -1);
       const d = `M ${x1} ${ay} C ${x1 + dx} ${ay}, ${x2 - dx} ${by}, ${x2} ${by}`;
       return { id: lk.id, d, color: gFrom ? srcColor : SUPPORT_LINK_COLOR, dashed: gFrom ? true : false, dim, support: true, from: lk.from, to: lk.to };
-    }).filter(Boolean) as any[];
-    setWires(next);
-  }, [graph, filters, search, narrativeOf]);
-  useLayoutEffect(() => { computeWires(); }, [computeWires, z, pan, cardH]);
+    }).filter(Boolean) as { id: string; d: string; color: string; dashed: boolean; dim: boolean; support?: boolean; from: string; to: string }[];
+  }, [graph, filters, search, narrativeOf, layout, cardH, loaded]);
 
   // ── measure real card heights → feed the column de-overlap so cards can never
   //    stack on top of each other (an expanded card with lots of evidence is much
@@ -404,8 +551,8 @@ export default function NarrativeMap() {
   useLayoutEffect(() => {
     const world = worldRef.current; if (!world) return;
     const next: Record<string, number> = {};
-    world.querySelectorAll<HTMLElement>('[data-narr],[data-global]').forEach(el => {
-      const id = el.getAttribute('data-narr') || el.getAttribute('data-global');
+    world.querySelectorAll<HTMLElement>('[data-narr],[data-global],[data-verdict]').forEach(el => {
+      const id = el.getAttribute('data-narr') || el.getAttribute('data-global') || (el.hasAttribute('data-verdict') ? '__verdict' : '');
       if (id) next[id] = el.offsetHeight;
     });
     setCardH(prev => {
@@ -415,7 +562,7 @@ export default function NarrativeMap() {
       }
       return prev;
     });
-  }, [graph, filters]);
+  }, [graph, filters, loaded]);
 
   // ── selection ──────────────────────────────────────────────────────
   const select = useCallback((s: Sel) => {
@@ -427,16 +574,19 @@ export default function NarrativeMap() {
   }, [graph, narrativeOf]);
 
   const selObj: any = sel ? (sel.k === 'n' ? narrativeOf(sel.id) : sel.k === 'e' ? graph.evidence[sel.id] : sel.k === 'g' ? graph.globals.find(c => c.id === sel.id) : graph.verdict) : null;
+  // The open detail windows show the card as it is now (live updates included).
+  const evDetail = evDetailId ? graph.evidence[evDetailId] ?? null : null;
+  const narrDetail = narrDetailId ? graph.narratives.find(n => n.id === narrDetailId) ?? null : null;
 
   // ── mutations ──────────────────────────────────────────────────────
   const addNarrative = () => {
+    if (!ready) return;
     const id = nid('n');
-    // An Eye narrative may not assert the unsupported: a brand-new Eye narrative
-    // starts 'open' (investigating). Investigator narratives start as 'needs'.
-    const state: State = actor === 'eye' ? 'open' : 'needs';
+    // A narrative added here is the investigator's hypothesis until evidence backs it.
+    const state: State = 'needs';
     const n: Narrative = {
       id, state, title: 'New narrative', reason: 'Describe the claim and why it matters.',
-      authoredBy: stampOf(actor), evs: [], notes: [],
+      authoredBy: INVESTIGATOR, evs: [], notes: [],
     };
     setGraph(g => ({ ...g, narratives: [...g.narratives, n], links: [...g.links, { id: nid('l'), from: id, to: g.verdict.id }] }));
     select({ k: 'n', id }); pulseCards([id]);
@@ -444,19 +594,23 @@ export default function NarrativeMap() {
   };
   // Investigator-added global card — floats in the left zone, unconnected.
   const addGlobalNote = () => {
+    if (!ready) return;
     const id = nid('g');
-    const c: Global = { id, kicker: 'note', title: 'New note', body: 'A global observation not tied to a narrative.', authoredBy: stampOf(actor), notes: [] };
+    const c: Global = { id, kicker: 'note', title: 'New note', body: 'A global observation not tied to a narrative.', authoredBy: INVESTIGATOR, notes: [] };
     setGraph(g => ({ ...g, globals: [...g.globals, c] }));
     select({ k: 'g', id }); pulseCards([id]);
     record('CREATE', c.title, c.body, [], { kind: 'global', id, object: c });
   };
   const addEvidence = (hostId?: string) => {
+    if (!ready) return;
+    // Attached only to the narrative the investigator chose (or the one holding the
+    // selected evidence); with nothing chosen it is a free card in the tray.
     const host = hostId ? narrativeOf(hostId)
-      : sel?.k === 'n' ? narrativeOf(sel.id) : sel?.k === 'e' ? ownerOf(sel.id) : graph.narratives[0];
+      : sel?.k === 'n' ? narrativeOf(sel.id) : sel?.k === 'e' ? ownerOf(sel.id) : undefined;
     const id = nid('e');
     const e: Evidence = {
       id, kicker: 'artifact', data: 'New evidence', reason: 'Why this supports the narrative.',
-      ref: 'db:table:rowid', authoredBy: stampOf(actor), notes: [], free: !host,
+      ref: '', authoredBy: INVESTIGATOR, notes: [], free: !host,
     };
     setGraph(g => {
       const evidence = { ...g.evidence, [id]: e };
@@ -464,35 +618,39 @@ export default function NarrativeMap() {
       return { ...g, evidence, narratives };
     });
     select({ k: 'e', id }); if (host) pulseCards([host.id]);
-    record('CREATE', e.data, e.reason, [e.ref], { kind: 'evidence', id, object: e, to: host?.id });
+    record('CREATE', e.data, e.reason, [], { kind: 'evidence', id, object: e, to: host?.id });
   };
   const saveEdits = () => {
-    if (!sel) return;
-    const stamp = stampOf(actor);
-    if (sel.k === 'n') setGraph(g => ({ ...g, narratives: g.narratives.map(n => n.id === sel.id ? { ...n, title: titleDraft, reason: reasonDraft, authoredBy: stamp } : n) }));
-    else if (sel.k === 'e') setGraph(g => ({ ...g, evidence: { ...g.evidence, [sel.id]: { ...g.evidence[sel.id], data: titleDraft, reason: reasonDraft, authoredBy: stamp } } }));
-    else if (sel.k === 'g') setGraph(g => ({ ...g, globals: g.globals.map(c => c.id === sel.id ? { ...c, title: titleDraft, body: reasonDraft, authoredBy: stamp } : c) }));
-    else setGraph(g => ({ ...g, verdict: { ...g.verdict, title: titleDraft, reason: reasonDraft, authoredBy: stamp } }));
-    const refs = sel.k === 'e' ? [graph.evidence[sel.id].ref] : [];
-    record('EDIT', titleDraft, reasonDraft, refs,
+    if (!sel || !ready) return;
+    // An edit records its editor; the author stays the author.
+    const ed = INVESTIGATOR;
+    if (sel.k === 'n') setGraph(g => ({ ...g, narratives: g.narratives.map(n => n.id === sel.id ? { ...n, title: titleDraft, reason: reasonDraft, editedBy: ed } : n) }));
+    else if (sel.k === 'e') setGraph(g => ({ ...g, evidence: { ...g.evidence, [sel.id]: { ...g.evidence[sel.id], data: titleDraft, reason: reasonDraft, editedBy: ed } } }));
+    else if (sel.k === 'g') setGraph(g => ({ ...g, globals: g.globals.map(c => c.id === sel.id ? { ...c, title: titleDraft, body: reasonDraft, editedBy: ed } : c) }));
+    else setGraph(g => ({ ...g, verdict: { ...g.verdict, title: titleDraft, reason: reasonDraft, editedBy: ed } }));
+    const ref = sel.k === 'e' ? graph.evidence[sel.id]?.ref : '';
+    // The backend's fields: a narrative/verdict has title + reason, evidence has
+    // data + reason, a global card has title + body.
+    const patch = sel.k === 'g' ? { title: titleDraft, body: reasonDraft }
+      : sel.k === 'e' ? { data: titleDraft, reason: reasonDraft }
+      : { title: titleDraft, reason: reasonDraft };
+    record('EDIT', titleDraft, reasonDraft, ref ? [ref] : [],
       { kind: sel.k === 'n' ? 'narrative' : sel.k === 'e' ? 'evidence' : sel.k === 'g' ? 'global' : 'verdict',
-        id: sel.id, patch: sel.k === 'g' ? { title: titleDraft, body: reasonDraft } : { title: titleDraft, reason: reasonDraft } });
+        id: sel.id, patch });
     pulseCards([sel.id]);
   };
   // Explicit-target state change (works from the Inspector AND the context menu,
   // independent of the async `sel` state). Returns false if blocked by a GEP rule.
   const changeState = (next: State, targetId?: string, reasonArg?: string): boolean => {
+    if (!ready) return false;
     const id = targetId ?? (sel?.k === 'n' ? sel.id : undefined);
     if (!id) return false;
     const n = narrativeOf(id); if (!n) return false;
-    // Authorship rule: an Eye narrative cannot be 'proven' with zero evidence.
-    if (isEye(n.authoredBy) && next === 'proven' && n.evs.length === 0) {
-      window.alert('An Eye narrative cannot be marked proven with no evidence (GEP R10). Attach evidence first.');
-      return false;
-    }
-    // Only investigator may move a narrative into needs/absolute (0-evidence states).
-    if ((next === 'needs' || next === 'absolute') && actor !== 'investigator') {
-      window.alert('Only the investigator may stipulate a hypothesis (needs) or absolute fact.');
+    // The backend's rule (GEP R10): an Eye narrative is proven only by evidence under
+    // it - its own, or a grounded sub-narrative's. The backend refuses anything else,
+    // so the window says why instead of sending it.
+    if (isEye(n.authoredBy) && next === 'proven' && !groundedIds(graph).has(n.id)) {
+      setNotice('Not changed: this Eye narrative has no evidence under it (an investigator claim with no evidence does not count). Attach evidence to it or to a sub-narrative, or make it absolute if you know it from outside the evidence.');
       return false;
     }
     setGraph(g => ({ ...g, narratives: g.narratives.map(x => x.id === n.id ? { ...x, state: next } : x) }));
@@ -503,26 +661,38 @@ export default function NarrativeMap() {
     return true;
   };
   // Explicit-target note (context menu); the Inspector wraps it with sel + draft.
-  const addNoteTo = (target: { k: 'n' | 'e'; id: string }, text: string) => {
+  const addNoteTo = (target: { k: 'n' | 'e' | 'g'; id: string }, text: string) => {
+    if (!ready) return;
     const t = text.trim(); if (!t) return;
-    const note: MapNote = { by: actor, text: t, ts: new Date().toISOString() };
+    const note: MapNote = { by: INVESTIGATOR, text: t, ts: new Date().toISOString() };
     let label = '';
     if (target.k === 'n') {
       const n = narrativeOf(target.id); label = n?.title ?? '';
       setGraph(g => ({ ...g, narratives: g.narratives.map(x => x.id === target.id ? { ...x, notes: [...x.notes, note] } : x) }));
+    } else if (target.k === 'g') {
+      const c = graph.globals.find(x => x.id === target.id); label = c?.title ?? '';
+      setGraph(g => ({ ...g, globals: g.globals.map(x => x.id === target.id ? { ...x, notes: [...(x.notes || []), note] } : x) }));
     } else {
       const e = graph.evidence[target.id]; label = e?.data ?? '';
       setGraph(g => ({ ...g, evidence: { ...g.evidence, [target.id]: { ...g.evidence[target.id], notes: [...g.evidence[target.id].notes, note] } } }));
     }
-    record('NOTE', label, `note: ${t}`, [], { kind: target.k === 'n' ? 'narrative' : 'evidence', id: target.id, note });
+    record('NOTE', label, `note: ${t}`, [], { kind: target.k === 'n' ? 'narrative' : target.k === 'g' ? 'global' : 'evidence', id: target.id, note });
     pulseCards([target.id]);
   };
   const addNote = () => {
-    if (!sel || sel.k === 'v' || sel.k === 'g' || !noteDraft.trim()) return;
+    if (!sel || sel.k === 'v' || !noteDraft.trim()) return;
     addNoteTo({ k: sel.k, id: sel.id }, noteDraft);
     setNoteDraft('');
   };
+  // Delete asks first; the card goes only when the investigator confirms.
+  const askDelete = (k: 'n' | 'e' | 'g', id: string) => {
+    if (!ready) return;
+    const label = k === 'n' ? narrativeOf(id)?.title : k === 'e' ? graph.evidence[id]?.data : graph.globals.find(c => c.id === id)?.title;
+    if (label === undefined) return;
+    setConfirmDel({ k, id, label: label || id });
+  };
   const deleteCard = (k: 'n' | 'e' | 'g', id: string) => {
+    if (!ready) return;
     if (k === 'g') {
       const c = graph.globals.find(g => g.id === id); if (!c) return;
       setGraph(g => ({ ...g, globals: g.globals.filter(gc => gc.id !== id), links: g.links.filter(l => l.from !== id && l.to !== id) }));
@@ -548,6 +718,7 @@ export default function NarrativeMap() {
 
   // evidence move between narratives / tray (ATTACH / DETACH)
   const moveEvidence = (eid: string, toNarrative: string | null, index?: number) => {
+    if (!ready) return;
     const from = ownerOf(eid);
     if (from?.id === toNarrative) {
       // reorder within same narrative
@@ -564,9 +735,12 @@ export default function NarrativeMap() {
         if (n.id !== toNarrative) return n;
         const arr = n.evs.slice(); arr.splice(index ?? arr.length, 0, eid); return { ...n, evs: arr };
       });
-      // Auto-convert a checked Eye narrative that just lost its last evidence.
-      narratives = narratives.map(n => (from && n.id === from.id && isEye(n.authoredBy) && n.evs.length === 0 && n.state === 'proven')
-        ? { ...n, state: 'negative' } : n);
+      // Auto-convert a checked Eye narrative that just lost its last support (the
+      // backend applies the same rule and its answer replaces this).
+      const grounded = groundedIds({ ...g, narratives });
+      narratives = narratives.map(n => (from && n.id === from.id && isEye(n.authoredBy) && n.state === 'proven'
+        && !grounded.has(n.id))
+        ? { ...n, state: 'negative' as State } : n);
       return { ...g, narratives, evidence };
     });
     const ev = graph.evidence[eid];
@@ -581,7 +755,7 @@ export default function NarrativeMap() {
 
   // General narrative→narrative / narrative→verdict link.
   const linkNarratives = (from: string, to: string) => {
-    if (!from || !to || from === to) return;
+    if (!ready || !from || !to || from === to) return;
     if (graph.links.some(l => l.from === from && l.to === to)) return;
     const id = nid('l');
     setGraph(g => ({ ...g, links: [...g.links, { id, from, to }] }));
@@ -591,6 +765,7 @@ export default function NarrativeMap() {
     pulseCards([from, to]);
   };
   const unlink = (linkId: string) => {
+    if (!ready) return;
     const lk = graph.links.find(l => l.id === linkId); if (!lk) return;
     setGraph(g => ({ ...g, links: g.links.filter(l => l.id !== linkId) }));
     const fn = narrativeOf(lk.from);
@@ -598,17 +773,20 @@ export default function NarrativeMap() {
   };
   // Free-form placement: drop a narrative card at an absolute (x, y) on the board.
   const moveNarrativePos = (id: string, x: number, y: number) => {
+    if (!ready) return;
     const node = narrativeOf(id); if (!node) return;
     x = Math.round(x); y = Math.round(y);
     setGraph(g => ({ ...g, narratives: g.narratives.map(n => n.id === id ? { ...n, x, y } : n) }));
     record('MOVE', node.title, 'Moved on the board.', [], { kind: 'narrative', id, x, y });
   };
   const moveVerdictPos = (x: number, y: number) => {
+    if (!ready) return;
     x = Math.round(x); y = Math.round(y);
     setGraph(g => ({ ...g, verdict: { ...g.verdict, x, y } }));
     record('MOVE', graph.verdict.title, 'Moved the verdict on the board.', [], { kind: 'verdict', id: graph.verdict.id, x, y });
   };
   const moveGlobalPos = (id: string, x: number, y: number) => {
+    if (!ready) return;
     const c = graph.globals.find(g => g.id === id); if (!c) return;
     x = Math.round(x); y = Math.round(y);
     setGraph(g => ({ ...g, globals: g.globals.map(gc => gc.id === id ? { ...gc, x, y } : gc) }));
@@ -616,13 +794,14 @@ export default function NarrativeMap() {
   };
   // Set the verdict's lifecycle state (under-investigation / proven / unproven).
   const setVerdictState = (state: VerdictState) => {
+    if (!ready) return;
     setGraph(g => ({ ...g, verdict: { ...g.verdict, state } }));
     record('STATE_CHANGE', graph.verdict.title, `Verdict marked ${state}.`, [], { kind: 'verdict', id: graph.verdict.id, state });
   };
   // Double-click a narrative → the Eye investigates it deeper in the background
   // (new evidence attaches to this card; no chat bubble). Spinner shows on the card.
   const investigate = (id: string) => {
-    if (!live || investigatingId) return;
+    if (!ready || investigatingId) return;
     setInvestigatingId(id);
     investigateNarrative(id);
     // Safety: clear the spinner if the completion signal is somehow missed.
@@ -677,6 +856,7 @@ export default function NarrativeMap() {
     // here is on an interactive child (e.g. the collapse chevron) — let it click;
     // don't start a pan (which would capture the pointer and swallow the click).
     if (t.closest('[data-narr]') || t.closest('[data-verdict]') || t.closest('[data-global]')) return;
+    followFitRef.current = false;
     panRef.current = { sx: e.clientX, sy: e.clientY, ox: pan.x, oy: pan.y };
     (canvasRef.current as any)?.setPointerCapture?.(e.pointerId);
   };
@@ -719,7 +899,7 @@ export default function NarrativeMap() {
       if (d.kind === 'narr' || d.kind === 'verdict' || d.kind === 'global') {
         // Free 2D move — card follows the cursor. The world is scaled by `z`, so
         // divide the screen delta by z to keep the card under the pointer.
-        if (movedNow) { d.moved = true; d.el.classList.add('nm-dragging'); }
+        if (movedNow) { d.moved = true; followFitRef.current = false; d.el.classList.add('nm-dragging'); }
         if (d.moved) d.el.style.transform = `translate(${dx / z}px, ${dy / z}px)`;
         return;
       }
@@ -753,7 +933,7 @@ export default function NarrativeMap() {
           if (d.kind === 'global') { select({ k: 'g', id: d.id }); return; }
           const now = Date.now(); const lt = lastTapRef.current;
           if (lt && lt.id === d.id && now - lt.t < 350) {
-            lastTapRef.current = null; setNarrDetail(narrativeOf(d.id) || null);
+            lastTapRef.current = null; setNarrDetailId(d.id);
           } else {
             lastTapRef.current = { id: d.id, t: now }; select({ k: 'n', id: d.id });
           }
@@ -784,11 +964,12 @@ export default function NarrativeMap() {
   // inside passive event listener" and breaks zoom-to-cursor).
   const onWheel = useCallback((e: WheelEvent) => {
     e.preventDefault();
+    followFitRef.current = false;
     const rect = canvasRef.current!.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
     const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
     setZ(prevZ => {
-      const nz = Math.min(1.6, Math.max(0.4, prevZ * factor));
+      const nz = Math.min(Z_MAX, Math.max(Z_MIN, prevZ * factor));
       const k = nz / prevZ;
       setPan(p => clampPan({ x: mx - (mx - p.x) * k, y: my - (my - p.y) * k }, nz));
       return nz;
@@ -799,20 +980,62 @@ export default function NarrativeMap() {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [onWheel]);
-  const zoomBy = (f: number) => setZ(v => Math.min(1.6, Math.max(0.4, +(v * f).toFixed(3))));
-  const fitView = () => { setZ(1); setPan({ x: 0, y: 0 }); };
+  const zoomBy = (f: number) => { followFitRef.current = false; setZ(v => Math.min(Z_MAX, Math.max(Z_MIN, +(v * f).toFixed(3)))); };
+
+  // Fit to view: scale and centre the whole map (every card) in the window. Done on
+  // load, and again as the map grows, until the investigator zooms, pans or drags.
+  const followFitRef = useRef(true);
+  const fitNow = useCallback(() => {
+    const canvas = canvasRef.current;
+    const W = canvas?.clientWidth || 0, H = canvas?.clientHeight || 0;
+    if (!W || !H) return;
+    const boxes: { x: number; y: number; h: number }[] = [];
+    const hOf = (id: string, est: number) => Math.max(100, cardH[id] && cardH[id] > 0 ? cardH[id] : est);
+    const v = graph.verdict;
+    boxes.push({ x: v.x ?? layout[v.id]?.x ?? 760, y: v.y ?? layout[v.id]?.y ?? 220, h: hOf('__verdict', CARD_H) });
+    graph.narratives.forEach(n => {
+      if (!filters.has(n.state)) return;
+      const est = 172 + (n.collapsed ? 0 : (n.evs.length > 0 ? 16 + n.evs.length * 74 : 36));
+      boxes.push({ x: n.x ?? layout[n.id]?.x ?? 48, y: n.y ?? layout[n.id]?.y ?? 48, h: hOf(n.id, est) });
+    });
+    graph.globals.forEach(c => boxes.push({ x: c.x ?? layout[c.id]?.x ?? 48, y: c.y ?? layout[c.id]?.y ?? 48, h: hOf(c.id, 140) }));
+    const minX = Math.min(...boxes.map(b => b.x)), minY = Math.min(...boxes.map(b => b.y));
+    const maxX = Math.max(...boxes.map(b => b.x + FIT_W)), maxY = Math.max(...boxes.map(b => b.y + b.h));
+    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+    const nz = Math.min(Z_MAX, Math.max(Z_MIN, Math.min((W - 2 * FIT_MARGIN) / bw, (H - 2 * FIT_MARGIN) / bh)));
+    const zz = Math.floor(nz * 10000) / 10000;
+    setZ(zz);
+    setPan({ x: Math.round(((W - bw * zz) / 2 - minX * zz) * 10) / 10, y: Math.round(((H - bh * zz) / 2 - minY * zz) * 10) / 10 });
+  }, [graph, layout, cardH, filters]);
+  const fitView = () => { followFitRef.current = true; fitNow(); };
+  useEffect(() => { if (loaded && followFitRef.current) fitNow(); }, [loaded, fitNow]);
 
   // ── keyboard ───────────────────────────────────────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
+      if (e.key === 'Escape') {
+        // Close the top-most thing first: the confirmation, a detail window, the
+        // menu, then the selection.
+        if (confirmDel) setConfirmDel(null);
+        else if (evDetailId) setEvDetailId(null);
+        else if (narrDetailId) setNarrDetailId(null);
+        else if (menu) setMenu(null);
+        else if (tag !== 'INPUT' && tag !== 'TEXTAREA') setSel(null);
+        return;
+      }
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === 'Escape') { setSel(null); setMenu(null); }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.k !== 'v') deleteCard(sel.k, sel.id);
+      // Delete only from the board itself: never while a window, the menu or a
+      // confirmation is open, and only after the investigator confirms.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.k !== 'v'
+          && !evDetailId && !narrDetailId && !confirmDel && !menu) {
+        e.preventDefault();
+        askDelete(sel.k, sel.id);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sel, evDetailId, narrDetailId, confirmDel, menu, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── render helpers ─────────────────────────────────────────────────
   const q = search.trim().toLowerCase();
@@ -826,10 +1049,11 @@ export default function NarrativeMap() {
   };
 
   const renderEvidence = (e: Evidence, inTray = false) => (
-    <div key={e.id} data-ev={e.id}
+    <div key={e.id} data-ev={e.id} tabIndex={0} role="button" aria-label={`Evidence: ${clip(stripMd(e.data), 80)}`}
       className={`nm-ev ${sel?.k === 'e' && sel.id === e.id ? 'sel' : ''} ${inTray ? 'tray' : ''} ${pulse.has(e.id) ? 'pulse' : ''}`}
       title="Double-click to inspect this evidence"
-      onDoubleClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); setEvDetail(e); }}
+      onKeyDown={(ev) => { if (ev.key === 'Enter') { ev.stopPropagation(); select({ k: 'e', id: e.id }); setEvDetailId(e.id); } }}
+      onDoubleClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); setEvDetailId(e.id); }}
       onContextMenu={(ev) => { ev.preventDefault(); ev.stopPropagation(); setMenuNote(''); setMenu({ x: ev.clientX, y: ev.clientY, kind: 'evidence', id: e.id, mode: 'root' }); }}>
       <div className="nm-ev-kicker"><IconDatabase size={11} /> {e.kicker?.toUpperCase()}</div>
       <div className="nm-ev-data">{clip(stripMd(e.data), inTray ? 40 : 64)}</div>
@@ -844,7 +1068,11 @@ export default function NarrativeMap() {
       <header className="nm-header">
         <div className="nm-title"><span className="nm-logo nm-logo-eye"><img src={eyeIcon} alt="Eye AI" width={22} height={22} /></span>
           <b>Narrative Map</b>{caseName && <span className="nm-case">· {caseName}</span>}
-          {!live && <span className="nm-connecting">connecting…</span>}
+          {conn === 'offline'
+            ? <span className="nm-connecting nm-offline">Not connected to Crow-Eye: the map is read-only.</span>
+            : !loaded && <span className="nm-connecting">Loading the case's map…</span>}
+          {saving > 0 && <span className="nm-connecting nm-saving" role="status">Saving…</span>}
+          <span className="nm-who" title="Every change made in this window is written as the investigator's"><IconUser size={13} /> You edit as the investigator</span>
         </div>
         <div className="nm-header-right">
           <div className="nm-zoom">
@@ -853,11 +1081,6 @@ export default function NarrativeMap() {
             <button className="nm-icon-btn" onClick={() => zoomBy(1.1)} title="Zoom in"><IconPlus size={14} /></button>
             <button className="nm-icon-btn" onClick={fitView} title="Fit to view"><IconMaximize size={14} /></button>
           </div>
-          <button className={`nm-actor ${actor}`} onClick={() => setActor(a => a === 'eye' ? 'investigator' : 'eye')}
-            title="Toggle who authors subsequent edits">
-            {actor === 'eye' ? <IconBrain size={14} /> : <IconUser size={14} />}
-            {actor === 'eye' ? 'The Eye' : 'Investigator'}
-          </button>
         </div>
       </header>
 
@@ -876,12 +1099,31 @@ export default function NarrativeMap() {
           ))}
         </div>
         <div className="nm-add">
-          <button className="nm-btn" onClick={addNarrative}><IconPlus size={13} /> Narrative</button>
-          <button className="nm-btn" onClick={() => addEvidence()}><IconPlus size={13} /> Evidence</button>
-          <button className="nm-btn" onClick={addGlobalNote} title="Add a floating global note (not tied to a narrative)"><IconNote size={13} /> Note</button>
-          <button className="nm-btn" onClick={() => select({ k: 'v', id: graph.verdict.id })} title="Define / edit the case verdict"><IconFlag size={13} /> Verdict</button>
+          <button className="nm-btn" onClick={addNarrative} disabled={!ready}><IconPlus size={13} /> Narrative</button>
+          <button className="nm-btn" onClick={() => addEvidence()} disabled={!ready} title="Add evidence to the selected narrative (or as a free card)"><IconPlus size={13} /> Evidence</button>
+          <button className="nm-btn" onClick={addGlobalNote} disabled={!ready} title="Add a floating global note (not tied to a narrative)"><IconNote size={13} /> Note</button>
+          <button className="nm-btn" onClick={() => select({ k: 'v', id: graph.verdict.id })} disabled={!ready} title="Define / edit the case verdict"><IconFlag size={13} /> Verdict</button>
         </div>
       </div>
+
+      {notice && (
+        <div className="nm-notice" role="alert">
+          <IconAlertTriangle size={14} /> <span>{notice}</span>
+          <button className="nm-icon-btn" onClick={() => setNotice(null)} title="Dismiss"><IconX size={13} /></button>
+        </div>
+      )}
+      {loaded && !integrity.ok && urgentIssues.length > 0 && (
+        <div className="nm-integrity" role="alert">
+          <IconAlertTriangle size={14} /> <b>Integrity:</b>
+          <span>{urgentIssues.join(' ')}</span>
+        </div>
+      )}
+      {loaded && !integrity.ok && cautionIssues.length > 0 && (
+        <div className="nm-integrity-warn" role="status">
+          <IconAlertTriangle size={14} /> <b>Integrity:</b>
+          <span>{cautionIssues.join(' ')}</span>
+        </div>
+      )}
 
       {/* BODY: canvas + side panel */}
       <div className="nm-body">
@@ -899,8 +1141,18 @@ export default function NarrativeMap() {
               })}
             </svg>
 
+            {!loaded && (
+              <div className="nm-empty nm-loading" style={{ left: 48, top: 48 }}>
+                {conn === 'offline'
+                  ? <><IconAlertTriangle size={36} color="var(--color-text-muted)" />
+                    <p>Not connected to Crow-Eye, so the case's map cannot be shown or edited here.</p></>
+                  : <><IconLoader size={36} color="var(--color-text-muted)" />
+                    <p>Loading the case's Narrative Map…</p></>}
+              </div>
+            )}
+
             {/* Narratives — tree-positioned cards (drag to override) */}
-            {graph.narratives.map((n) => {
+            {loaded && graph.narratives.map((n) => {
               if (!filters.has(n.state)) return null;
               const m = STATE_META[n.state];
               const dim = q && !matches(n);
@@ -908,10 +1160,11 @@ export default function NarrativeMap() {
               const top = n.y ?? layout[n.id]?.y ?? 48;
               const traced = traceSet ? traceSet.has(n.id) : null;
               return (
-                <div key={n.id} data-narr={n.id}
+                <div key={n.id} data-narr={n.id} tabIndex={0} role="button" aria-label={`Narrative: ${stripMd(n.title)}`}
                   className={`nm-card ${sel?.k === 'n' && sel.id === n.id ? 'sel' : ''} ${pulse.has(n.id) ? 'pulse' : ''} ${dim ? 'dim' : ''} ${investigatingId === n.id ? 'nm-investigating' : ''} ${traced === true ? 'nm-trace' : ''} ${traced === false ? 'nm-untrace' : ''}`}
                   style={{ ['--st' as any]: m.color, borderStyle: m.border, left, top }}
                   title="Drag to move · double-click for details · right-click → Dive deeper"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { select({ k: 'n', id: n.id }); setNarrDetailId(n.id); } }}
                   onContextMenu={(e) => { e.preventDefault(); setMenuNote(''); setMenu({ x: e.clientX, y: e.clientY, kind: 'narrative', id: n.id, mode: 'root' }); }}>
                   {/* link connector (drag to another card / verdict) */}
                   <span className="nm-linkout" data-linkfrom={n.id} title="Drag to link this narrative to another or to the verdict"><IconLink size={11} /></span>
@@ -923,13 +1176,14 @@ export default function NarrativeMap() {
                   <div className="nm-card-head">
                     <StateBadge s={n.state} />
                     <div className="nm-card-meta">
-                      <span className={`nm-author ${isEye(n.authoredBy) ? 'eye' : 'inv'}`}>{isEye(n.authoredBy) ? '◆ Eye' : '⬡ INV'}</span>
+                      <AuthorTag by={n.authoredBy} />
                       <button className="nm-chevron" onClick={(e) => { e.stopPropagation(); toggleCollapse(n.id); }}
                         style={{ transform: n.collapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}><IconChevronRight size={14} /></button>
                     </div>
                   </div>
                   <div className="nm-card-title">{stripMd(n.title)}</div>
                   <div className="nm-card-reason">{clip(stripMd(n.reason), 120)}</div>
+                  <GroundingFlag flag={n.groundingLost} />
                   <div className="nm-meter">
                     {n.evs.length > 0
                       ? <>{n.evs.map((_, i2) => <span key={i2} className="nm-dot" />)}<span className="nm-meter-n">{n.evs.length} evidence</span></>
@@ -946,11 +1200,12 @@ export default function NarrativeMap() {
               );
             })}
             {/* Global cards — floating, unconnected by default, draggable + linkable (left zone) */}
-            {graph.globals.map((c) => {
+            {loaded && graph.globals.map((c) => {
               const left = c.x ?? layout[c.id]?.x ?? 48;
               const top = c.y ?? layout[c.id]?.y ?? 48;
               return (
-                <div key={c.id} data-global={c.id}
+                <div key={c.id} data-global={c.id} tabIndex={0} role="button" aria-label={`Global card: ${stripMd(c.title)}`}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) select({ k: 'g', id: c.id }); }}
                   className={`nm-global ${sel?.k === 'g' && sel.id === c.id ? 'sel' : ''} ${pulse.has(c.id) ? 'pulse' : ''}`}
                   style={{ left, top }}
                   title="Global note — drag to move · drag the link icon to attach it to a narrative or the verdict">
@@ -958,24 +1213,27 @@ export default function NarrativeMap() {
                   <div className="nm-global-kicker"><IconNote size={11} /> {(c.kicker || 'note').toUpperCase()}</div>
                   <div className="nm-global-title">{stripMd(c.title)}</div>
                   {c.body && <div className="nm-global-body">{clip(stripMd(c.body), 160)}</div>}
-                  <span className={`nm-author ${isEye(c.authoredBy) ? 'eye' : 'inv'} nm-global-author`}>{isEye(c.authoredBy) ? '◆ Eye' : '⬡ INV'}</span>
+                  <AuthorTag by={c.authoredBy} className="nm-global-author" />
                 </div>
               );
             })}
-            {graph.narratives.length === 0 && (
+            {loaded && graph.narratives.length === 0 && (
               <div className="nm-empty" style={{ left: 48, top: 48 }}><IconBrain size={40} color="var(--color-text-muted)" />
                 <p>No narratives yet — ask the Eye a question, or add one.</p></div>
             )}
 
             {/* Verdict — tree-positioned, draggable node (3-state color) */}
-            <div data-verdict className={`nm-verdict ${sel?.k === 'v' ? 'sel' : ''} ${pulse.has(graph.verdict.id) ? 'pulse' : ''} ${traceSet ? (traceSet.has(graph.verdict.id) ? 'nm-trace' : 'nm-untrace') : ''}`}
+            {loaded && <div data-verdict tabIndex={0} role="button" aria-label={`Verdict: ${stripMd(graph.verdict.title)}`}
+              onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) select({ k: 'v', id: graph.verdict.id }); }}
+              className={`nm-verdict ${sel?.k === 'v' ? 'sel' : ''} ${pulse.has(graph.verdict.id) ? 'pulse' : ''} ${traceSet ? (traceSet.has(graph.verdict.id) ? 'nm-trace' : 'nm-untrace') : ''}`}
               style={{ ['--st' as any]: VERDICT_STATE_META[verdictState(graph.verdict)].color, left: graph.verdict.x ?? layout[graph.verdict.id]?.x ?? 760, top: graph.verdict.y ?? layout[graph.verdict.id]?.y ?? 220 }}
               title="Drag to move the verdict">
               <div className="nm-verdict-kicker"><IconFlag size={12} /> VERDICT · {VERDICT_STATE_META[verdictState(graph.verdict)].label.toUpperCase()}</div>
               <div className="nm-verdict-title">{stripMd(graph.verdict.title)}</div>
               {graph.verdict.reason && <div className="nm-verdict-reason">{clip(stripMd(graph.verdict.reason), 220)}</div>}
-              <div className="nm-verdict-count">← {provenCount} proven narrative{provenCount === 1 ? '' : 's'}</div>
-            </div>
+              <GroundingFlag flag={graph.verdict.groundingLost} />
+              <div className="nm-verdict-count"><IconArrowLeft size={11} /> {provenCount} proven narrative{provenCount === 1 ? '' : 's'}</div>
+            </div>}
           </div>
 
           {/* Live link-drag line (screen-space overlay, above the transformed world) */}
@@ -1036,9 +1294,15 @@ export default function NarrativeMap() {
                     </>
                   )}
 
+                  {selObj.groundingLost && (
+                    <div className="nm-grounding nm-grounding-full" role="note">
+                      <IconAlertTriangle size={13} /><span>{selObj.groundingLost}</span>
+                    </div>
+                  )}
                   <div className="nm-meta-line">
                     {sel!.k === 'e' && <><span className="nm-dim">ref</span> <code>{(selObj as Evidence).ref}</code> · </>}
-                    <span className="nm-dim">by</span> {selObj.authoredBy === 'system' ? 'System (parser)' : isEye(selObj.authoredBy) ? `The Eye · ${String(selObj.authoredBy).split(':')[1] || ''}` : 'Investigator'}
+                    <span className="nm-dim">by</span> {authorLabel(selObj.authoredBy)}
+                    {selObj.editedBy && selObj.editedBy !== selObj.authoredBy && <> · <span className="nm-dim">edited by</span> {authorLabel(selObj.editedBy)}</>}
                     {(selObj as Evidence).sealed && <span className="nm-sealed-inline"><IconLock size={10} /> {(selObj as Evidence).sealed}</span>}
                   </div>
 
@@ -1054,7 +1318,9 @@ export default function NarrativeMap() {
                     {(!selObj.notes || selObj.notes.length === 0) && <div className="nm-nonote">no notes yet</div>}
                     {selObj.notes?.map((nt: MapNote, i: number) => (
                       <div className="nm-note" key={i}>
-                        <span className={`nm-note-by ${nt.by}`}>{nt.by === 'eye' ? '◆ Eye' : nt.by === 'system' ? 'System' : '⬡ Investigator'}</span>
+                        <span className={`nm-note-by ${nt.by === 'eye' ? 'eye' : nt.by === 'system' ? 'system' : 'investigator'}`}>
+                          {nt.by === 'eye' ? <><IconBrain size={11} /> Eye</> : nt.by === 'system' ? 'System' : <><IconUser size={11} /> Investigator</>}
+                        </span>
                         <Md>{nt.text}</Md>
                       </div>
                     ))}
@@ -1068,8 +1334,8 @@ export default function NarrativeMap() {
                   )}
 
                   <div className="nm-insp-actions">
-                    <button className="nm-btn primary" onClick={saveEdits}>Save edits</button>
-                    {sel!.k !== 'v' && <button className="nm-btn danger" onClick={() => deleteCard(sel!.k as 'n' | 'e' | 'g', sel!.id)}><IconTrash size={13} /> Delete</button>}
+                    <button className="nm-btn primary" onClick={saveEdits} disabled={!ready}>Save edits</button>
+                    {sel!.k !== 'v' && <button className="nm-btn danger" onClick={() => askDelete(sel!.k as 'n' | 'e' | 'g', sel!.id)} disabled={!ready}><IconTrash size={13} /> Delete</button>}
                   </div>
                 </>
               )}
@@ -1078,7 +1344,7 @@ export default function NarrativeMap() {
             <div className="nm-audit">
               <div className="nm-audit-head">
                 <span>Compliance audit · hash-chained</span>
-                <span className={`nm-chain ${chainOk ? 'ok' : 'bad'}`}><IconShieldCheck size={13} /> {chainOk ? 'intact' : 'broken'}</span>
+                <span className={`nm-chain ${chainOk ? 'ok' : 'bad'}`}>{chainOk ? <IconShieldCheck size={13} /> : <IconAlertTriangle size={13} />} {chainOk ? 'intact' : 'broken'}</span>
               </div>
               <div className="nm-audit-list">
                 {audit.length === 0 && <p className="nm-muted">No changes recorded yet. Every edit appends a sealed row.</p>}
@@ -1086,7 +1352,7 @@ export default function NarrativeMap() {
                   <div key={a.hash + a.seq} className="nm-audit-row" style={{ borderLeftColor: ACTION_COLOR[a.action] || '#94a3b8' }}>
                     <div className="nm-audit-top">
                       <span className="nm-audit-act" style={{ color: ACTION_COLOR[a.action] || '#94a3b8' }}>#{a.seq} {a.action}</span>
-                      <span className="nm-dim">{a.actor === 'eye' ? '◆ Eye' : '⬡ Inv'} · {clip(a.target, 18)}</span>
+                      <span className="nm-dim"><AuthorTag by={a.actor === 'eye' ? 'eye' : a.actor} long /> · {clip(a.target, 18)}</span>
                     </div>
                     <div className="nm-audit-reason">{a.reason ? `“${clip(a.reason, 60)}”` : <span className="nm-fail">no reason</span>}</div>
                     <div className="nm-gep">
@@ -1174,21 +1440,22 @@ export default function NarrativeMap() {
                 </div>
               ) : menu.kind === 'narrative' ? (
                 <div className="nm-menu-list">
-                  <button onClick={() => { investigate(menu.id); closeMenu(); }} disabled={!live || !!investigatingId}><IconSearch size={13} /> Dive deeper (ask the Eye)</button>
+                  <button onClick={() => { investigate(menu.id); closeMenu(); }} disabled={!ready || !!investigatingId}><IconSearch size={13} /> Dive deeper (ask the Eye)</button>
                   <button onClick={() => setMenu({ ...menu, mode: 'note' })}><IconNote size={13} /> Add note</button>
                   <button onClick={() => { addEvidence(menu.id); closeMenu(); }}><IconDatabase size={13} /> Add evidence</button>
                   <div className="nm-menu-sep" />
-                  <button onClick={() => { if (changeState('proven', menu.id)) closeMenu(); }} style={{ color: STATE_META.proven.color }}><IconCircleCheck size={13} /> Mark proven</button>
-                  <button onClick={() => { if (changeState('open', menu.id)) closeMenu(); }} style={{ color: STATE_META.open.color }}><IconLoader size={13} /> Mark open</button>
-                  <button onClick={() => { if (changeState('negative', menu.id)) closeMenu(); }} style={{ color: STATE_META.negative.color }}><IconCircleMinus size={13} /> Mark negative</button>
-                  <button onClick={() => { setActor('investigator'); if (changeState('absolute', menu.id)) closeMenu(); }} style={{ color: STATE_META.absolute.color }}><IconLockCheck size={13} /> Make absolute</button>
-                  <button onClick={() => { setActor('investigator'); if (changeState('needs', menu.id)) closeMenu(); }} style={{ color: STATE_META.needs.color }}><IconAlertTriangle size={13} /> Make base (hypothesis)</button>
+                  {/* The menu closes whatever the answer: a refusal is said in the notice above the board. */}
+                  <button onClick={() => { changeState('proven', menu.id); closeMenu(); }} style={{ color: STATE_META.proven.color }}><IconCircleCheck size={13} /> Mark proven</button>
+                  <button onClick={() => { changeState('open', menu.id); closeMenu(); }} style={{ color: STATE_META.open.color }}><IconLoader size={13} /> Mark open</button>
+                  <button onClick={() => { changeState('negative', menu.id); closeMenu(); }} style={{ color: STATE_META.negative.color }}><IconCircleMinus size={13} /> Mark negative</button>
+                  <button onClick={() => { changeState('absolute', menu.id); closeMenu(); }} style={{ color: STATE_META.absolute.color }}><IconLockCheck size={13} /> Make absolute</button>
+                  <button onClick={() => { changeState('needs', menu.id); closeMenu(); }} style={{ color: STATE_META.needs.color }}><IconAlertTriangle size={13} /> Make base (hypothesis)</button>
                   <div className="nm-menu-sep" />
                   <button onClick={() => setMenu({ ...menu, mode: 'link' })}><IconLink size={13} /> Link to…</button>
                   {graph.links.some(l => l.from === menu.id) && (
                     <button onClick={() => setMenu({ ...menu, mode: 'unlink' })}><IconLink size={13} /> Unlink…</button>
                   )}
-                  <button className="danger" onClick={() => { deleteCard('n', menu.id); closeMenu(); }}><IconTrash size={13} /> Delete narrative</button>
+                  <button className="danger" onClick={() => { closeMenu(); askDelete('n', menu.id); }}><IconTrash size={13} /> Delete narrative</button>
                 </div>
               ) : (
                 <div className="nm-menu-list">
@@ -1197,7 +1464,7 @@ export default function NarrativeMap() {
                     <button onClick={() => { moveEvidence(menu.id, null); closeMenu(); }}><IconDatabase size={13} /> Detach to tray</button>
                   )}
                   <div className="nm-menu-sep" />
-                  <button className="danger" onClick={() => { deleteCard('e', menu.id); closeMenu(); }}><IconTrash size={13} /> Delete evidence</button>
+                  <button className="danger" onClick={() => { closeMenu(); askDelete('e', menu.id); }}><IconTrash size={13} /> Delete evidence</button>
                 </div>
               )}
             </div>
@@ -1205,26 +1472,44 @@ export default function NarrativeMap() {
         );
       })()}
 
-      {/* EVIDENCE DETAIL WINDOW (double-click an evidence card) */}
+      {/* EVIDENCE DETAIL WINDOW (double-click an evidence card) — follows live updates */}
       {evDetail && (
         <EvidenceDetailModal
           evidence={evDetail}
           ownerTitle={ownerOf(evDetail.id)?.title ?? null}
           live={live}
-          onClose={() => setEvDetail(null)}
+          onClose={() => setEvDetailId(null)}
         />
       )}
 
-      {/* NARRATIVE DETAIL WINDOW (double-click a narrative card) */}
+      {/* NARRATIVE DETAIL WINDOW (double-click a narrative card) — follows live updates */}
       {narrDetail && (
         <NarrativeDetailModal
           narrative={narrDetail}
           evidence={graph.evidence}
-          live={live}
+          live={ready}
           investigating={investigatingId === narrDetail.id}
-          onClose={() => setNarrDetail(null)}
-          onDiveDeeper={() => { investigate(narrDetail.id); setNarrDetail(null); }}
+          onClose={() => setNarrDetailId(null)}
+          onDiveDeeper={() => { investigate(narrDetail.id); setNarrDetailId(null); }}
         />
+      )}
+
+      {/* DELETE CONFIRMATION */}
+      {confirmDel && (
+        <div className="nm-modal-overlay" onClick={() => setConfirmDel(null)}>
+          <div className="nm-modal nm-confirm" role="alertdialog" aria-label="Confirm delete" onClick={ev => ev.stopPropagation()}>
+            <div className="nm-modal-head">
+              <span className="nm-modal-title"><IconTrash size={14} /> Delete this {confirmDel.k === 'n' ? 'narrative' : confirmDel.k === 'e' ? 'evidence card' : 'global card'}?</span>
+            </div>
+            <div className="nm-modal-body">
+              <p>“{clip(stripMd(confirmDel.label), 120)}” is removed from the map. The removal is sealed in the audit log.</p>
+              <div className="nm-insp-actions">
+                <button className="nm-btn danger" autoFocus onClick={() => { const c = confirmDel; setConfirmDel(null); deleteCard(c.k, c.id); }}><IconTrash size={13} /> Delete</button>
+                <button className="nm-btn" onClick={() => setConfirmDel(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1356,7 +1641,7 @@ const EvidenceDetailModal: React.FC<{
     ['Why it matters', e.reason ? <Md>{e.reason}</Md> : '—'],
     ...(e.query ? [['Query', <code className="nm-ev-query">{e.query}</code>] as [string, React.ReactNode]] : []),
     ['Reference', e.database ? `${e.database}` : (e.ref || '—')],
-    ['Author', e.authoredBy || '—'],
+    ['Author', authorLabel(e.authoredBy) + (e.editedBy && e.editedBy !== e.authoredBy ? ` (edited by ${authorLabel(e.editedBy)})` : '')],
     ['Sealed', e.sealed || 'unsealed'],
     ['Attached to', ownerTitle || 'Free (unattached)'],
   ];
@@ -1366,7 +1651,7 @@ const EvidenceDetailModal: React.FC<{
       <div className="nm-modal" onClick={ev => ev.stopPropagation()}>
         <div className="nm-modal-head">
           <span className="nm-modal-title"><IconDatabase size={14} /> Evidence · {(e.kicker || 'artifact').toUpperCase()}</span>
-          <button className="nm-icon-btn" onClick={onClose} title="Close">✕</button>
+          <button className="nm-icon-btn" onClick={onClose} title="Close"><IconX size={14} /></button>
         </div>
         <div className="nm-modal-body">
           <table className="nm-kv-table">
@@ -1407,8 +1692,8 @@ const NarrativeDetailModal: React.FC<{
   onDiveDeeper: () => void;
 }> = ({ narrative: n, evidence, live, investigating, onClose, onDiveDeeper }) => {
   const evs = n.evs.map(id => evidence[id]).filter(Boolean) as Evidence[];
-  const author = n.authoredBy === 'system' ? 'System (parser)'
-    : isEye(n.authoredBy) ? `The Eye · ${String(n.authoredBy).split(':')[1] || ''}` : 'Investigator';
+  const author = authorLabel(n.authoredBy)
+    + (n.editedBy && n.editedBy !== n.authoredBy ? ` (edited by ${authorLabel(n.editedBy)})` : '');
   const kv: [string, React.ReactNode][] = [
     ['Claim', n.title],
     ['State', STATE_META[n.state].label],
@@ -1422,7 +1707,7 @@ const NarrativeDetailModal: React.FC<{
       <div className="nm-modal" onClick={ev => ev.stopPropagation()}>
         <div className="nm-modal-head">
           <span className="nm-modal-title"><IconBrain size={14} /> Narrative · {STATE_META[n.state].label}</span>
-          <button className="nm-icon-btn" onClick={onClose} title="Close">✕</button>
+          <button className="nm-icon-btn" onClick={onClose} title="Close"><IconX size={14} /></button>
         </div>
         <div className="nm-modal-body">
           <table className="nm-kv-table">
@@ -1463,9 +1748,11 @@ const NarrativeDetailModal: React.FC<{
   );
 };
 
+// One colour per kind of change; red is kept for what is urgent (none of these is:
+// a detach or a delete is an ordinary, audited edit).
 const ACTION_COLOR: Record<string, string> = {
   CREATE: '#22d3ee', EDIT: '#f59e0b', STATE_CHANGE: '#a855f7', ATTACH: '#10b981',
-  DETACH: '#f43f5e', NOTE: '#60a5fa', LINK: '#a855f7', DELETE: '#f43f5e', MOVE: '#64748b',
+  DETACH: '#94a3b8', NOTE: '#60a5fa', LINK: '#a855f7', UNLINK: '#94a3b8', DELETE: '#7c8592', MOVE: '#64748b',
   MARK_NEGATIVE: '#64748b', MAKE_ABSOLUTE: '#10b981', MAKE_BASE: '#f59e0b',
 };
 
@@ -1573,31 +1860,38 @@ export function contentBBox(graph: MapGraph, layout: Record<string, { x: number;
 }
 
 // ── hydration normalizers ──────────────────────────────────────────────
+const num = (v: any): number | undefined => (typeof v === 'number' && isFinite(v) ? v : undefined);
 function normalize(d: any): MapGraph {
   const vState = (s: any): VerdictState => (s === 'proven' || s === 'unproven') ? s : 'open';
   const verdict: Verdict = d.verdict
-    ? { id: d.verdict.id || 'verdict', title: d.verdict.title || d.verdict.data || 'Overall verdict', reason: d.verdict.reason || '', authoredBy: d.verdict.authoredBy || 'eye', state: vState(d.verdict.state), x: d.verdict.x, y: d.verdict.y }
+    ? { id: d.verdict.id || 'verdict', title: d.verdict.title || d.verdict.data || 'Overall verdict', reason: d.verdict.reason || '', authoredBy: d.verdict.authoredBy || 'eye', editedBy: d.verdict.editedBy || undefined, state: vState(d.verdict.state), groundingLost: d.verdict.groundingLost || null, x: num(d.verdict.x), y: num(d.verdict.y) }
     : (Array.isArray(d.conclusions) && d.conclusions[0]
       ? { id: d.conclusions[0].id || 'verdict', title: d.conclusions[0].data || d.conclusions[0].title || 'Overall verdict', reason: d.conclusions[0].reason || '', authoredBy: d.conclusions[0].authoredBy || 'eye', state: 'open' }
       : { id: 'verdict', title: 'Overall verdict', reason: '', authoredBy: 'eye', state: 'open' });
   const narratives: Narrative[] = (d.narratives || d.reasonings || []).map((n: any) => ({
     id: n.id, state: (ALL_STATES as string[]).includes(n.state) ? n.state : 'open',
     title: n.title || n.data || 'Narrative', reason: n.reason || n.summary || '',
-    authoredBy: n.authoredBy || 'eye', evs: n.evs || [], notes: n.notes || [], collapsed: !!n.collapsed,
+    authoredBy: n.authoredBy || 'eye', editedBy: n.editedBy || undefined, groundingLost: n.groundingLost || null,
+    evs: n.evs || [], notes: n.notes || [], collapsed: !!n.collapsed,
     meta: n.meta && typeof n.meta === 'object' ? n.meta : undefined,
+    // A dragged card keeps its place.
+    x: num(n.x), y: num(n.y),
   }));
   const evidence: Record<string, Evidence> = {};
   Object.entries(d.evidence || {}).forEach(([k, e]: any) => {
     evidence[k] = {
       id: e.id || k, kicker: e.kicker || 'artifact', data: e.data || '', reason: e.reason || '',
       ref: e.ref || (Array.isArray(e.evidence) ? e.evidence[0] : '') || '', authoredBy: e.authoredBy || 'system',
-      sealed: e.sealed, notes: e.notes || [], free: !!e.free, x: e.x, y: e.y,
+      editedBy: e.editedBy || undefined,
+      sealed: e.sealed, notes: e.notes || [], free: !!e.free, x: num(e.x), y: num(e.y),
+      // The source query + database (rows reload) and the full captured text.
+      query: e.query || '', database: e.database || '', content: e.content || '',
     };
   });
   const globals: Global[] = (d.globals || []).map((c: any) => ({
     id: c.id, kicker: c.kicker || 'note', title: c.title || c.data || 'Note',
-    body: c.body || c.reason || '', authoredBy: c.authoredBy || 'eye',
-    notes: c.notes || [], x: c.x, y: c.y,
+    body: c.body || c.reason || '', authoredBy: c.authoredBy || 'eye', editedBy: c.editedBy || undefined,
+    notes: c.notes || [], x: num(c.x), y: num(c.y),
   }));
   const links: Link[] = (d.links || []).map((l: any) => ({ id: l.id || `l_${l.from || l.source}`, from: l.from || l.source, to: l.to || l.target || verdict.id }));
   return { verdict, narratives, evidence, globals, links };

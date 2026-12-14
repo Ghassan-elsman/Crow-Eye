@@ -180,6 +180,34 @@ class QueryProcessor:
         """
         self.cm = context_manager
         self.logger = logging.getLogger(__name__)
+        self._watched_map = None
+        self._ensure_map_watch()
+
+    def _ensure_map_watch(self) -> None:
+        """Listen to the case's Narrative Map so EVERY sealed Eye change (each
+        audit row) is pushed to the map window with its change ids and its audit
+        row - the window pulses the changed card and appends the row. Investigator
+        edits are pushed by the bridge that committed them. Best-effort."""
+        try:
+            nms = getattr(self.cm, "narrative_map_service", None)
+            if nms is None or nms is self._watched_map or not hasattr(nms, "add_listener"):
+                return
+            if self._watched_map is not None and hasattr(self._watched_map, "remove_listener"):
+                self._watched_map.remove_listener(self._on_map_commit)
+            nms.add_listener(self._on_map_commit)
+            self._watched_map = nms
+        except Exception as e:
+            self.logger.debug(f"narrative map watch skipped: {e}")
+
+    def _on_map_commit(self, change: dict, audit: dict) -> None:
+        # The Eye's rows, and the rows the evidence rule sealed after an Eye change
+        # (actor "rule", caused by the Eye). Rows an investigator's change caused are
+        # pushed by the bridge that committed it.
+        if not isinstance(audit, dict):
+            return
+        if audit.get("actor") == "eye" or (
+                audit.get("actor") == "rule" and isinstance(change, dict) and change.get("cause") == "eye"):
+            self._push_narrative_map_update(change, audit)
 
     def _push_narrative_map_update(self, change: dict = None, audit: dict = None) -> None:
         """Notify the UI that the Narrative Map changed mid-investigation (auto-sync,
@@ -205,10 +233,13 @@ class QueryProcessor:
 
         If ``cm._focus_narrative_id`` is set (a double-click "investigate further"
         run), newly-found evidence is attached to THAT narrative instead of creating
-        new cards. Best-effort; never raises."""
+        new cards. Best-effort; never raises.
+
+        Returns the ids of the main claims this investigation wrote (the verdict
+        rolls up only these), or None when nothing was written."""
         nms = getattr(self.cm, "narrative_map_service", None)
         if nms is None:
-            return
+            return None
         import re as _re
 
         def _toks(s):
@@ -287,8 +318,7 @@ class QueryProcessor:
                     emit_step("synthesis", f"Narrative Map: attached {added} new finding(s)", "done")
                 except Exception:
                     pass
-                self._push_narrative_map_update()
-            return
+            return [focus_id]
 
         # ── Normal turn: build the 4-level claim tree ──────────────────────────
         #   VERDICT  (goal-claim, handled in _finalize_verdict)
@@ -299,9 +329,80 @@ class QueryProcessor:
         # user question; the question survives only as meta.created_from provenance.
         items = [c for c in (checklist or []) if c.get("kind") != "premise"]
         if not items:
-            return
+            return None
         trace_subs = (trace or {}).get("sub_questions") or []
         model = _model()
+        main_ids = []
+
+        def _norm(text):
+            return " ".join(str(text or "").lower().split())
+
+        def _full_key(db):
+            return str(db or "").strip().replace("\\", "/").lower()
+
+        def _base_key(db):
+            d = _full_key(db).rsplit("/", 1)[-1]
+            return d[:-3] if d.endswith(".db") else d
+
+        # Every row an executed tool actually returned that names its source
+        # (database + table + row id), by the row's real path. A cited ref is
+        # evidence only when it names one of these: text the model wrote is never
+        # evidence (B5). A ref with a path must name that path (another case's
+        # prefetch.db is not this one); a bare file name matches only when exactly
+        # one executed row has it (L2).
+        executed_rows = {}   # (full path, table, rowid) -> (row, result, db, table, rowid)
+        by_base = {}         # (file name, table, rowid) -> {full keys}
+
+        def _keep_row(db, table, rid, row, res):
+            k = (_full_key(db), str(table).lower(), int(rid))
+            executed_rows.setdefault(k, (row, res, str(db), str(table), int(rid)))
+            by_base.setdefault((_base_key(db), k[1], k[2]), set()).add(k)
+
+        def _executed_row(ref):
+            parsed = _parse_row_ref(ref) if ref else None
+            if not parsed:
+                return None
+            db, table, rid = parsed
+            if "/" in db or "\\" in db:
+                return executed_rows.get((_full_key(db), table.lower(), rid))
+            keys = by_base.get((_base_key(db), table.lower(), rid)) or set()
+            return executed_rows[next(iter(keys))] if len(keys) == 1 else None
+        for r in (all_tool_results or []):
+            if not isinstance(r, dict):
+                continue
+            inner = r.get("result") if isinstance(r.get("result"), dict) else {}
+            if not (r.get("success") or inner.get("success")):
+                continue
+            params = r.get("parameters") or {}
+            for key in ("evidence_refs", "refs", "ref"):
+                refs = inner.get(key) or r.get(key)
+                if isinstance(refs, str):
+                    refs = [refs]
+                for ref in (refs if isinstance(refs, list) else []):
+                    parsed = _parse_row_ref(str(ref))
+                    if parsed:
+                        _keep_row(parsed[0], parsed[1], parsed[2], None, r)
+            for container in (inner.get("data"), r.get("data"), inner.get("matches"), inner.get("rows")):
+                rows = []
+                if isinstance(container, list):
+                    rows = container
+                elif isinstance(container, dict):
+                    for v in container.values():
+                        if isinstance(v, list):
+                            rows.extend(v)
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    db = (row.get("database") or row.get("db") or row.get("source_database")
+                          or params.get("database_name"))
+                    table = row.get("table") or row.get("table_name")
+                    rid = row.get("row_id", row.get("rowid", row.get("__rid")))
+                    if not (db and table and rid is not None):
+                        continue
+                    try:
+                        _keep_row(db, table, rid, row, r)
+                    except (TypeError, ValueError):
+                        continue
 
         def _ev_from_best(q):
             """Evidence card from the best-matching tool result for ``q`` (reloadable)."""
@@ -318,27 +419,33 @@ class QueryProcessor:
             }
 
         def _ev_from_trace(refs):
-            """Evidence cards from trace ``[{ref,note}]`` refs cited for a behavior."""
+            """Evidence cards for the trace ``[{ref,note}]`` refs cited for a behavior
+            - only refs naming a row an executed tool returned. The card shows that
+            row (and reloads it); the model's note is only its reason."""
+            import json as _json
             cards = []
             for e in (refs or []):
                 if not isinstance(e, dict):
                     continue
                 ref = (e.get("ref") or "").strip()
                 note = (e.get("note") or "").strip()
-                if not (ref or note):
+                hit = _executed_row(ref)
+                if hit is None:
                     continue
-                # If the ref is a database:table:rowid pointer, derive a reloadable
-                # source so the card shows the REAL row (native or imported evidence).
-                database, query = _source_from_ref(
-                    ref, getattr(self.cm, "database_service", None))
+                row, res, x_db, x_table, x_rid = hit
+                inner = res.get("result") if isinstance(res.get("result"), dict) else {}
+                tool = res.get("tool_name") or inner.get("tool_name") or "tool"
+                blob = _json.dumps(row, default=str, ensure_ascii=False) if row is not None else ref
+                # The card names the row the tool returned (its real path), not the
+                # text the model wrote.
+                database, query = _row_source(getattr(self.cm, "database_service", None),
+                                              x_db, x_table, x_rid)
                 cards.append({
-                    "kicker": ref or "evidence",
-                    "data": note or ref,
-                    # Full cited text so text-mode / prose evidence stays visible even
-                    # when there is no reloadable DB source.
-                    "content": (note or ref)[:_EVIDENCE_CONTENT_CAP],
-                    "reason": "Evidence cited for this behavior.",
-                    "ref": ref,
+                    "kicker": tool,
+                    "data": (blob[:120] + "…") if len(blob) > 120 else blob,
+                    "content": blob[:_EVIDENCE_CONTENT_CAP],
+                    "reason": note or "Evidence cited for this behavior.",
+                    "ref": f"{x_db}:{x_table}:{x_rid}",
                     "query": query,
                     "database": database,
                 })
@@ -358,16 +465,30 @@ class QueryProcessor:
                 if str(tsub.get("status", "")).lower() == "inconclusive":
                     answered = False
                     is_inconclusive = True
+            # Never reached: the checklist still has it open and the trace concluded
+            # nothing about it (its status there is only the default). Nothing was
+            # searched, so it is not a negative finding - it stays open (B7).
+            never_reached = (c.get("status", "open") == "open" and not conclusion and not behaviors)
 
             # MAIN narrative = the sub-question as a clean claim (the Eye's conclusion
             # if it reached one, else a deterministic claim — NEVER the raw question).
             main_title = conclusion or self._claimify(q) or "Investigation finding"
+            # A claim belongs to the question that raised it and to its own wording:
+            # the key carries the user's question, the sub-question and the claim
+            # (JSON-encoded, so no text can spell another's key), so another question
+            # never relabels it and a different claim is a different card (H1). The
+            # sub-question stays its provenance (created_from).
+            main_key = json.dumps(["flat", _norm(user_query), _norm(q), _norm(main_title)],
+                                  ensure_ascii=False)
             main_id = nms.upsert_finding_narrative(
                 main_title, why or "Sub-claim under investigation.",
-                q, evidence=[], state="open", model=model)
+                q, evidence=[], state="open", model=model, key=main_key)
             if not main_id:
                 continue
             created += 1
+            main_ids.append(main_id)
+            if never_reached:
+                continue
 
             # An inconclusive sub-question is never a proven claim, even if a tool
             # result keyword-matched or the model emitted behaviors for it.
@@ -381,14 +502,16 @@ class QueryProcessor:
                     if not claim:
                         continue
                     bwhy = (beh.get("why") or "").strip()
+                    # Proven only by the rows it cites that a tool really returned.
+                    # A citation that names no executed row gets no stand-in (a
+                    # keyword-matched result is not what the Eye cited): the
+                    # behaviour stays open, unproven (R7).
                     ev = _ev_from_trace(beh.get("evidence"))
-                    if not ev:  # behavior unbacked by trace refs → fall back to the
-                        card = _ev_from_best(q)  # sub-question's best tool result
-                        ev = [card] if card else []
-                    state = "proven" if ev else "negative"
+                    state = "proven" if ev else "open"
                     if nms.upsert_finding_narrative(
                             claim, bwhy or "Specific behavior establishing the claim.",
-                            f"{q}::beh:{bi}", evidence=ev, state=state,
+                            json.dumps(["flat", _norm(user_query), _norm(q), _norm(main_title), _norm(claim)],
+                                       ensure_ascii=False), evidence=ev, state=state,
                             model=model, parent=main_id):
                         created += 1
                         child_states.append(state)
@@ -400,10 +523,13 @@ class QueryProcessor:
                     nms.attach_evidence(main_id, card, model=model)  # flips → proven
                     child_states.append("proven")
 
-            # Roll the main claim's state up from its behavior children.
+            # Roll the main claim's state up from its behavior children. A behaviour
+            # still open (its citation was not an executed row) leaves it open.
             if "proven" in child_states:
                 nms.set_state(main_id, "proven",
                               reason="Established by the behavior(s) below.", model=model)
+            elif "open" in child_states:
+                pass
             else:
                 nms.set_state(main_id, "negative",
                               reason=(why or f"Checked for: {q} — nothing established."),
@@ -414,7 +540,7 @@ class QueryProcessor:
                 emit_step("synthesis", f"Narrative Map: recorded {created} finding(s)", "done")
             except Exception:
                 pass
-            self._push_narrative_map_update()
+        return main_ids
 
     @staticmethod
     def _claimify(text: str) -> str:
@@ -539,7 +665,8 @@ class QueryProcessor:
         t = " ".join(t.split())
         return (t[:117] + "…") if len(t) > 120 else t
 
-    def _finalize_verdict(self, ai_content: str, user_query: str = "") -> str:
+    def _finalize_verdict(self, ai_content: str, user_query: str = "", mains_ids=None,
+                          goal_from_query: bool = False) -> str:
         """Author the case Verdict as a GOAL-CLAIM and flip its lifecycle state,
         returning the chat answer with the `VERDICT:` directive line removed.
 
@@ -548,7 +675,9 @@ class QueryProcessor:
         crafted `VERDICT:` directive if present, else a deterministic claim from the
         user's goal (`_claimify`). State (Phase-1 lifecycle): ``proven`` if any main
         claim was proven, ``unproven`` if mains were checked but none proven, else
-        left ``open``. Best-effort; never raises."""
+        left ``open``. ``mains_ids`` (when given) are this investigation's main
+        claims: the verdict is rolled up from those only, never from an earlier
+        question's. Its reason follows its state. Best-effort; never raises."""
         nms = getattr(self.cm, "narrative_map_service", None)
         if not nms or not ai_content:
             return ai_content
@@ -573,38 +702,60 @@ class QueryProcessor:
 
             g = nms.load_graph()
             narratives = g.get("narratives", [])
-            # Main claims = narratives that link straight to the verdict.
-            verdict_id = (g.get("verdict") or {}).get("id")
-            link_to = {l.get("from"): l.get("to") for l in g.get("links", [])}
-            mains = [n for n in narratives if link_to.get(n.get("id")) == verdict_id]
+            if mains_ids is not None:
+                wanted = set(mains_ids)
+                mains = [n for n in narratives if n.get("id") in wanted]
+            else:
+                # Main claims = narratives that link straight to the verdict.
+                verdict_id = (g.get("verdict") or {}).get("id")
+                link_to = {l.get("from"): l.get("to") for l in g.get("links", [])}
+                mains = [n for n in narratives if link_to.get(n.get("id")) == verdict_id]
             main_states = [n.get("state") for n in mains]
             any_proven = any(s in ("proven", "absolute") for s in main_states)
+            # Nothing was concluded yet when every main claim is still open.
+            concluded = bool(mains) and any(s != "open" for s in main_states)
 
+            cur_v = g.get("verdict") or {}
+            retitled = False
             if not title:
-                # Goal-claim from the user's question — never the seeded default.
-                cur = (g.get("verdict") or {}).get("title", "").strip().lower()
-                if cur in ("", "overall verdict"):
+                # Goal-claim from the user's question — never the seeded default. A
+                # flat investigation's verdict is about ITS question (its claims
+                # decide it), unless the investigator wrote the verdict.
+                cur = (cur_v.get("title") or "").strip().lower()
+                inv_owned = (cur_v.get("editedBy") == "investigator"
+                             or not str(cur_v.get("authoredBy", "eye")).startswith("eye"))
+                if cur in ("", "overall verdict") or (goal_from_query and mains and not inv_owned):
                     title = self._claimify(user_query) or None
-                    if title and not reason:
-                        proven = [n.get("title", "") for n in mains
-                                  if n.get("state") in ("proven", "absolute") and n.get("title")]
-                        reason = ("Established by: " + "; ".join(proven[:5])) if proven else \
-                                 "No supporting claim could be established."
+                    retitled = bool(title) and title.strip().lower() != cur
+
+            if concluded and not reason:
+                # The reason says why the verdict is what it is (never "still open").
+                if any_proven:
+                    proven = [n.get("title", "") for n in mains
+                              if n.get("state") in ("proven", "absolute") and n.get("title")]
+                    reason = "Established by: " + "; ".join(proven[:5])
+                else:
+                    checked = [n.get("title", "") for n in mains if n.get("title")]
+                    reason = ("None of the claims could be established: " + "; ".join(checked[:5])
+                              if checked else "No supporting claim could be established.")
+            elif title and not reason:
+                reason = "Goal of this investigation — still open."
+            if not title and concluded and reason and reason != (cur_v.get("reason") or ""):
+                title = (cur_v.get("title") or "").strip() or self._claimify(user_query) or None
 
             if title:
                 nms.set_verdict(title, reason, model=model)
 
             # Lifecycle state: open → proven / unproven from the main claims' rollup.
-            if mains:
+            if concluded:
                 new_state = "proven" if any_proven else "unproven"
                 nms.set_verdict_state(
                     new_state,
                     reason=("A main claim was established." if any_proven
                             else "All main claims were checked; none could be established."),
                     model=model)
-
-            if title or mains:
-                self._push_narrative_map_update()
+            elif retitled and cur_v.get("state", "open") != "open":
+                nms.set_verdict_state("open", reason="A new investigation started.", model=model)
         except Exception as e:
             self.logger.debug(f"verdict finalize skipped: {e}")
         return ai_content
@@ -901,7 +1052,8 @@ class QueryProcessor:
             for path in case_path.rglob(filename):
                 try:
                     path_str = str(path.absolute())
-                    conn = sqlite3.connect(path_str, timeout=1.0)
+                    from utils import evidence_db       # read-only (D152-PERF2)
+                    conn = evidence_db.connect(path_str, timeout=1.0)
                     cur = conn.cursor()
                     cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (required_table,))
                     exists = cur.fetchone()
@@ -1137,23 +1289,38 @@ class QueryProcessor:
                      
                      self.cm.report_engine.add_data_table("Network Activity Ranges", ["App Name", "Total Data", "First Active", "Last Active"], table_data, "App Network Usage & Time Ranges")
 
-             # 2. CPU Cycle / Energy Usage Aggregation
-             cpu_res = self.cm.database_service.execute_query(srum_db, "SELECT app_name, foreground_cycle_time, timestamp FROM srum_application_usage")
+             # 2. SRUM face time and CPU cycle counts. The cycle columns are
+             # CPU cycle COUNTS, never a time; face_time is stored in
+             # 100-nanosecond units (an old build stored it as a unit string
+             # such as '1.02 hrs') (round UBA-R4, revision 5, ruling 9). It is
+             # summed over a program's processes, so it is never time in
+             # front: that is the App Timeline's (revision 6, ruling 7)
+             cpu_res = self.cm.database_service.execute_query(srum_db, "SELECT app_name, foreground_cycle_time, face_time, timestamp FROM srum_application_usage")
              if cpu_res.get("success") and cpu_res.get("data"):
-                 def parse_time(val):
-                     """Convert SRUM time strings/ints to raw seconds."""
-                     if not val: return 0
-                     if isinstance(val, (int, float)): return float(val)
-                     v = str(val).lower().strip()
+                 def face_seconds(val):
+                     """Seconds of a SRUM face time: 100-ns units, or an old
+                     build's unit string."""
+                     if val is None or val == "": return 0.0
+                     if isinstance(val, (int, float)): return float(val) / 10000000.0
+                     v = str(val).lower().strip().replace(",", "")
                      try:
+                         if v.isdigit(): return int(v) / 10000000.0
                          parts = v.split()
                          num = float(parts[0])
-                         if len(parts) > 1:
-                             unit = parts[1]
-                             if "hour" in unit or "hr" in unit: return num * 3600
-                             if "min" in unit: return num * 60
-                         return num # seconds
-                     except: return 0
+                         unit = parts[1] if len(parts) > 1 else "s"
+                         if unit == "ms": return num / 1000.0
+                         if "day" in unit: return num * 86400
+                         if "hour" in unit or "hr" in unit: return num * 3600
+                         if "min" in unit: return num * 60
+                         return num
+                     except Exception: return 0.0
+
+                 def cycle_count(val):
+                     """A CPU cycle count as a number; an old build's string
+                     says only that it was non-zero."""
+                     if isinstance(val, (int, float)): return int(val)
+                     v = str(val or "").strip().replace(",", "")
+                     return int(v) if v.isdigit() else 0
 
                  def format_duration(seconds):
                      """Convert seconds to human-readable duration (e.g., 2h 15m)."""
@@ -1175,35 +1342,54 @@ class QueryProcessor:
                  cpu_stats = {}
                  for row in cpu_res["data"]:
                      app = row["app_name"] or "Unknown"
-                     seconds = parse_time(row["foreground_cycle_time"])
+                     face = face_seconds(row["face_time"])
+                     cycles = cycle_count(row["foreground_cycle_time"])
                      ts = row["timestamp"]
-                     if app not in cpu_stats: cpu_stats[app] = {"total_sec": 0, "first": ts, "last": ts}
-                     cpu_stats[app]["total_sec"] += seconds
+                     if app not in cpu_stats: cpu_stats[app] = {"face_sec": 0.0, "cycles": 0, "first": ts, "last": ts}
+                     cpu_stats[app]["face_sec"] += face
+                     cpu_stats[app]["cycles"] += cycles
                      if ts < cpu_stats[app]["first"]: cpu_stats[app]["first"] = ts
                      if ts > cpu_stats[app]["last"]: cpu_stats[app]["last"] = ts
-                 
-                 sorted_cpu = sorted(cpu_stats.items(), key=lambda x: x[1]["total_sec"], reverse=True)[:10]
-                 if sorted_cpu:
-                     # Chart labels (Top 5)
-                     chart_labels = [x[0][:30] + "..." if len(x[0]) > 30 else x[0] for x in sorted_cpu[:5]]
-                     chart_data = [round(x[1]["total_sec"] / 60, 2) for x in sorted_cpu[:5]] # Minutes for chart
-                     
-                     self.cm.report_engine.add_chart(
-                         "Top Apps: CPU Cycle Time (Energy Proxy)",
-                         chart_labels,
-                         [{"label": "Active Minutes", "data": chart_data, "backgroundColor": "#FFC107"}],
-                         "bar"
-                     )
 
-                     # Table data (Readable format)
+                 # ranked by the foreground cycle count, never by face time
+                 # (round UBA-R4, revision 7b, item 11)
+                 sorted_cpu = sorted(cpu_stats.items(), key=lambda x: x[1]["cycles"], reverse=True)[:10]
+                 if sorted_cpu:
+                     # Table data (Readable format): the cycle count stays a
+                     # count; face time only as its labelled raw sum
                      table_data = [{
-                         "App Name": k, 
-                         "Total CPU Time": format_duration(v["total_sec"]), 
-                         "First Active": v["first"], 
-                         "Last Active": v["last"]
+                         "App Name": k,
+                         "CPU Cycles in Front": "{:,}".format(v["cycles"]),
+                         "SRUM Face Time (raw, summed over processes)": "{:,.0f} s".format(v["face_sec"]),
+                         "First Seen": v["first"],
+                         "Last Seen": v["last"]
                      } for k, v in sorted_cpu]
 
-                     self.cm.report_engine.add_data_table("CPU Activity Ranges", ["App Name", "Total CPU Time", "First Active", "Last Active"], table_data, "App CPU Usage & Time Ranges")
+                     self.cm.report_engine.add_data_table("SRUM Foreground Records", ["App Name", "CPU Cycles in Front", "SRUM Face Time (raw, summed over processes)", "First Seen", "Last Seen"], table_data, "SRUM face time is summed over a program's processes, never time in front")
+
+             # 3. Time in front: the App Timeline's in-focus seconds per
+             # program (srum_app_timeline.in_focus_s), never face time
+             focus_res = self.cm.database_service.execute_query(srum_db, "SELECT app_name, in_focus_s FROM srum_app_timeline")
+             if focus_res.get("success") and focus_res.get("data"):
+                 focus_stats = {}
+                 for row in focus_res["data"]:
+                     try:
+                         secs = float(row["in_focus_s"] or 0)
+                     except (TypeError, ValueError):
+                         secs = 0.0
+                     if secs > 0:
+                         app = row["app_name"] or "Unknown"
+                         focus_stats[app] = focus_stats.get(app, 0.0) + secs
+                 top_focus = sorted(focus_stats.items(), key=lambda x: x[1], reverse=True)[:5]
+                 if top_focus:
+                     chart_labels = [x[0][:30] + "..." if len(x[0]) > 30 else x[0] for x in top_focus]
+                     chart_data = [round(x[1] / 60, 2) for x in top_focus]
+                     self.cm.report_engine.add_chart(
+                         "Top Apps: Time in Front (SRUM App Timeline focus)",
+                         chart_labels,
+                         [{"label": "Minutes in front", "data": chart_data, "backgroundColor": "#FFC107"}],
+                         "bar"
+                     )
                      
 
         # --- 4. PERSISTENCE & REMOTE CONTROL ---
@@ -1453,6 +1639,11 @@ class QueryProcessor:
         """
         Executes the full forensic pipeline.
         """
+        self._ensure_map_watch()
+        # A "dive deeper" run (the map window set the focus) adds to that one
+        # narrative: it never plans or seeds new claims and never retitles the
+        # verdict (B8).
+        focus_at_start = getattr(self.cm, "_focus_narrative_id", None)
         self.cm.last_user_query = user_query
         # Stamp the originating question on the report engine so every block
         # created during this query inherits its provenance (see _stamp_and_append).
@@ -2135,7 +2326,7 @@ class QueryProcessor:
             # claim hierarchy, seed the Narrative Map with it, and drive the sequential
             # one-narrative-at-a-time engine. Falls back to the flat sub-question path
             # below on any failure (trivial query, planner error, or no narratives).
-            if reasoning_cfg.get("enable_hierarchy", False):
+            if reasoning_cfg.get("enable_hierarchy", False) and not focus_at_start:
                 _iter_ceiling = int(reasoning_cfg.get("max_iterations", 300))
                 # RESUME an interrupted plan if this turn is a continuation. The map
                 # cards already exist (stable created_from keys), so we rebuild the
@@ -2222,7 +2413,7 @@ class QueryProcessor:
                     # Early OPEN goal-claim: show the Verdict as the proposition the
                     # whole investigation is trying to prove (a clean claim, never the
                     # raw question) while it runs; _finalize_verdict flips its state.
-                    if _q_items:
+                    if _q_items and not focus_at_start:
                         try:
                             _nms = getattr(self.cm, "narrative_map_service", None)
                             if _nms is not None:
@@ -2232,7 +2423,6 @@ class QueryProcessor:
                                     _goal = self._claimify(user_query)
                                     if _goal:
                                         _nms.set_verdict(_goal, "Goal of this investigation — still open.")
-                                        self._push_narrative_map_update()
                         except Exception as _e:
                             self.logger.debug(f"early goal-claim skipped: {_e}")
                     # Relatedness: if this likely builds on earlier questions and
@@ -3085,11 +3275,13 @@ class QueryProcessor:
             # are skipped — running them would create duplicate/competing cards. Only the
             # verdict is finalized (its title was seeded; here its proven/unproven state
             # is rolled up from the narratives by `_finalize_verdict`).
-            _was_focus = bool(getattr(self.cm, "_focus_narrative_id", None))
+            _was_focus = bool(focus_at_start or getattr(self.cm, "_focus_narrative_id", None))
             if hierarchical:
                 if not _was_focus:
                     try:
-                        ai_content = self._finalize_verdict(ai_content, user_query)
+                        _plan_mains = [nar.get("id") for nar in (hierarchy_plan or {}).get("narratives", [])
+                                       if nar.get("id")]
+                        ai_content = self._finalize_verdict(ai_content, user_query, mains_ids=_plan_mains)
                     except Exception as _e:
                         self.logger.debug(f"Verdict finalize (hierarchical) skipped: {_e}")
                 # The plan ran to completion (all sub-narratives resolved) — drop the
@@ -3124,13 +3316,15 @@ class QueryProcessor:
 
                 # Narrative Map: create narratives from the FINDINGS (claim/finding as
                 # the title, the originating sub-question kept only as metadata).
+                _map_mains = None
                 try:
-                    self._sync_narratives_from_findings(map_checklist, all_tool_results, _reasoning_trace, emit_step, user_query, ai_content)
+                    _map_mains = self._sync_narratives_from_findings(map_checklist, all_tool_results, _reasoning_trace, emit_step, user_query, ai_content)
                 except Exception as _e:
                     self.logger.debug(f"Narrative Map findings-sync skipped: {_e}")
                 if not _was_focus:
                     try:
-                        ai_content = self._finalize_verdict(ai_content, user_query)
+                        ai_content = self._finalize_verdict(ai_content, user_query, mains_ids=_map_mains or [],
+                                                            goal_from_query=True)
                     except Exception as _e:
                         self.logger.debug(f"Verdict finalize skipped: {_e}")
 
@@ -4350,19 +4544,39 @@ class QueryProcessor:
         model = self._hier_model()
         try:
             verdict = (plan.get("verdict") or "").strip() or self._claimify(user_query)
-            if verdict:
-                nms.set_verdict(verdict, "Goal of this investigation — still open.", model=model)
+            # A new goal is under investigation until this plan concludes it - unless
+            # the verdict is the investigator's or a proven one, which keeps its text.
+            if verdict and (nms.set_verdict(verdict, "Goal of this investigation — still open.",
+                                            model=model) or {}).get("ok"):
+                if (nms.load_graph().get("verdict") or {}).get("state") != "open":
+                    nms.set_verdict_state("open", reason="A new investigation started.", model=model)
             plan["verdict"] = verdict
+            # A claim belongs to its question: the keys carry the question and the
+            # claim, never a position, so another question can never relabel or
+            # inherit this one's nodes, and asking the same question again finds
+            # the same nodes (B1).
+            # The parts are JSON-encoded, so no question or claim text can spell
+            # another question's key (L3).
+            qkey = " ".join((user_query or "").lower().split())
+
+            def _ck(text):
+                return " ".join((text or "").lower().split())
+
+            def _key(*parts):
+                return "plan:" + json.dumps(list(parts), ensure_ascii=False)
+
             for i, nar in enumerate(plan.get("narratives", [])):
+                nar_key = _key(qkey, _ck(nar.get("claim")))
                 nar_id = nms.upsert_finding_narrative(
                     nar.get("claim", ""), nar.get("why", "") or "Activity to prove for the verdict.",
-                    f"plan:nar:{i}", evidence=[], state="open", model=model)
+                    nar_key, evidence=[], state="open", model=model)
                 nar["id"] = nar_id
                 subs = nar.get("sub_narratives", [])
                 for j, sub in enumerate(subs):
                     sub_id = nms.upsert_finding_narrative(
                         sub.get("claim", ""), sub.get("evidence_needed", "") or "Step to establish.",
-                        f"plan:nar:{i}:sub:{j}", evidence=[], state="open", model=model, parent=nar_id)
+                        _key(qkey, _ck(nar.get("claim")), _ck(sub.get("claim"))), evidence=[], state="open",
+                        model=model, parent=nar_id)
                     sub["id"] = sub_id
                     sub["status"] = "open"
                     steps.append({
@@ -4373,7 +4587,6 @@ class QueryProcessor:
                         "tools": sub.get("tools", []),
                         "is_last_in_nar": (j == len(subs) - 1),
                     })
-            self._push_narrative_map_update()
         except Exception as e:
             self.logger.debug(f"hierarchy map seeding skipped: {e}")
         return steps
@@ -4409,7 +4622,17 @@ class QueryProcessor:
         n_total = len(plan.get("narratives", []))
         m_total = len(nar.get("sub_narratives", []))
         tools = ", ".join(step["tools"]) if step["tools"] else "any relevant forensic tool"
-        return "\n".join([
+        # Tier B for this step: the related claims on the map, with the
+        # investigator's notes on them verbatim, so their guidance steers the step.
+        memory = ""
+        try:
+            nms = getattr(self.cm, "narrative_map_service", None)
+            if nms is not None:
+                memory = nms.relevant_slice(
+                    f"{step['claim']} {step.get('evidence_needed', '')} {nar.get('claim', '')}") or ""
+        except Exception as e:
+            self.logger.debug(f"step case memory skipped: {e}")
+        return "\n".join(([memory, ""] if memory else []) + [
             "## Investigation Plan — prove ONE step at a time (do not jump ahead)",
             f"VERDICT (what we are proving): {plan.get('verdict', '')}",
             f"CURRENT NARRATIVE ({step['nar_index'] + 1}/{n_total}): {nar.get('claim', '')}",
@@ -4601,7 +4824,6 @@ class QueryProcessor:
                 nms.set_state(nar_id, "proven" if any_proven else "negative",
                               reason=("Established by a proven sub-narrative." if any_proven
                                       else "No sub-narrative could be established."), model=model)
-            self._push_narrative_map_update()
         except Exception as e:
             self.logger.debug(f"resolve substep skipped: {e}")
 

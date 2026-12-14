@@ -85,6 +85,10 @@ ARTIFACT_DB_MAPPING = {
     # not a person at the keyboard - at that moment. Only some kinds of step
     # are drawn: see ROW_FILTERS below.
     "AIAgents": "ai_agents.db",
+    # The live process snapshot (`Artifacts_Collectors/Process_Claw.py`): a
+    # process's start and a connection's start are the process's own times,
+    # read from Windows, so each places a program running at that moment.
+    "Processes": "processes.db",
 }
 
 ARTIFACT_DB_ALTERNATIVES = {
@@ -153,6 +157,12 @@ _KEY_TIME_TABLES = [
     # Keys recovered by carving. Deleted keys are evidence, so they are here
     # rather than excluded with the structural tables below.
     ("registry_carved_keys", "key_last_write", "modified", ""),
+    # The Bags\<node_slot> key write time = when a folder's Explorer view was
+    # configured (displayed). A key time, so it lives here rather than beside
+    # the shell item's own MAC times in TIMESTAMP_MAPPINGS["Shellbags"]. No
+    # per-row basis column (the table's time_basis describes last_written), so
+    # the basis is "" - drawn on the "accessed" lane (the folder was displayed).
+    ("Shellbags", "bag_last_written", "accessed", ""),
 ]
 
 # Deliberately NOT plotted: `registry_class_names` (1,584 rows) and
@@ -196,6 +206,10 @@ _REGISTRY_RECORD_TIMES = [
 TIMESTAMP_MAPPINGS = {
     "Prefetch": [
         ("prefetch_data", "last_executed", "executed", "Last execution time"),
+        # A .pf keeps its last eight runs as a JSON list; each is an exact
+        # execution time on its own day (B17). See LIST_TIME_COLUMNS.
+        ("prefetch_data", "run_times", "executed",
+         "Execution time (one of the file's last eight runs)"),
         ("prefetch_data", "created_on", "created", "File creation time"),
         ("prefetch_data", "modified_on", "modified", "File modification time"),
         ("prefetch_data", "accessed_on", "accessed", "File access time"),
@@ -295,6 +309,8 @@ TIMESTAMP_MAPPINGS = {
     ],
     "Shellbags": [
         # The shell item's own MAC times - a record time, not a key time.
+        # bag_last_written (the Bags\<slot> key write time = folder displayed) is
+        # a KEY time and is registered in _KEY_TIME_TABLES, not here.
         ("Shellbags", "created_date", "created"),
         ("Shellbags", "modified_date", "modified"),
         ("Shellbags", "accessed_date", "accessed"),
@@ -456,6 +472,14 @@ TIMESTAMP_MAPPINGS = {
         ("ai_agent_steps", "ts", "various",
          "AI agent step: a command it ran, a file it wrote or edited, a prompt"),
     ],
+    # One row per process seen in a snapshot (identity pid + start time), so a
+    # process alive across many snapshots is drawn once, at its start. The
+    # snapshot's own times (`taken_at`) are when Crow-Eye looked, not activity,
+    # and are not plotted; neither is `parsed_at`.
+    "Processes": [
+        ("processes", "process_create_time", "executed", "Process started"),
+        ("process_connections", "connection_create_time", "various", "Connection opened"),
+    ],
 }
 
 
@@ -584,6 +608,91 @@ SIGNIFICANT_EVENT_IDS = {
     4104: ("ApplicationLogs", "PowerShell script block logged"),
 }
 
+# Who writes each curated ID. An event ID is only unique within its provider:
+# System 7001 is "Service dependency failed" from Service Control Manager and
+# a logon notification from Microsoft-Windows-Winlogon. A label is given only
+# when one of these providers wrote the event (`event_meaning`).
+#
+# A provider has two names: the live EventLog API reports its classic event
+# source name, an .evtx read offline its provider name (WinLog_Claw
+# `_drop_stored_under_alias`). Both are listed where they differ, and both are
+# compared without case and without the "Microsoft-Windows-" prefix.
+# "Security" is the legacy (pre-Vista style) source name some exports keep,
+# and "Microsoft Windows security auditing." is Event Viewer's display name
+# for the same provider.
+_SECURITY_AUDITING = ("Microsoft-Windows-Security-Auditing", "Security",
+                      "Microsoft Windows security auditing.")
+_EVENTLOG = ("Microsoft-Windows-Eventlog", "EventLog")
+_SERVICE_CONTROL_MANAGER = ("Service Control Manager",)
+EVENT_ID_PROVIDERS = {
+    **{i: _SECURITY_AUDITING for i, (log, _l) in SIGNIFICANT_EVENT_IDS.items()
+       if log == "SecurityLogs" and i != 1102},
+    1102: _EVENTLOG,
+    104: _EVENTLOG,
+    7045: _SERVICE_CONTROL_MANAGER,
+    7040: _SERVICE_CONTROL_MANAGER,
+    7034: _SERVICE_CONTROL_MANAGER,
+    7000: _SERVICE_CONTROL_MANAGER,
+    7001: _SERVICE_CONTROL_MANAGER,
+    219: ("Microsoft-Windows-Kernel-PnP",),
+    41: ("Microsoft-Windows-Kernel-Power",),
+    6008: ("EventLog",),
+    6005: ("EventLog",),
+    6006: ("EventLog",),
+    6013: ("EventLog",),
+    1074: ("User32",),
+    1: ("Microsoft-Windows-Power-Troubleshooter",),
+    12: ("Microsoft-Windows-Kernel-General",),
+    13: ("Microsoft-Windows-Kernel-General",),
+    1000: ("Application Error",),
+    1001: ("Windows Error Reporting",),
+    1002: ("Application Hang",),
+    1026: (".NET Runtime",),
+    11707: ("MsiInstaller",),
+    11724: ("MsiInstaller",),
+    4103: ("Microsoft-Windows-PowerShell",),
+    4104: ("Microsoft-Windows-PowerShell",),
+}
+
+
+def provider_key(source):
+    """'Microsoft-Windows-Kernel-Power' -> 'kernel-power'; '' for none."""
+    text = str(source or "").strip().lower()
+    if text.startswith("microsoft-windows-"):
+        text = text[len("microsoft-windows-"):]
+    return text
+
+
+_PROVIDER_KEYS = {i: frozenset(provider_key(p) for p in names)
+                  for i, names in EVENT_ID_PROVIDERS.items()}
+
+
+def event_meaning(event_id, source):
+    """(log table, label) for an event its own provider wrote, else None.
+
+    `SIGNIFICANT_EVENT_IDS` read by ID alone labelled Winlogon's 7001 as
+    Service Control Manager's. An ID from any other provider is not curated:
+    its label is the neutral "Event <id>" (`event_label`). An empty, NULL or
+    blank Source falls back to the ID alone."""
+    try:
+        event_id = int(event_id)
+    except (TypeError, ValueError):
+        return None
+    key = provider_key(source)
+    # No provider at all (an import, or an old parse that kept none): nothing
+    # says another provider wrote it, so it is read by its ID alone and shown.
+    if key and key not in _PROVIDER_KEYS.get(event_id, ()):
+        return None
+    return SIGNIFICANT_EVENT_IDS.get(event_id)
+
+
+def event_label(event_id, source):
+    """What an event log row reads as: its meaning in words when its own
+    provider wrote it, otherwise "Event <id>"."""
+    meaning = event_meaning(event_id, source)
+    return meaning[1] if meaning else "Event %s" % event_id
+
+
 EVENT_LOG_TABLES = ("SystemLogs", "SecurityLogs", "ApplicationLogs")
 
 
@@ -599,6 +708,27 @@ KEY_TIME_COLUMNS = frozenset(
     [(t, c) for t, c, _k, _b in _KEY_TIME_TABLES]
     + [(e[0], e[1]) for entries in TIMESTAMP_MAPPINGS.values() for e in entries
        if e[1] == "key_last_write"])
+
+
+# Mapped columns that hold a JSON LIST of times rather than one time, each
+# with the column of the same row whose time the list may repeat (or None).
+# `datetime(run_times)` on the list is NULL, so a reader takes the list apart
+# (SQLite: `json_each`) and compares each entry on its own. A .pf lists its
+# last run first in `run_times`, and that run is `last_executed` as well: an
+# entry equal to the repeated column is the same run, counted once (B17, the
+# lead's ruling 1).
+LIST_TIME_COLUMNS = {
+    ("prefetch_data", "run_times"): "last_executed",
+}
+
+
+def list_time_column(table, column):
+    """(True, the column the list repeats or None) for a JSON-list time
+    column; (False, None) for an ordinary one."""
+    key = (table, column)
+    if key in LIST_TIME_COLUMNS:
+        return True, LIST_TIME_COLUMNS[key]
+    return False, None
 
 
 def basis_column(entry):

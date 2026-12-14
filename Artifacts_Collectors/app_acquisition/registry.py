@@ -3,7 +3,7 @@
 Two hives matter: the machine's SOFTWARE hive and each user's NTUSER.DAT.
 Live, they are read through winreg (HKLM, and HKEY_USERS\\<SID> for profiles
 whose hive is loaded); in an image, the hive files are read out of the image
-and opened with python-registry. Either way the caller names a hive as
+and opened with crow_regf, Crow-Eye's own hive reader. Either way the caller names a hive as
 ``"SOFTWARE"`` or ``"USER:<profile name>"`` and a key path inside it.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ class RegistryView:
 
     def __init__(self, source):
         self.source = source
-        self._hives: Dict[str, object] = {}   # image: hive name -> python-registry Registry
+        self._hives: Dict[str, object] = {}   # image: hive name -> crow_regf Registry
         self._sids: Optional[Dict[str, str]] = None
         self.unavailable: Dict[str, str] = {}  # hive -> why it could not be read
 
@@ -67,7 +67,7 @@ class RegistryView:
         path = self.source.hive_file(rel)
         if path:
             try:
-                from Registry import Registry
+                from Artifacts_Collectors.crow_regf import Registry
                 reg = Registry.Registry(path)
             except Exception as exc:
                 self.unavailable[hive] = "hive could not be opened: %s" % exc
@@ -150,9 +150,9 @@ class RegistryView:
         out = {}
         try:
             for v in (key.values() if key is not None else []):
-                name = v.name()
-                # python-registry names the default value "(default)"; winreg "".
-                out["" if name == "(default)" else name] = v.value()
+                # crow_regf names the default value "" as winreg does, so a
+                # value literally called "(default)" keeps its own name.
+                out[v.name()] = v.value()
         except Exception:
             pass
         return out
@@ -191,17 +191,33 @@ class RegistryView:
         """The key, its values and every subkey below it, as JSON-able data.
         Stops after _MAX_EXPORT_KEYS keys and says so."""
         count = [0]
-
-        def one(p):
-            count[0] += 1
-            node = {"path": p, "last_written": self.last_written(hive, p),
-                    "values": {k: _value_text(v) for k, v in self.values(hive, p).items()},
-                    "subkeys": []}
-            for name in self.subkeys(hive, p):
-                if count[0] >= _MAX_EXPORT_KEYS:
-                    node["truncated"] = True
-                    break
-                node["subkeys"].append(one(p + "\\" + name))
-            return node
         root_name = "HKLM\\SOFTWARE" if hive == SOFTWARE else "HKU\\%s (NTUSER.DAT)" % hive.split(":", 1)[1]
-        return {"hive": root_name, "key": one(path), "keys_exported": count[0]}
+        return {"hive": root_name, "key": self._export_key(hive, path, count),
+                "keys_exported": count[0]}
+
+    def _export_key(self, hive: str, p: str, count: List[int]) -> Dict[str, object]:
+        # A method, not a closure that calls itself: that closure was a
+        # reference cycle holding the view - and its open hives - after
+        # export() returned, until the cycle collector ran.
+        count[0] += 1
+        node = {"path": p, "last_written": self.last_written(hive, p),
+                "values": {k: _value_text(v) for k, v in self.values(hive, p).items()},
+                "subkeys": []}
+        for name in self.subkeys(hive, p):
+            if count[0] >= _MAX_EXPORT_KEYS:
+                node["truncated"] = True
+                break
+            node["subkeys"].append(self._export_key(hive, p + "\\" + name, count))
+        return node
+
+    def close(self) -> None:
+        """Let go of the image's hive files. crow_regf maps them rather than
+        reading them whole, so the source can remove its local copies only
+        once they are released; a later read opens them again."""
+        for reg in self._hives.values():
+            if reg is not None:
+                try:
+                    reg.close()
+                except Exception:
+                    pass
+        self._hives.clear()

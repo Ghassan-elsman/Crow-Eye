@@ -28,6 +28,9 @@ class CollectedArtifactInfo:
         collection_status: Status of the collection operation (success, failed)
         error_message: Error message if collection failed, None otherwise
         timestamp: When the artifact was collected
+        partition: The image partition it was read from (image extraction only;
+            None elsewhere). Two partitions hold the same paths ($MFT, $Secure:$SDS),
+            so the scan-index id is made with it.
     """
     source_path: str
     destination_path: str
@@ -37,6 +40,7 @@ class CollectedArtifactInfo:
     collection_status: str
     error_message: Optional[str]
     timestamp: datetime
+    partition: Optional[int] = None
 
 import os
 import shutil
@@ -148,6 +152,9 @@ class ArtifactCollector:
             'link_jumplist': 'C_AJL_Lnk',
             'MFT': 'MFT_USN',
             'USN': 'MFT_USN',
+            # $Secure_$SDS, filed beside the $MFT it belongs to: read with
+            # that $MFT (file owners), never parsed on its own.
+            'MFT_Secure': 'MFT_USN',
             'AmCache': 'AmCache',
             'RecycleBin': 'RecycleBin',
             'EVTX': 'EVTX_Logs',
@@ -168,6 +175,13 @@ class ArtifactCollector:
         # scan-only ones included, used to hash all of live_acquisition when
         # it was created.
         self.collected_hashes: Dict[str, str] = {}
+        # Every path a hash is held under (one per category folder: SYSTEM in
+        # Registry_Hives AND in ShimCache), and the volume(s) each path was read
+        # from (image extraction: _volume_tag) - a duplicate is the same bytes
+        # from the same volume. One path per hash made a second category's copy
+        # unknown, so a second extraction copied it again.
+        self._hash_paths: Dict[str, List[str]] = {}
+        self._path_volumes: Dict[str, set] = {}
         self._hashes_loaded = False
 
         # Live counts for the progress panel (found / copied / failed). The
@@ -234,28 +248,77 @@ class ArtifactCollector:
                             # Calculate hash for existing file
                             file_hash = self._calculate_file_hash(file_path)
                             if file_hash:
-                                self.collected_hashes[file_hash] = file_path
+                                self._register_hash(file_hash, file_path)
                         except Exception:
                             # Skip files that can't be hashed
                             continue
         except Exception:
             # If loading fails, just start with empty hash set
             pass
+        # The volume each copy was read from, as the image extractions'
+        # custody records say (image_volume). A copy with none recorded (an
+        # import, a case extracted before volumes were recorded) has no volume.
+        try:
+            from Artifacts_Collectors.offline_parsers import volume_identity
+            for _rec, copy, volume, _name in volume_identity._image_entries(self.case_root):
+                self._path_volumes.setdefault(copy, set()).add(volume)
+        except Exception:
+            pass
 
-    def _is_duplicate(self, file_hash: str) -> Optional[str]:
+    @staticmethod
+    def _path_key(path):
+        return os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
+
+    def _register_hash(self, file_hash: str, path: str, volume: Optional[str] = None):
+        """Record that the case holds `path` with these bytes (and, for an
+        image item, that it was read from `volume`)."""
+        self.collected_hashes[file_hash] = path
+        paths = self._hash_paths.setdefault(file_hash, [])
+        if path not in paths:
+            paths.append(path)
+        if volume:
+            self._path_volumes.setdefault(self._path_key(path), set()).add(volume)
+
+    def _ensure_hashes_loaded(self):
+        """Read what the case holds, once - before anything is copied, or a
+        new copy would be taken for the file it duplicates."""
+        if not self._hashes_loaded:
+            self._hashes_loaded = True
+            self._load_existing_hashes()
+
+    def _is_duplicate(self, file_hash: str, destination_path: Optional[str] = None,
+                      volume: Optional[str] = None) -> Optional[str]:
         """
         Check if a file with this hash has already been collected.
 
         Args:
             file_hash: SHA256 hash of the file
+            destination_path: the new copy (image extraction copies first):
+                only a file in its category folder, other than itself, counts
+            volume: the volume the item was read from (image extraction): a
+                file read from another volume is not its duplicate; one with
+                no volume recorded counts for any
 
         Returns:
             Path to existing file if duplicate, None otherwise
         """
-        if not self._hashes_loaded:
-            self._hashes_loaded = True
-            self._load_existing_hashes()
-        return self.collected_hashes.get(file_hash)
+        self._ensure_hashes_loaded()
+        paths = self._hash_paths.get(file_hash) or []
+        if destination_path is None and volume is None:
+            return self.collected_hashes.get(file_hash) or (paths[0] if paths else None)
+        dest_key = self._path_key(destination_path) if destination_path else None
+        for path in paths:
+            key = self._path_key(path)
+            if dest_key is not None:
+                if key == dest_key or os.path.dirname(key) != os.path.dirname(dest_key):
+                    continue
+            if volume is not None:
+                vols = self._path_volumes.get(key)
+                if vols and volume not in vols:
+                    continue
+            if os.path.exists(path):
+                return path
+        return None
 
     def _save_hash_registry(self):
         """
@@ -670,7 +733,7 @@ class ArtifactCollector:
             
             # Register hash for deduplication
             if file_hash:
-                self.collected_hashes[file_hash] = destination_path
+                self._register_hash(file_hash, destination_path)
             
             # Success
             return CollectedArtifactInfo(

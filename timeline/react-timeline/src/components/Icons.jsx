@@ -58,6 +58,9 @@ export const IconTrash = (p) => (   // recyclebin
 export const IconInbox = (p) => (   // imported evidence
   <Svg {...p}><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M5.5 5.5L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.5A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.5z" /></Svg>
 );
+export const IconProcess = (p) => (   // live processes - a running chip
+  <Svg {...p}><rect x="5" y="5" width="14" height="14" rx="2" /><rect x="9" y="9" width="6" height="6" rx="1" /><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" /></Svg>
+);
 export const IconTerminal = (p) => (   // ai agents — a prompt and a cursor
   <Svg {...p}><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></Svg>
 );
@@ -88,6 +91,7 @@ const ICONS = {
   trash: IconTrash,
   inbox: IconInbox,
   terminal: IconTerminal,
+  process: IconProcess,
   search: IconSearch,
   tag: IconTag,
   grid: IconGrid,

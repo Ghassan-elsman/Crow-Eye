@@ -163,38 +163,48 @@ def _live_device_property_time(hive_path, enum_path, device, instance, pid):
     if not hive_path:
         return ""
     try:
-        from Registry import Registry as _Reg
+        # The hive FILE, through Crow-Eye's own reader; the
+        # live registry is still read through winreg everywhere else here.
+        from Artifacts_Collectors.crow_regf import Registry as _Reg
         reg = _Reg.Registry(hive_path)
     except Exception:
         return ""
 
-    guid = "{83da6326-97a6-4088-9453-a1923f573b29}"
-    for control_set in ("ControlSet001", "ControlSet002", "ControlSet003"):
-        path = "%s\\%s\\%s\\%s\\Properties\\%s\\%s" % (
-            control_set, enum_path, device, instance, guid, pid)
-        try:
-            key = reg.open(path)
-        except Exception:
-            continue
-        try:
-            for value in key.values():
-                try:
-                    data = value.value()
-                except Exception:
-                    continue
-                # python-registry hands back a datetime for
-                # DEVPROP_TYPE_FILETIME; other readers give the raw eight bytes.
-                if isinstance(data, datetime.datetime):
-                    return format_forensic_timestamp(data)
-                if isinstance(data, bytes) and len(data) >= 8:
+    try:
+        guid = "{83da6326-97a6-4088-9453-a1923f573b29}"
+        for control_set in ("ControlSet001", "ControlSet002", "ControlSet003"):
+            path = "%s\\%s\\%s\\%s\\Properties\\%s\\%s" % (
+                control_set, enum_path, device, instance, guid, pid)
+            try:
+                key = reg.open(path)
+            except Exception:
+                continue
+            try:
+                for value in key.values():
                     try:
-                        return format_forensic_timestamp(filetime_to_datetime(
-                            int.from_bytes(data[:8], byteorder="little")))
+                        data = value.value()
                     except Exception:
                         continue
+                    # A reader may hand back a datetime for
+                    # DEVPROP_TYPE_FILETIME; crow_regf gives the raw eight bytes.
+                    if isinstance(data, datetime.datetime):
+                        return format_forensic_timestamp(data)
+                    if isinstance(data, bytes) and len(data) >= 8:
+                        try:
+                            return format_forensic_timestamp(filetime_to_datetime(
+                                int.from_bytes(data[:8], byteorder="little")))
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+        return ""
+    finally:
+        # The file is mapped, not read whole: let it go now rather than at
+        # collection, so the acquired hive is not held open between calls.
+        try:
+            reg.close()
         except Exception:
-            continue
-    return ""
+            pass
 
 
 
@@ -496,13 +506,54 @@ DECODED_COLUMNS = {
     # one - a File Open/Save dialog inside any program hosts one too, and
     # Windows files the two under different subkeys. Without these the table
     # cannot tell them apart, and a reader is left to assume a person browsed.
+    # A COM-handler task's CLSID and the server it resolves to (round UA,
+    # round 11): such a task records no command, so without these its row
+    # says nothing about what it runs.
+    "ScheduledTasks": {"handler_clsid": "TEXT", "handler_path": "TEXT"},
     "Shellbags": {"node_slot": "INTEGER", "bag_views": "TEXT",
                   # The value under its BagMRU key ("0", "15") - the item's
                   # stable identity there. Without it two different items with
                   # the same name under one key (Pictures 15 and 17, two
                   # phones' storage GUIDs) were stored as one row.
-                  "value_name": "TEXT"},
+                  "value_name": "TEXT",
+                  # The Bags\<node_slot> key's own last-write = when THIS folder's
+                  # Explorer view was last configured (the "it was displayed"
+                  # time). Distinct from last_written, which is the BagMRU node's
+                  # write time. Empty for a node that carries no NodeSlot.
+                  "bag_last_written": "TEXT",
+                  # The archive format when the item is an archive browsed as a
+                  # folder (zip, and - since the 2023 Win11 libarchive update -
+                  # 7z/rar/tar/tgz...), else ''. Derived from the decoded name,
+                  # identically live and offline.
+                  "archive_format": "TEXT"},
+    # A svchost-hosted service's code: Parameters\ServiceDll, kept as the
+    # hive holds it (round UBA-R2, revision 3; live_service_dll)
+    "SystemServices": {"service_dll": "TEXT"},
 }
+
+
+def live_service_dll(service_name):
+    """The ServiceDll value of
+    HKLM\\SYSTEM\\CurrentControlSet\\Services\\<name>\\Parameters, exactly as
+    the registry holds it (unexpanded), or "" when the service, its
+    Parameters key or the value is missing (round UBA-R2, revision 3)."""
+    name = str(service_name or "").strip()
+    if winreg is None or not name or BS_SEP in name or "/" in name:
+        return ""
+    service = BS_SEP.join(("SYSTEM", "CurrentControlSet", "Services", name))
+    # Parameters\ServiceDll first, else the service key's own ServiceDll
+    # (DoSvc keeps it there, with no Parameters key; round UBA-R2, revision
+    # 4, M-A). Each path is built in full: never a name that may be blank
+    for path in (service + BS_SEP + "Parameters", service):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+                # RegQueryValueEx through winreg returns REG_EXPAND_SZ unexpanded
+                data, _value_type = winreg.QueryValueEx(key, "ServiceDll")
+        except OSError:
+            continue
+        if isinstance(data, str) and data:
+            return data
+    return ""
 
 
 def apply_decoded_columns(cursor):
@@ -532,7 +583,7 @@ def claim_legacy_shellbag(cursor, file_name, registry_path, user_name, value_nam
 
 def backfill_shellbag_view(cursor, file_name, registry_path, user_name,
                            node_slot, bag_views, last_written="", time_basis="",
-                           value_name=None):
+                           value_name=None, bag_last_written="", archive_fmt=""):
     """Fill a Shellbags row's view / write-time columns, only where still empty.
 
     A re-parse skips a row that is already there, which is what keeps the case
@@ -562,6 +613,20 @@ def backfill_shellbag_view(cursor, file_name, registry_path, user_name,
                 "AND value_name IS ? AND (last_written IS NULL OR last_written = '')",
                 (last_written, time_basis, file_name, registry_path, user_name,
                  value_name))
+        if bag_last_written:
+            cursor.execute(
+                "UPDATE Shellbags SET bag_last_written = ? "
+                "WHERE file_name IS ? AND registry_path IS ? AND user_name IS ? "
+                "AND value_name IS ? AND (bag_last_written IS NULL OR bag_last_written = '')",
+                (bag_last_written, file_name, registry_path, user_name, value_name))
+        # archive_format is deterministic from the name and may legitimately be
+        # '' (not an archive); fill it only where the column itself is NULL (a
+        # row written before the column existed), so a real empty stays empty.
+        cursor.execute(
+            "UPDATE Shellbags SET archive_format = ? "
+            "WHERE file_name IS ? AND registry_path IS ? AND user_name IS ? "
+            "AND value_name IS ? AND archive_format IS NULL",
+            (archive_fmt, file_name, registry_path, user_name, value_name))
     except Exception as exc:                             # pragma: no cover
         logger.debug("could not back-fill Shellbags view columns: %s", exc)
 
@@ -570,6 +635,15 @@ def backfill_shellbag_view(cursor, file_name, registry_path, user_name,
 # half of what a re-parse reports (the new half is the per-table row delta the
 # collector takes). Reset by parse_live_registry.
 REPARSE_COUNTS = {"already_present": 0}
+
+
+def _named(name, *wanted):
+    """Whether a registry value name is one of `wanted`, in any case: the
+    stored name is recorded as the key holds it ('debugger', 'shell'), and
+    Windows matches value names case-insensitively (round UBA-R2, revision
+    12, ruling 6; the offline parser's _named)."""
+    low = str(name or "").lower()
+    return any(low == str(w).lower() for w in wanted)
 
 
 def check_exists(cursor, table_name, conditions, values):
@@ -1311,12 +1385,13 @@ def main_live_reg(db_filename='registry_data.db'):
         )''')
 
         # Which applications hold consent for a capability - microphone, camera, location - and when each last used it..
+        registry_extra_keys.upgrade_app_permissions(cursor)
         cursor.execute('''
         CREATE TABLE IF NOT EXISTS app_permissions (
-                capability TEXT, app TEXT, packaged INTEGER, permission TEXT,
+                capability TEXT, app TEXT, user_name TEXT, packaged INTEGER, permission TEXT,
                 last_used_start TEXT, last_used_stop TEXT, key_path TEXT,
                 last_written TEXT, time_basis TEXT, parsed_at TEXT,
-                UNIQUE(capability, app)
+                UNIQUE(capability, app, user_name)
         )''')
 
         # Reference counts Windows keeps for shared libraries.
@@ -1394,7 +1469,8 @@ def main_live_reg(db_filename='registry_data.db'):
             service_type INTEGER,
             error_control INTEGER,
             status TEXT,
-            parsed_at TEXT
+            parsed_at TEXT,
+            service_dll TEXT
         )''')
         # Create table for auto start programs
         cursor.execute('''
@@ -1543,6 +1619,8 @@ def main_live_reg(db_filename='registry_data.db'):
     last_written TEXT, time_basis TEXT,
             node_slot INTEGER,
             bag_views TEXT,
+            bag_last_written TEXT,
+            archive_format TEXT,
             parsed_at TEXT,
             user_name TEXT,
             value_name TEXT
@@ -1978,27 +2056,31 @@ def main_live_reg(db_filename='registry_data.db'):
             would give every row its parent's view - a wrong answer that looks
             entirely plausible.
 
-            Returns (node_slot, views). `views` is the subkeys that are
-            actually there, joined - no interpretation. Either may be None: on
-            the reference system 58 of 839 keys carry no NodeSlot at all, and
-            an empty column is the honest answer for those.
+            Returns (node_slot, views, bag_last_written). `views` is the
+            subkeys that are actually there, joined - no interpretation.
+            `bag_last_written` is the Bags\\<slot> key's own last-write = when
+            this folder's view was last configured (displayed), distinct from
+            the BagMRU node time. Any of the three may be None/'': on the
+            reference system 58 of 839 keys carry no NodeSlot at all, and an
+            empty column is the honest answer for those.
             """
             try:
                 with winreg.OpenKey(hive_key, folder_key) as key:
                     slot = winreg.QueryValueEx(key, "NodeSlot")[0]
             except OSError:
-                return None, None
+                return None, None, ""
             if not isinstance(slot, int):
-                return None, None
+                return None, None, ""
+            bag_path = bags_path + BS_SEP + str(slot)
+            bag_written = key_last_write_live(hive_key, bag_path)
             try:
-                with winreg.OpenKey(hive_key,
-                                    bags_path + BS_SEP + str(slot)) as bag:
+                with winreg.OpenKey(hive_key, bag_path) as bag:
                     n_sub = winreg.QueryInfoKey(bag)[0]
                     views = [winreg.EnumKey(bag, i) for i in range(n_sub)]
             except OSError:
-                return slot, None
+                return slot, None, bag_written
             views.sort(key=lambda v: (_VIEW_ORDER.get(v, 2), v))
-            return slot, (",".join(views) or None)
+            return slot, (",".join(views) or None), bag_written
 
         def _shellbag_name(binary_data):
             """Decoded folder name for one BagMRU value, or '' if it will not parse."""
@@ -2070,7 +2152,7 @@ def main_live_reg(db_filename='registry_data.db'):
                    
                     # Only process binary data (Shell Item IDs)
                     if value_type == "REG_BINARY" and isinstance(data, bytes):
-                        node_slot, bag_views = _bag_view(
+                        node_slot, bag_views, bag_last_written = _bag_view(
                             hive_key, bags_path,
                             full_path + BS_SEP + value_name)
                         # The bag's own registry write time. An item is value N
@@ -2092,7 +2174,7 @@ def main_live_reg(db_filename='registry_data.db'):
                             time_basis = "parent_key" if last_written else ""
                         entries.append((full_path, value_name, data, mru_position,
                                         parent_readable, node_slot, bag_views,
-                                        last_written, time_basis))
+                                        last_written, time_basis, bag_last_written))
 
                 # Recursively enumerate subkeys
                 try:
@@ -2153,7 +2235,8 @@ def main_live_reg(db_filename='registry_data.db'):
             """
             written = 0
             for (registry_path, value_name, binary_data, mru_position,
-                 parent_path, node_slot, bag_views, last_written, time_basis) in entries:
+                 parent_path, node_slot, bag_views, last_written, time_basis,
+                 bag_last_written) in entries:
                 try:
                     # Parse Shellbag entry with enhanced metadata
                     parsed_data = registry_binary_parser.parse_shellbag_entry(binary_data)
@@ -2181,6 +2264,11 @@ def main_live_reg(db_filename='registry_data.db'):
                     if not file_name:
                         file_name = registry_binary_parser.unnamed_shell_item_name(binary_data)
 
+                    # Archive browsed as a folder (zip, and - since the 2023
+                    # Win11 libarchive update - 7z/rar/tar/tgz...). Deterministic
+                    # from the decoded name so live and offline agree.
+                    archive_fmt = registry_binary_parser.archive_format(file_name)
+
                     claim_legacy_shellbag(cursor, file_name, registry_path,
                                           user_name, value_name)
                     # Keyed by user too: the same folder opened by two accounts is
@@ -2193,7 +2281,8 @@ def main_live_reg(db_filename='registry_data.db'):
                                     (file_name, registry_path, user_name, value_name)):
                         backfill_shellbag_view(cursor, file_name, registry_path,
                                                user_name, node_slot, bag_views,
-                                               last_written, time_basis, value_name)
+                                               last_written, time_basis, value_name,
+                                               bag_last_written, archive_fmt)
                         logger.debug(f"Skipping duplicate Shellbags entry: {file_name}")
                         continue
 
@@ -2203,14 +2292,16 @@ def main_live_reg(db_filename='registry_data.db'):
                                     created_date, modified_date, accessed_date, attributes,
                                     file_size, special_folder, network_share, server_name, share_name,
                                     drive_letter, mft_record_number, registry_path, parent_path,
-                                    last_written, time_basis, node_slot, bag_views, parsed_at, user_name,
+                                    last_written, time_basis, node_slot, bag_views,
+                                    bag_last_written, archive_format, parsed_at, user_name,
                                     value_name)
-                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                                  (file_name, short_name, shell_item_type, mru_position,
                                   created_date, modified_date, accessed_date, attributes,
                                   file_size, special_folder, network_share, server_name, share_name,
                                   drive_letter, mft_record_number, registry_path, parent_path,
                                   last_written, time_basis, node_slot, bag_views,
+                                  bag_last_written, archive_fmt,
                                   format_forensic_timestamp(get_current_utc()), user_name,
                                   value_name))
 
@@ -2241,7 +2332,56 @@ def main_live_reg(db_filename='registry_data.db'):
                 except Exception as e:
                     logger.error(f"Error accessing Shellbags path {shellbags_path}: {e}")
                     continue
-           
+
+            # StreamMRU - the XP-era removable-device / window-placement store.
+            # Each value is a FULL pidl (not a single BagMRU item), so its target
+            # folder is the deepest shell item. Absent on modern Windows, so these
+            # keys cost nothing there. node_slot / bag_views / bag_last_written do
+            # not apply (StreamMRU has no NodeSlot linkage) and stay empty; the
+            # StreamMRU key's own write time is the only timestamp, flagged
+            # time_basis="streammru_key". registry_path marks the StreamMRU origin.
+            streammru_paths = [
+                "Software\\Microsoft\\Windows\\StreamMRU",
+                "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\StreamMRU",
+            ]
+            for sm_path in streammru_paths:
+                try:
+                    sm_values = reg_Claw_live(HKEY_CURRENT_USER, sm_path)
+                except Exception:
+                    continue
+                if not sm_values:
+                    continue
+                sm_lastwrite = key_last_write_live(HKEY_CURRENT_USER, sm_path)
+                sm_order = []
+                if 'MRUListEx' in sm_values:
+                    _d, _t = sm_values['MRUListEx']
+                    if isinstance(_d, bytes):
+                        try:
+                            sm_order = registry_binary_parser.parse_mru_list_ex(_d)
+                        except Exception:
+                            sm_order = []
+                sm_entries = []
+                for value_name, (data, value_type) in sm_values.items():
+                    if value_name.lower() in ('mrulistex', 'mrulist'):
+                        continue
+                    if value_type != "REG_BINARY" or not isinstance(data, bytes):
+                        continue
+                    target = registry_binary_parser.streammru_deepest_item(data)
+                    if not target:
+                        continue
+                    mru_position = -1
+                    try:
+                        vi = int(value_name)
+                        if sm_order and vi in sm_order:
+                            mru_position = sm_order.index(vi)
+                    except (ValueError, TypeError):
+                        pass
+                    sm_entries.append((sm_path, value_name, target, mru_position,
+                                       "", None, None, sm_lastwrite,
+                                       "streammru_key" if sm_lastwrite else "", ""))
+                if sm_entries:
+                    shellbags_count += store_shellbag_entries(sm_entries, _live_user)
+
             print(f"Shellbags data inserted into database successfully. Total entries: {shellbags_count}")
        
         except Exception as e:
@@ -2830,9 +2970,13 @@ def main_live_reg(db_filename='registry_data.db'):
         tz_name = ""
         standard_name = ""
         daylight_name = ""
-        bias = 0
-        active_bias = 0
-        daylight_bias = 0
+        # A bias not read, not a number or outside -840..+840 minutes is
+        # unknown: NULL, with no utc_offset, never 0 / "+00:00", which reads
+        # as UTC; a failed key read reads nothing (round UBA-R2, revision 11,
+        # L4: registry_binary_parser.usable_bias, the offline parser's check)
+        bias = None
+        active_bias = None
+        daylight_bias = None
         standard_start = daylight_start = b""
         dynamic_disabled = None
         for name, (data, value_type) in timezone_reg_key.items():
@@ -2844,20 +2988,11 @@ def main_live_reg(db_filename='registry_data.db'):
             elif low == "daylightname":
                 daylight_name = str(data)
             elif low == "bias":
-                try:
-                    bias = int(data)
-                except Exception:
-                    bias = 0
+                bias = registry_binary_parser.usable_bias(data)
             elif low == "activetimebias":
-                try:
-                    active_bias = int(data)
-                except Exception:
-                    active_bias = 0
+                active_bias = registry_binary_parser.usable_bias(data)
             elif low == "daylightbias":
-                try:
-                    daylight_bias = int(data)
-                except Exception:
-                    daylight_bias = 0
+                daylight_bias = registry_binary_parser.usable_bias(data)
             elif low == "standardstart":
                 standard_start = data
             elif low == "daylightstart":
@@ -2933,7 +3068,22 @@ def main_live_reg(db_filename='registry_data.db'):
         except Exception as exc:
             logger.debug("TZI cross-check unavailable: %s", exc)
 
-        signed = registry_binary_parser.signed_bias(bias)
+        # The zone's year-by-year rules (Time Zones\<name>\Dynamic DST), kept
+        # beside the key's own values so a time in a year whose law differed
+        # is read with that year's rule (registry_binary_parser.describe_tzi).
+        try:
+            _dyn = reg_Claw_live(HKEY_LOCAL_MACHINE, "%s\\%s\\Dynamic DST" % (
+                registry_binary_parser.TIME_ZONES_KEY, tz_name)) if tz_name else {}
+            for _n, _d, _dec, _t in registry_binary_parser.dynamic_dst_rows(_dyn):
+                if check_exists(cursor, 'time_zone', ['name', 'row_data', 'type'],
+                                (_n, str(_d), _t)):
+                    continue
+                cursor.execute('INSERT INTO time_zone (name, row_data, decoded, type) '
+                               'VALUES (?, ?, ?, ?)', (_n, str(_d), _dec, _t))
+        except Exception as exc:
+            logger.debug("Dynamic DST unavailable: %s", exc)
+
+        signed = bias
         if not check_exists(cursor, 'TimeZoneInfo', ['time_zone_name', 'standard_name'], (tz_name, resolved["standard_name"] or standard_name)):
             cursor.execute('''
             INSERT INTO TimeZoneInfo
@@ -2947,9 +3097,9 @@ def main_live_reg(db_filename='registry_data.db'):
              resolved["standard_name"] or standard_name,
              resolved["daylight_name"] or daylight_name,
              signed,
-             registry_binary_parser.signed_bias(active_bias),
-             registry_binary_parser.signed_bias(daylight_bias),
-             registry_binary_parser.utc_offset_label(signed),
+             active_bias,
+             daylight_bias,
+             registry_binary_parser.utc_offset_label(signed) if signed is not None else None,
              resolved["display_name"],
              standard_name, daylight_name,
              std_rule["rule"], dlt_rule["rule"],
@@ -2960,7 +3110,7 @@ def main_live_reg(db_filename='registry_data.db'):
              format_forensic_timestamp(get_current_utc())))
             # DOS date/time in a shell item is local with no zone recorded.
             # Give the decoder the offset rather than letting it relabel.
-            registry_binary_parser.set_evidence_bias(bias)
+            registry_binary_parser.set_evidence_bias(bias or 0)
         else:
             logger.info("Skipping duplicate TimeZoneInfo entry")
         print("Time zone information inserted into database successfully.")
@@ -3152,9 +3302,12 @@ def main_live_reg(db_filename='registry_data.db'):
         # misspelt path was being documented as a key Crow-Eye reads.
         # Extract shutdown information
         shutdown_time = ""
-        shutdown_count = 0
+        # A value not read is unknown, NULL, never 0: a count of 0 and a
+        # clean_shutdown of 0 (an unclean shutdown) would be claims the key
+        # does not make (round UBA-R2, revision 10, L-A; as the offline parser)
+        shutdown_count = None
         shutdown_type = ""
-        clean_shutdown = 0
+        clean_shutdown = None
         for name, (data, value_type) in shutdown_reg_key.items():
             if name.lower() == "shutdowntime":
                 # ShutdownTime is an 8-byte FILETIME, not a string. str()
@@ -3174,8 +3327,13 @@ def main_live_reg(db_filename='registry_data.db'):
             elif name.lower() == "shutdowncount":
                 try:
                     shutdown_count = int(data)
-                except:
-                    shutdown_count = 0
+                except (TypeError, ValueError):
+                    shutdown_count = None
+            elif name.lower() == "cleanshutdown":
+                try:
+                    clean_shutdown = int(data)
+                except (TypeError, ValueError):
+                    clean_shutdown = None
             elif name.lower() == "shutdowntype":
                 shutdown_type = str(data)
             if check_exists(cursor, 'shutdown_information', ['name', 'row_data', 'type'], (name, str(data), value_type)):
@@ -3205,7 +3363,7 @@ def main_live_reg(db_filename='registry_data.db'):
         # binding by column name (the correlation engine does) silently missed.
         # One string literal, not two concatenated. A CREATE split across
         # adjacent literals is still valid Python, but the schema readers that
-        # parse this file - Sentinel's extract-schema.js and the parity test -
+        # parse this file - a schema reader and the parity test -
         # see the quote noise in the middle and lose a column.
         cursor.execute('''
         CREATE TABLE IF NOT EXISTS RecentDocs (
@@ -3855,12 +4013,19 @@ def main_live_reg(db_filename='registry_data.db'):
                     status = "Manual"
                 elif start_type == 0:
                     status = "Boot"
+                service_dll = live_service_dll(service_name)
                 cursor.execute('''
                 INSERT OR IGNORE INTO SystemServices
-                (service_name, display_name, description, image_path, start_type, service_type, error_control, status, parsed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (service_name, display_name, description, image_path, start_type, service_type, error_control, status, parsed_at, service_dll)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                 (service_name, display_name, description, image_path, start_type, service_type, error_control, status,
-                 format_forensic_timestamp(get_current_utc())))
+                 format_forensic_timestamp(get_current_utc()), service_dll))
+                # a re-parse fills service_dll on an existing row only where it
+                # is NULL and writes nothing else (round UBA-R2, revision 4,
+                # L-A); '' (parsed, none anywhere) stays ''
+                cursor.execute(
+                    "UPDATE SystemServices SET service_dll = ? WHERE service_name = ? AND service_dll IS NULL",
+                    (service_dll, service_name))
             print("System services information inserted into database successfully.")
         except Exception as e:
             logger.error(f"Error accessing system services: {e}")
@@ -3986,7 +4151,7 @@ def main_live_reg(db_filename='registry_data.db'):
                             profile_image_path = str(data)
                             # profile_path is the profile's path. It held the leaf
                             # directory name instead, so a column an analyst reads
-                            # as a location said "Ghass", and the service profiles
+                            # as a location said "analyst", and the service profiles
                             # under ServiceProfiles were indistinguishable from a
                             # user account of the same name. The leaf name is what
                             # username wants, and it is derived from the path below.
@@ -4063,10 +4228,46 @@ def main_live_reg(db_filename='registry_data.db'):
                 last_run TEXT,
                 last_completed TEXT,
                 last_result INTEGER,
-                parsed_at TEXT
+                parsed_at TEXT,
+                handler_clsid TEXT,
+                handler_path TEXT
             )''')
 
             TASKCACHE = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache"
+
+            def _tc_handler_path(clsid):
+                """The server behind a COM-handler task's CLSID, or "".
+
+                A COM-handler task records no command, only the CLSID of the
+                handler Windows loads; the file that runs is that CLSID's
+                InprocServer32 (or LocalServer32) default value. Read BY NAME:
+                InprocServer32 usually enumerates ThreadingModel first, and
+                the first value would store "Apartment" instead of a path.
+
+                Machine-wide registrations only (the 64-bit view, then the
+                32-bit one), the same keys the CLSID ASEP rows resolve
+                through: the parsing account's HKCU says nothing about a task
+                Windows runs. Stored as written (REG_EXPAND_SZ keeps its
+                %SystemRoot%), like the task's own command.
+                """
+                if not clsid:
+                    return ""
+                for _base in (r"SOFTWARE\Classes\CLSID",
+                              r"SOFTWARE\Classes\Wow6432Node\CLSID",
+                              r"SOFTWARE\WOW6432Node\Classes\CLSID"):
+                    for _srv in ("InprocServer32", "LocalServer32"):
+                        try:
+                            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                                _base + "\\" + clsid + "\\" + _srv, 0,
+                                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as _k:
+                                _d = winreg.QueryValueEx(_k, "")[0]
+                        except OSError:
+                            continue
+                        if isinstance(_d, list):
+                            _d = "; ".join(str(x) for x in _d if str(x))
+                        if _d:
+                            return str(_d)
+                return ""
 
             def _tc_tree_map():
                 r"""{GUID} -> human task path, walked from TaskCache\Tree."""
@@ -4157,19 +4358,27 @@ def main_live_reg(db_filename='registry_data.db'):
                         first = (acts.get("actions") or [{}])[0]
                         command = first.get("command", "")
                         arguments = first.get("arguments", "")
+                        # A COM-handler task runs no command: what it runs is
+                        # the handler its CLSID names, resolved to its server.
+                        com = next((a for a in acts.get("actions") or ()
+                                    if a.get("clsid")), {})
+                        handler_clsid = com.get("clsid") or None
+                        handler_path = _tc_handler_path(handler_clsid) or None
                         stamp = format_forensic_timestamp(get_current_utc())
 
                         cursor.execute(
                             '''INSERT OR REPLACE INTO ScheduledTasks
                                (task_path, task_guid, command, arguments, working_dir,
                                 run_context, triggers_index, task_registered, last_run,
-                                last_completed, last_result, parsed_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                                last_completed, last_result, parsed_at,
+                                handler_clsid, handler_path)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                             (task_path, guid_u, command, arguments,
                              first.get("working_dir", ""), acts.get("context", ""),
                              ",".join(trigger_map.get(guid_u, [])),
                              dyn.get("task_registered"), dyn.get("last_run"),
-                             dyn.get("last_completed"), dyn.get("last_result"), stamp))
+                             dyn.get("last_completed"), dyn.get("last_result"), stamp,
+                             handler_clsid, handler_path))
 
                         # Reuse, do not duplicate: a scheduled task IS an autostart
                         # entry, so it belongs in the same table the Run keys use.
@@ -4404,13 +4613,13 @@ def main_live_reg(db_filename='registry_data.db'):
                     ["Shell", "Userinit", "Taskman", "AppSetup", "VmApplet",
                      "GinaDLL", "System", "AutoAdminLogon", "DefaultUserName"]) or []):
                 _record("winlogon", "HKLM", WL, nm, dt, ty,
-                        roll_up="HKLM Winlogon" if nm in ("Shell", "Userinit", "Taskman",
+                        roll_up="HKLM Winlogon" if _named(nm, "Shell", "Userinit", "Taskman",
                                                           "GinaDLL", "AppSetup") else None)
             for sub in _subkeys(HKLM_R, WL + r"\Notify"):
                 for nm, dt, ty in (_read_key(HKLM_R, f"{WL}\\Notify\\{sub}",
                                              ["DllName", "Logon", "Startup"]) or []):
                     _record("winlogon", "HKLM", f"{WL}\\Notify\\{sub}", nm, dt, ty,
-                            roll_up="HKLM Winlogon\\Notify" if nm == "DllName" else None)
+                            roll_up="HKLM Winlogon\\Notify" if _named(nm, "DllName") else None)
 
             # 2. IFEO. 80+ subkeys exist on a stock system and almost all are
             # benign flag containers, so record only entries that actually
@@ -4423,13 +4632,13 @@ def main_live_reg(db_filename='registry_data.db'):
                                              ["Debugger", "GlobalFlag", "VerifierDlls"]) or []):
                     _record("image_file_execution_options", "HKLM", f"{IFEO}\\{sub}",
                             f"{sub}!{nm}", dt, ty,
-                            roll_up="HKLM IFEO\\Debugger" if nm == "Debugger" else None)
+                            roll_up="HKLM IFEO\\Debugger" if _named(nm, "Debugger") else None)
             for sub in _subkeys(HKLM_R, IFEO + r"\SilentProcessExit"):
                 for nm, dt, ty in (_read_key(HKLM_R, f"{IFEO}\\SilentProcessExit\\{sub}",
                                              ["MonitorProcess", "ReportingMode"]) or []):
                     _record("image_file_execution_options", "HKLM",
                             f"{IFEO}\\SilentProcessExit\\{sub}", f"{sub}!{nm}", dt, ty,
-                            roll_up="HKLM SilentProcessExit" if nm == "MonitorProcess" else None)
+                            roll_up="HKLM SilentProcessExit" if _named(nm, "MonitorProcess") else None)
 
             # 3. AppInit_DLLs - loaded into every process linking user32.dll.
             for label, p in (("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows"),
@@ -4437,7 +4646,7 @@ def main_live_reg(db_filename='registry_data.db'):
                 for nm, dt, ty in (_read_key(HKLM_R, p,
                         ["AppInit_DLLs", "LoadAppInit_DLLs", "RequireSignedAppInit_DLLs"]) or []):
                     _record("appinit_dlls", label, p, nm, dt, ty,
-                            roll_up=f"{label} AppInit_DLLs" if nm == "AppInit_DLLs" else None)
+                            roll_up=f"{label} AppInit_DLLs" if _named(nm, "AppInit_DLLs") else None)
 
             # 4. AppCertDlls - absent on a stock system; its presence is the signal.
             ACD = r"SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls"
@@ -4452,7 +4661,7 @@ def main_live_reg(db_filename='registry_data.db'):
                                                  ["StubPath", "Version", "IsInstalled"]) or []):
                         _record("active_setup", label, f"{base}\\{comp}",
                                 f"{comp}!{nm}", dt, ty,
-                                roll_up=f"{label} Active Setup" if nm == "StubPath" else None)
+                                roll_up=f"{label} Active Setup" if _named(nm, "StubPath") else None)
 
             # 6/7/8. Legacy and policy autostart locations. Absent on modern
             # Windows, which is exactly why an attacker-created one stands out.
@@ -4511,7 +4720,7 @@ def main_live_reg(db_filename='registry_data.db'):
                         ["AutoRun", "DefaultColor", "CompletionChar"]) or []):
                     _record("command_processor", _hv, _cp, nm, dt, ty,
                             user_name=current_username if _hv == "HKCU" else None,
-                            roll_up=f"{_hv} Command Processor" if nm == "AutoRun" else None)
+                            roll_up=f"{_hv} Command Processor" if _named(nm, "AutoRun") else None)
 
             # 13. Drivers32 - multimedia driver DLLs loaded by winmm. Stock values
             # are the wdmaud/msacm set; an added entry is a load point.
@@ -4648,7 +4857,7 @@ def main_live_reg(db_filename='registry_data.db'):
                     ["Autorecover MOFs", "Autorecover MOFs timestamp"]) or []):
                 _record("wmi_autorecover_mofs", "HKLM", CIMOM, nm, dt, ty,
                         roll_up="HKLM WMI Autorecover MOFs"
-                                if nm == "Autorecover MOFs" else None)
+                                if _named(nm, "Autorecover MOFs") else None)
 
             # 26. Per-user Load and Run - the NT-era pair under the user's own
             # Windows key. Empty on a stock profile.
@@ -5329,6 +5538,32 @@ def main_live_reg(db_filename='registry_data.db'):
                              (_uname, appname, artifact, s, "", kp, cov_stamp),
                              ["user_name", "application", "artifact", "name"])
 
+                # OneDrive's accounts - which address, tenant and folder each
+                # sign-in syncs. Only the allow-listed values are asked for
+                # by name, so a value outside the list is never read.
+                def _od_values(path, _r=_root):
+                    got = {}
+                    try:
+                        with winreg.OpenKey(_r, path, 0, RD64) as k:
+                            for vn in registry_extra_keys.ONEDRIVE_ACCOUNT_VALUES:
+                                try:
+                                    got[vn] = winreg.QueryValueEx(k, vn)
+                                except OSError:
+                                    pass
+                    except OSError:
+                        return {}
+                    return got
+
+                for _od in registry_extra_keys.onedrive_accounts(
+                        _od_values, lambda p, _r=_root: _csubs(_r, p),
+                        _pfx + registry_extra_keys.KEYS["onedrive_accounts"]):
+                    _ins("ApplicationArtifacts",
+                         ["user_name", "application", "artifact", "name",
+                          "value", "key_path", "parsed_at"],
+                         (_uname, _od["application"], _od["artifact"],
+                          _od["name"], _od["value"], _od["key_path"], cov_stamp),
+                         ["user_name", "application", "artifact", "name"])
+
                 # FileExts - the association the USER picked, which outranks the
                 # machine default. UserChoice is the deliberate choice; the
                 # OpenWith lists are what was merely offered, so they are kept
@@ -5896,8 +6131,8 @@ def main_live_reg(db_filename='registry_data.db'):
             # filling positionally showed the parse time under "Last Written".
             #
             # Written one statement at a time on purpose: a (name, DDL) tuple
-            # list is what Regclaw uses to BUILD tables, and Sentinel's
-            # extract-schema.js reads that shape as a table definition - a loop
+            # list is what Regclaw uses to BUILD tables, and a schema
+            # reader reads that shape as a table definition - a loop
             # over pairs here would add phantom tables named after columns.
             for _t in ("OpenSaveMRU", "RecentDocs"):
                 cursor.execute(f"PRAGMA table_info({_t})")
@@ -5969,8 +6204,8 @@ def main_live_reg(db_filename='registry_data.db'):
             for sid in other_sids:
                 # MACHINE\username, the form user_identity.display_owner
                 # defines as canonical and the offline parser writes. The
-                # ProfileList basename alone produced "HKU\Ghass Active Setup"
-                # beside "HKU\CROW-PC\Ghass User Shell Folders" - the same
+                # ProfileList basename alone produced "HKU\analyst Active Setup"
+                # beside "HKU\WORKSTATION-01\analyst User Shell Folders" - the same
                 # user under two labels, in one table, from one parser.
                 # A service hive is named, never resolved: LookupAccountSid
                 # would return "NT AUTHORITY\SYSTEM", which reads like an
@@ -6246,8 +6481,8 @@ def main_live_reg(db_filename='registry_data.db'):
             for sid in _asep_sids:
                 # MACHINE\username, the form user_identity.display_owner
                 # defines as canonical and the offline parser writes. The
-                # ProfileList basename alone produced "HKU\Ghass Active Setup"
-                # beside "HKU\CROW-PC\Ghass User Shell Folders" - the same
+                # ProfileList basename alone produced "HKU\analyst Active Setup"
+                # beside "HKU\WORKSTATION-01\analyst User Shell Folders" - the same
                 # user under two labels, in one table, from one parser.
                 # A service hive is named, never resolved: LookupAccountSid
                 # would return "NT AUTHORITY\SYSTEM", which reads like an
@@ -6806,6 +7041,7 @@ def main_live_reg(db_filename='registry_data.db'):
                     "search_gather": _sw(K["search_gather"]),
                     "shell_folders": _nt(K["shell_folders"]),
                     "taskband": _nt(K["taskband"]),
+                    "explorer_advanced": _nt(K["explorer_advanced"]),
                     "zone_policy": _nt(K["zone_map"]),
                     "attachments": _nt(K["attachments"]),
                     "device_guard": _sys(K["device_guard"]),
@@ -6856,11 +7092,19 @@ def main_live_reg(db_filename='registry_data.db'):
                      registry_extra_keys.zone_map(
                          _vals, _subs, _nt(K["zone_map"])))
 
+                # The machine's store (user_name: the machine-wide label, as
+                # every machine-wide table carries it, never an empty cell)
+                # and the signed-in user's own, which holds most of the
+                # last-use times.
                 _put("app_permissions",
-                     ["capability", "app", "packaged", "permission",
+                     ["capability", "app", "user_name", "packaged", "permission",
                       "last_used_start", "last_used_stop", "key_path"],
-                     registry_extra_keys.app_permissions(
-                         _vals, _subs, _sw(K["consent_store"])))
+                     registry_extra_keys.with_user(registry_extra_keys.app_permissions(
+                         _vals, _subs, _sw(K["consent_store"])),
+                         user_identity.MACHINE_WIDE_LABEL)
+                     + registry_extra_keys.with_user(registry_extra_keys.app_permissions(
+                         _vals, _subs, _nt(K["consent_store_hkcu"])),
+                         _live_user or "(current user)"))
 
                 _put("shared_dlls",
                      ["dll_path", "reference_count", "key_path"],

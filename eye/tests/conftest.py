@@ -29,11 +29,17 @@ def _isolate_tool_capability_cache():
             ToolCapabilityProbe._default_cache_path = original
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(autouse=True, scope="module")
 def _isolate_user_config_dir():
     """The investigator's own settings live in %APPDATA%/CrowEye/config. No test may
     read or write the real one (and the first-run copy from the old location must
-    not run against the developer's machine)."""
+    not run against the developer's machine).
+
+    Per module, never per session: a session-wide patch outlived the Eye suite,
+    so a later module in the same run (the correlation engine's behaviour steps
+    editor, whose own fixture points APPDATA at its temp folder) read its user
+    rules from this fixture's folder instead and failed (round UA's re-review,
+    R5; uba/tests/test_ua_rereview.py holds it)."""
     from config import case_history_manager
 
     original = case_history_manager.default_config_dir

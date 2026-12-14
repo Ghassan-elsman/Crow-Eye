@@ -1,0 +1,216 @@
+{
+ "_about": "Round D152-DAYBARS (Crow-Eye desktop 0.15.2): the Workday day card's words, as uba/engine/workday.py says them (seconds_words, duration_words, and _app_words' active rule), and the card text (_app_words) of every app of workday_public_day.json and of six synthetic apps. Written from workday.py at rel-0152-final 9aa8d3b; test_d152_daybars.py keeps it equal to workday.py, and react-uba/test/daybars.test.mjs holds the window's bars to it. Synthetic data only.",
+ "words": [
+  {
+   "seconds": 0,
+   "seconds_words": "0 s",
+   "duration_words": "under a minute",
+   "active_words": "not active"
+  },
+  {
+   "seconds": 0.4,
+   "seconds_words": "0 s",
+   "duration_words": "under a minute",
+   "active_words": "not active"
+  },
+  {
+   "seconds": 0.5,
+   "seconds_words": "0 s",
+   "duration_words": "under a minute",
+   "active_words": "not active"
+  },
+  {
+   "seconds": 1.5,
+   "seconds_words": "2 s",
+   "duration_words": "under a minute",
+   "active_words": "2 s active"
+  },
+  {
+   "seconds": 2.5,
+   "seconds_words": "2 s",
+   "duration_words": "under a minute",
+   "active_words": "2 s active"
+  },
+  {
+   "seconds": 29.5,
+   "seconds_words": "30 s",
+   "duration_words": "under a minute",
+   "active_words": "30 s active"
+  },
+  {
+   "seconds": 30,
+   "seconds_words": "30 s",
+   "duration_words": "1 min",
+   "active_words": "30 s active"
+  },
+  {
+   "seconds": 31,
+   "seconds_words": "31 s",
+   "duration_words": "1 min",
+   "active_words": "31 s active"
+  },
+  {
+   "seconds": 59.4,
+   "seconds_words": "59 s",
+   "duration_words": "1 min",
+   "active_words": "59 s active"
+  },
+  {
+   "seconds": 59.5,
+   "seconds_words": "1 min",
+   "duration_words": "1 min",
+   "active_words": "1 min active"
+  },
+  {
+   "seconds": 60,
+   "seconds_words": "1 min",
+   "duration_words": "1 min",
+   "active_words": "1 min active"
+  },
+  {
+   "seconds": 89.9,
+   "seconds_words": "2 min",
+   "duration_words": "1 min",
+   "active_words": "2 min active"
+  },
+  {
+   "seconds": 90,
+   "seconds_words": "2 min",
+   "duration_words": "2 min",
+   "active_words": "2 min active"
+  },
+  {
+   "seconds": 3599.6,
+   "seconds_words": "1 h",
+   "duration_words": "1 h",
+   "active_words": "1 h active"
+  },
+  {
+   "seconds": 11460,
+   "seconds_words": "3 h 11 min",
+   "duration_words": "3 h 11 min",
+   "active_words": "3 h 11 min active"
+  }
+ ],
+ "cards": [
+  {
+   "from": "workday_public_day.json",
+   "kind": "documents",
+   "app": {
+    "name": "Word",
+    "seconds": 1983.1,
+    "input_seconds": 1800.0,
+    "programs": [
+     "WINWORD"
+    ],
+    "first": "2026-11-12 06:31:00",
+    "last": "2026-11-12 09:39:00",
+    "front_seconds": 4000.0,
+    "active_seconds": 4000.0
+   },
+   "text": "Word 1 h 7 min in front, 1 h 7 min active"
+  },
+  {
+   "from": "workday_public_day.json",
+   "kind": "web",
+   "app": {
+    "name": "Chrome",
+    "seconds": 969.0,
+    "input_seconds": 1000.0,
+    "programs": [
+     "chrome"
+    ],
+    "first": "2026-11-12 07:30:00",
+    "last": "2026-11-12 08:13:00",
+    "front_seconds": 2500.0,
+    "active_seconds": 2500.0
+   },
+   "text": "Chrome 42 min in front, 42 min active"
+  },
+  {
+   "from": "synthetic",
+   "kind": "other",
+   "app": {
+    "name": "REDlauncher",
+    "seconds": 31.0,
+    "programs": [
+     "REDlauncher"
+    ],
+    "front_seconds": 31.0,
+    "active_seconds": 0.0
+   },
+   "text": "REDlauncher 31 s in front, not active"
+  },
+  {
+   "from": "synthetic",
+   "kind": "other",
+   "app": {
+    "name": "Settings",
+    "seconds": 2340.0,
+    "programs": [
+     "SystemSettings"
+    ],
+    "front_seconds": 2340.0,
+    "active_seconds": 2.0
+   },
+   "text": "Settings 39 min in front, 2 s active"
+  },
+  {
+   "from": "synthetic",
+   "kind": "meetings",
+   "app": {
+    "name": "Zoom",
+    "seconds": 2340.0,
+    "programs": [
+     "Zoom"
+    ],
+    "front_seconds": 2340.0,
+    "active_seconds": 720.0,
+    "call_seconds": 11460.0
+   },
+   "text": "Zoom 39 min in front, 12 min active (in a call 3 h 11 min)"
+  },
+  {
+   "from": "synthetic",
+   "kind": "other",
+   "app": {
+    "name": "Notepad",
+    "seconds": 90.0,
+    "programs": [
+     "notepad"
+    ],
+    "front_seconds": 90.0,
+    "active_seconds": 2.5
+   },
+   "text": "Notepad 2 min in front, 2 s active"
+  },
+  {
+   "from": "synthetic",
+   "kind": "other",
+   "app": {
+    "name": "Clock",
+    "seconds": 45.0,
+    "programs": [
+     "Clock"
+    ],
+    "front_seconds": 45.0,
+    "active_seconds": 0.4
+   },
+   "text": "Clock 45 s in front, not active"
+  },
+  {
+   "from": "synthetic",
+   "kind": "other",
+   "app": {
+    "name": "Paint",
+    "seconds": 59.4,
+    "programs": [
+     "mspaint"
+    ],
+    "front_seconds": 59.4,
+    "active_seconds": 29.5
+   },
+   "text": "Paint 59 s in front, 30 s active"
+  }
+ ]
+}

@@ -8,7 +8,8 @@ import HourDetailPanel from './HourDetailPanel.jsx'
 import DateDropdown from './DateDropdown.jsx'
 import { IconDatabase } from './Icons.jsx'
 import InsightPanel from './InsightPanel.jsx'
-import LoadingOverlay from './LoadingOverlay.jsx'
+import LoadingOverlay, { LoadingScreen } from './LoadingOverlay.jsx'
+import { usePending, useLoadingScreens, useLoadError } from './loading.js'
 
 
 const INSIGHT_TITLE = {
@@ -27,7 +28,6 @@ export default function App() {
   // A failed bridge call used to be swallowed by a .catch() that
   // substituted empty data, so "the query failed" and "this case has
   // no data" looked identical on screen.
-  const [loadErr, setLoadErr] = useState('')
   const [loadMsg, setLoadMsg] = useState('')
   const [terms, setTerms] = useState([])
   const [mode, setMode] = useState('or')
@@ -37,7 +37,6 @@ export default function App() {
   const [profile, setProfile] = useState('')
 
   const [heatmaps, setHeatmaps] = useState(null)
-  const [hmLoading, setHmLoading] = useState(true)
   const [overview, setOverview] = useState(null)
   const [ovLoading, setOvLoading] = useState(true)
 
@@ -52,36 +51,64 @@ export default function App() {
   const [domainDetail, setDomainDetail] = useState(null)
   const [domainLoading, setDomainLoading] = useState(false)
 
+  // One count of what is in flight drives the loading screens (loading.js),
+  // in place of a flag per request that each switched the overlay off on
+  // its own. `firstDay` holds the default day's place from the moment the
+  // strip is asked for, so the strip answering does not end the load before
+  // the day under it has started.
+  const [busy, begin] = usePending()
+  const firstDay = useRef(null)
+  const { booting, overlay, hold } = useLoadingScreens(busy, !!(bounds && heatmaps))
+  // Retry runs again what failed: the main loads (reloadKey), or the side
+  // call that recorded its own rerun with setLoadErr(message, rerun).
+  const [loadErr, setLoadErr, retry, reloadKey] = useLoadError(hold)
+  // A side panel (a record's detail) that failed loads again on Retry:
+  // its effect depends on sideTry.
+  const [sideTry, setSideTry] = useState(0)
+  const sideRetry = () => setSideTry((k) => k + 1)
+
   const debounce = useRef(null)
   const filterArgs = useMemo(
     () => ({ terms, mode, ...range, browser, profile }),
     [terms, mode, range, browser, profile])
 
+  // Bounds once; again only on a Retry after they failed. A failure leaves
+  // bounds unset, so the first-load screen says so and offers Retry.
   useEffect(() => {
+    if (bounds) return
+    const end = begin('bounds')
     call('getBrowserBounds').then((b) => {
       setBounds(b)
       if (b?.minDate) setRange({ start: b.minDate, end: b.maxDate })
-    }).catch((e) => { setBounds({ hasData: false }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [])
+    }).catch((e) => { setLoadErr(String(e && e.message || e) || 'that query failed') }).finally(end)
+  }, [reloadKey])
 
   useEffect(() => {
-    if (bounds && !bounds.hasData) { setHmLoading(false); return }
+    if (bounds && !bounds.hasData) return
     if (!bounds) return
-    setHmLoading(true)
+    const endHm = begin('heatmaps')
+    const endOv = begin('overview')
+    // The default day loads with the strip, under the same screen.
+    if (!selectedDay) firstDay.current = begin('day')
+    let fired = false
     setLoadErr('')
     setOvLoading(true)
     setLoadMsg('Re-reading the case for this range…')
     clearTimeout(debounce.current)
     debounce.current = setTimeout(() => {
+      fired = true
       latest('getBrowserHeatmaps', JSON.stringify(filterArgs))
         .then(setHeatmaps).catch((e) => { setHeatmaps({ sources: {}, combined: [] }); setLoadErr(String(e && e.message || e) || 'that query failed') })
-        .finally(() => setHmLoading(false))
+        .finally(endHm)
       latest('getBrowserOverview', JSON.stringify(filterArgs))
         .then(setOverview).catch((e) => { setOverview(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
-        .finally(() => setOvLoading(false))
+        .finally(() => { setOvLoading(false); endOv() })
     }, 180)
-    return () => clearTimeout(debounce.current)
-  }, [filterArgs, bounds])
+    return () => {
+      clearTimeout(debounce.current)
+      if (!fired) { endHm(); endOv() }
+    }
+  }, [filterArgs, bounds, reloadKey])
 
   // Open on the most recent activity: the last cell that carries anything.
   // The strip scrolls to its recent end, so a selection from years back would
@@ -90,27 +117,31 @@ export default function App() {
     if (!heatmaps || selectedDay) return
     const latest = [...(heatmaps.combined || [])].reverse().find(d => d.value > 0) || (heatmaps.combined || [])[(heatmaps.combined || []).length - 1]
     if (latest) setSelectedDay(latest.day)
+    else if (firstDay.current) { firstDay.current(); firstDay.current = null }
   }, [heatmaps])
 
   useEffect(() => {
     setOpenHour(null)
     if (!selectedDay) { setDayDetail(null); setDayActivity(null); return }
+    firstDay.current = null
+    const end = begin('day')
     setDayLoading(true)
     setLoadMsg('Loading the selected period…')
-    latest('getBrowserDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs }))
+    const detail = latest('getBrowserDayDetail', JSON.stringify({ day: selectedDay, ...filterArgs }))
       .then(setDayDetail).catch((e) => { setDayDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
       .finally(() => setDayLoading(false))
-    latest('getBrowserDayActivity', JSON.stringify({ day: selectedDay, topN: 30, ...filterArgs }))
+    const activity = latest('getBrowserDayActivity', JSON.stringify({ day: selectedDay, topN: 30, ...filterArgs }))
       .then(setDayActivity).catch((e) => { setDayActivity(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
-  }, [selectedDay, filterArgs])
+    Promise.all([detail, activity]).finally(end)
+  }, [selectedDay, filterArgs, reloadKey])
 
   useEffect(() => {
     if (!openDomain) { setDomainDetail(null); return }
     setDomainLoading(true)
     latest('getBrowserDomainDetail', JSON.stringify({ domain: openDomain }))
-      .then(setDomainDetail).catch((e) => { setDomainDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed') })
+      .then(setDomainDetail).catch((e) => { setDomainDetail(null); setLoadErr(String(e && e.message || e) || 'that query failed', sideRetry) })
       .finally(() => setDomainLoading(false))
-  }, [openDomain])
+  }, [openDomain, sideTry])
 
   function addTerm(e) {
     if (e.key === 'Enter' || e.key === ',') {
@@ -131,15 +162,11 @@ export default function App() {
     )
   }
 
-  if (bounds === null || !heatmaps) {
+  if (booting) {
     return (
-      <div className="app loading-screen">
-        <div className="loading-box">
-          <div className="loading-brand"><span className="brand-mark">BROWSERS</span><span className="brand-title">activity</span></div>
-          <div className="loading-dots" aria-hidden="true"><span /><span /><span /></div>
-          <div className="loading-title">Reading browsing history, downloads, cookies and cache…</div>
-        </div>
-      </div>
+      <LoadingScreen brand={['BROWSERS', 'activity']}
+        message="Reading browsing history, downloads, cookies and cache…"
+        error={bounds === null && !busy ? loadErr : ''} onRetry={retry} />
     )
   }
 
@@ -187,7 +214,7 @@ export default function App() {
       </header>
 
       <div className="dash">
-        <LoadingOverlay show={hmLoading || ovLoading || dayLoading} error={loadErr}
+        <LoadingOverlay show={overlay} error={loadErr} onRetry={retry}
           brand={['BROWSERS', 'activity']}
           message={loadMsg} />
         <div className="dash-left">
